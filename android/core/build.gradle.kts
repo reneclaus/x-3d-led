@@ -27,3 +27,9 @@ tasks.register<JavaExec>("runWledSmoke") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.x3dled.core.cli.WledSmokeMain")
 }
+
+tasks.register<JavaExec>("runReconstruct") {
+    group = "application"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.x3dled.core.cli.ReconstructMain")
+}

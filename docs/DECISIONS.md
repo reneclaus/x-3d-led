@@ -58,3 +58,22 @@ This document records architectural and minor design decisions made during imple
 - **Options Considered**: `com.google.ar.core = "required"` vs `"optional"`.
 - **Decision**: `"optional"` (`android:required="false"` on camera hardware feature as well).
 - **Rationale**: Allows the app (WLED Control, Demo Scan, Replay, Saved Trees, 3D Animations) to install and run on devices or test environments without ARCore Services, while using ARCore when present and supported.
+
+---
+
+## 3. Reconstruction & Tracking Decisions (Phase 4 Minor Decisions)
+
+### 3.1 Short-Window Epipolar/Depth-Parameterized Tracking
+- **Options Considered**: 2D image-space nearest-neighbor linking between `ANCHOR_START`/`ANCHOR_END` slots vs 1D epipolar/depth-parameterized hypothesis search using calibrated camera poses.
+- **Decision**: 1D ray-parameterized tracking (`ShortWindowTracker`): each anchor observation back-projects a 3D ray across depth hypotheses `[0.6 m .. 5.0 m]` (guided by estimated orbit radius), reprojected into all 16 slots of the cycle using exact calibrated poses.
+- **Rationale**: During handheld walking with rolling shake, 2D nearest-neighbor tracking breaks when inter-frame motion exceeds LED spacing; projecting 1D depth candidates along camera rays follows camera rotation/translation naturally and suppresses unrelated adjacent LEDs and bloom glints.
+
+### 3.2 Schur-Complement Levenberg-Marquardt Keyframe-Spline Bundle Adjustment
+- **Options Considered**: Alternating coordinate descent / Gauss-Seidel (optimize landmarks then poses separately) vs exact Schur-Complement Levenberg-Marquardt over 6-DoF keyframe-spline pose knots (`stride = 20` frames).
+- **Decision**: Exact Schur-Complement LM Bundle Adjustment (`BundleAdjuster`, 6 outer iterations).
+- **Rationale**: 1D strand trees exhibit strong pose-landmark gauge coupling over ~800 frames; alternating optimization stalled at >3.5 cm median error under ARCore drift, whereas exact Schur elimination of landmark blocks achieves quadratic loop-closure convergence down to ~1.35 cm median error.
+
+### 3.3 Two-Pass Reconstruction & Adaptive Local Strand Prior
+- **Options Considered**: Single-pass bottom-up decode + global strand-spacing outlier filter (`sMax`) vs two-pass recovery (`GuidedLedMatcher`) with post-BA re-triangulation and adaptive local spacing (`localSMax`).
+- **Decision**: Pass 1 strict bottom-up decode + Schur BA + `localSMax` strand clean -> post-BA re-triangulation + 2-pass inward-closing top-down `GuidedLedMatcher` -> final `StrandPriorProcessor`.
+- **Rationale**: Post-BA refined poses allow recovering occluded/narrow-parallax LEDs inside a tight 30 px / `<= 0.11 m` spatial prior without false aliasing, while `localSMax` accounts for conical tree tapering (~12.5 cm base spacing vs ~3.9 cm tip spacing) so upper-tree ornament glints are cleanly rejected without dropping valid base LEDs.
