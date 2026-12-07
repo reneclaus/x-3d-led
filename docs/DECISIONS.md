@@ -159,3 +159,11 @@ This document records architectural and minor design decisions made during imple
 ### 6.9 Monotonic `CloudMerger` & Sparse Rescan `StrandPriorProcessor`
 - **Finding on Pixel 8a (`tree-a6157c6a.json`)**: `CloudMerger` re-ran `StrandPriorProcessor` across all combined points without protecting `base` `MEASURED` indices, causing tight/folded branches (`> 30 cm` steps) to be re-classified as `INTERPOLATED` on rescan, while sparse rescan supplements with `< 10` consecutive pairs were over-pruned by `StrandPriorProcessor`'s `sMax = 0.12 m` fallback.
 - **Decision**: Added `protectedIndices` + `sparseMode` to `StrandPriorProcessor.process(...)`, protected all `base` `MEASURED` indices during `CloudMerger.merge`, filtered only wild supplement outliers relative to existing interpolated priors / nearest base anchors, computed `newlyMeasuredCount` post-prior, and forwarded `sparseRescanMode = isRescanSession` from `ScanOrchestrator` to `ReconstructionPipeline.run(...)`.
+
+### 6.10 Testing Strategy: Live-Mode Robolectric Coverage & Isolated Emulator GPU Tests
+- **Findings**:
+  1. Robolectric unit tests previously exercised only `startDemoScan()` (`isDemoSession = true`), skipping live `SessionRecorder` PNG export paths and allowing main-thread I/O to go untested.
+  2. Robolectric stubs `EGL14`/`GLES31`, so OpenGL ES 3.1 compute shaders (`glTexStorage2D` requirements, barrier visibility, SSBO readback) cannot be validated without a real GLES 3.1 driver.
+- **Decisions**:
+  1. Added `ScanOrchestratorLiveTest` (`:app:testDebugUnitTest`) driving `startLiveScan(..., recordRawSession = true)` with a synthetic `FramePoseSource` and asserting `SAVING_RECORDING` runs strictly off the main thread while writing `session.json` + PNGs.
+  2. Added `GlBlobExtractorInstrumentedTest` (`:app/src/androidTest`) asserting exact centroid (`< 0.15 px`) and peak parity against CPU `BlobDetector` on `640×480` frames. Instrumented GPU/service tests should run on an **isolated Android Emulator AVD** (not against a daily physical Pixel holding saved tree profiles; `/dev/kvm` is available once the `emulator` and an x86_64 API 35 system-image package are installed via `sdkmanager`, e.g., `emulator -avd x3dled_api35 -no-window -gpu swiftshader_indirect`).

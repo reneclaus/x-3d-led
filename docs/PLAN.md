@@ -158,6 +158,8 @@ This document defines the phased roadmap for building, simulating, testing, and 
 **Goal**: Validate on physical Android hardware + real WLED Christmas tree, and close the loop on any real-world edge cases.
 
 **Deliverables**:
+- [x] Live-mode Robolectric thread-safety & raw recording test (`ScanOrchestratorLiveTest`).
+- [x] GPU vs CPU compute-shader parity instrumented test (`GlBlobExtractorInstrumentedTest` compiling via `:app:assembleDebugAndroidTest`; target isolated Android Emulator AVD rather than user's physical Pixel).
 - [x] Physical device instrumented smoke test (`AppSmokeInstrumentedTest`) compiling via `:app:assembleDebugAndroidTest`.
 - [ ] Real-world scan recordings captured from a physical 500-LED tree on hardware (`androidTest` run via ADB).
 - [ ] Field parameter tuning on physical tree (exposure lock, WLED brightness during scan, guard-band duration).
