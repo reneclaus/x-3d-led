@@ -1,0 +1,367 @@
+package com.x3dled.app.scan
+
+import android.content.Context
+import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.model.CameraIntrinsics
+import com.x3dled.core.model.CodecConfig
+import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.model.ScanFrameMeta
+import com.x3dled.core.model.ScanPhase
+import com.x3dled.core.model.ScanSession
+import com.x3dled.core.model.WledEvent
+import com.x3dled.core.recon.ReconstructionPipeline
+import com.x3dled.core.recon.ReconstructionResult
+import com.x3dled.core.recon.ReconstructionStage
+import com.x3dled.core.scan.BlobDetector
+import com.x3dled.core.scan.DetectedBlob
+import com.x3dled.core.scan.SparseEccCodec
+import java.util.Collections
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ScanLiveDiagnostics(
+    val isScanning: Boolean = false,
+    val isReplayMode: Boolean = false,
+    val frameCount: Int = 0,
+    val fps: Double = 0.0,
+    val blobCount: Int = 0,
+    val coverageFraction: Float = 0f,
+    val coverageBins: List<Boolean> = List(COVERAGE_BINS) { false },
+    val trackingHealth: TrackingHealth = TrackingHealth.TRACKING,
+    val latestFrame: GrayscaleFrame? = null,
+    val latestBlobs: List<DetectedBlob> = emptyList(),
+    val statusMessage: String = "Ready to scan"
+) {
+    companion object {
+        const val COVERAGE_BINS: Int = 24
+    }
+}
+
+/**
+ * Coordinates hardware/replay frame capture, synchronized WLED `SPARSE_ECC_V1` pattern emission,
+ * live 360° angular coverage tracking, optional raw disk recording, and [ReconstructionPipeline].
+ */
+class ScanOrchestrator(
+    private val appContext: Context,
+    private val wledRepository: WledRepository,
+    private val scope: CoroutineScope
+) {
+    private val _diagnostics = MutableStateFlow(ScanLiveDiagnostics())
+    val diagnostics: StateFlow<ScanLiveDiagnostics> = _diagnostics.asStateFlow()
+
+    private var activeSource: FramePoseSource? = null
+    private var captureJob: Job? = null
+    private var wledDriverJob: Job? = null
+    private var recorder: SessionRecorder? = null
+
+    private var isDemoSession = false
+    private var demoBundle: DemoScanBundle? = null
+    private var capturedIntrinsics: CameraIntrinsics? = null
+    private var configuredLedCount: Int = 500
+    private val capturedFrames = Collections.synchronizedList(ArrayList<ScanFrameMeta>())
+    private val framesByPath = Collections.synchronizedMap(LinkedHashMap<String, GrayscaleFrame>())
+    private val emittedEvents = Collections.synchronizedList(ArrayList<WledEvent>())
+
+    private val visitedBins = BooleanArray(ScanLiveDiagnostics.COVERAGE_BINS)
+    private var centerAccumX = 0.0
+    private var centerAccumY = 0.0
+
+    fun startLiveScan(source: FramePoseSource, recordRawSession: Boolean) {
+        resetSession(
+            isReplay = false,
+            ledCount = wledRepository.activeLedCount(),
+            recordRaw = recordRawSession
+        )
+        activeSource = source
+        _diagnostics.update {
+            it.copy(
+                isScanning = true,
+                isReplayMode = false,
+                statusMessage = "Sending calibration preamble & waiting for frames…"
+            )
+        }
+        launchCaptureLoop(source)
+        launchWledPatternLoop(configuredLedCount)
+        scope.launch {
+            runCatching { source.start() }.onFailure { err ->
+                _diagnostics.update {
+                    it.copy(
+                        isScanning = false,
+                        trackingHealth = TrackingHealth.UNAVAILABLE,
+                        statusMessage = err.message ?: "Failed to start camera source"
+                    )
+                }
+                stopWledDriverAndRelease()
+            }
+        }
+    }
+
+    fun startDemoScan(
+        recordRawSession: Boolean,
+        frameIntervalMs: Long = 18L,
+        onReplayAutoComplete: () -> Unit = {}
+    ) {
+        val bundle = DemoScanSessionGenerator.generate()
+        demoBundle = bundle
+        isDemoSession = true
+        resetSession(
+            isReplay = true,
+            ledCount = bundle.session.ledCount,
+            recordRaw = recordRawSession
+        )
+        capturedIntrinsics = bundle.session.intrinsics
+        emittedEvents.addAll(bundle.session.wledEvents)
+
+        val replaySource =
+            ReplayFramePoseSource(
+                bundle = bundle,
+                scope = scope,
+                frameIntervalMs = frameIntervalMs
+            )
+        activeSource = replaySource
+        _diagnostics.update {
+            it.copy(
+                isScanning = true,
+                isReplayMode = true,
+                statusMessage = "Replaying synthetic scan…"
+            )
+        }
+        launchCaptureLoop(
+            source = replaySource,
+            expectedTotalFrames = bundle.session.frames.size,
+            onAllFramesCaptured = onReplayAutoComplete
+        )
+        scope.launch { replaySource.start() }
+    }
+
+    suspend fun stopAndReconstruct(
+        onProgress: (ReconstructionStage, Float) -> Unit
+    ): Result<ReconstructionResult> {
+        stopCaptureOnly()
+        val session =
+            buildCurrentSession()
+                ?: return Result.failure(IllegalStateException("No scan frames captured"))
+
+        recorder?.writeSession(session)
+
+        return withContext(Dispatchers.Default) {
+            runCatching {
+                ReconstructionPipeline.run(
+                    session = session,
+                    treeId = "scan-${System.currentTimeMillis()}",
+                    frameLoader = { meta -> framesByPath[meta.imagePath] },
+                    onProgress = onProgress
+                )
+            }
+        }
+    }
+
+    suspend fun stopCaptureOnly() {
+        captureJob?.cancel()
+        captureJob = null
+        activeSource?.stop()
+        activeSource = null
+        stopWledDriverAndRelease()
+        _diagnostics.update { it.copy(isScanning = false) }
+    }
+
+    fun lastRecordedDir(): String? = recorder?.outputDir?.absolutePath
+
+    private fun resetSession(isReplay: Boolean, ledCount: Int, recordRaw: Boolean) {
+        captureJob?.cancel()
+        wledDriverJob?.cancel()
+        isDemoSession = isReplay
+        if (!isReplay) demoBundle = null
+        configuredLedCount = ledCount.coerceIn(1, 1024)
+        capturedIntrinsics = null
+        capturedFrames.clear()
+        framesByPath.clear()
+        emittedEvents.clear()
+        visitedBins.fill(false)
+        centerAccumX = 0.0
+        centerAccumY = 0.0
+        recorder =
+            if (recordRaw) {
+                SessionRecorder(appContext, "scan_${System.currentTimeMillis()}")
+            } else {
+                null
+            }
+        _diagnostics.value = ScanLiveDiagnostics(isScanning = false, isReplayMode = isReplay)
+    }
+
+    private fun launchCaptureLoop(
+        source: FramePoseSource,
+        expectedTotalFrames: Int? = null,
+        onAllFramesCaptured: (() -> Unit)? = null
+    ) {
+        captureJob =
+            scope.launch(Dispatchers.Default) {
+                var lastTsMs = -1.0
+                var emaFps = 0.0
+                source.frames.collect { frame ->
+                    if (capturedIntrinsics == null) {
+                        capturedIntrinsics = frame.intrinsics
+                    }
+                    val path = "frame_%04d.gray".format(frame.frameIndex)
+                    val lumaAvg = computeMeanLuma(frame.image)
+                    var meta =
+                        ScanFrameMeta(
+                            frameIndex = frame.frameIndex,
+                            timestampMs = frame.timestampMs,
+                            pose = frame.pose,
+                            imagePath = path,
+                            meanLuma = lumaAvg
+                        )
+                    recorder?.let { rec ->
+                        meta = rec.saveFrame(meta, frame.image)
+                    }
+                    framesByPath[meta.imagePath] = frame.image
+                    capturedFrames.add(meta)
+
+                    if (lastTsMs >= 0.0) {
+                        val dt = (frame.timestampMs - lastTsMs).coerceAtLeast(1.0)
+                        val instFps = 1000.0 / dt
+                        emaFps = if (emaFps == 0.0) instFps else 0.8 * emaFps + 0.2 * instFps
+                    }
+                    lastTsMs = frame.timestampMs
+
+                    // Update running orbit centroid & 360° azimuth coverage bin
+                    val n = capturedFrames.size
+                    centerAccumX += frame.pose.tx
+                    centerAccumY += frame.pose.ty
+                    val avgX = centerAccumX / n
+                    val avgY = centerAccumY / n
+                    val angle = atan2(frame.pose.ty - avgY, frame.pose.tx - avgX)
+                    val normAngle = if (angle < 0.0) angle + 2.0 * PI else angle
+                    val bin =
+                        ((normAngle / (2.0 * PI)) * ScanLiveDiagnostics.COVERAGE_BINS)
+                            .toInt()
+                            .coerceIn(0, ScanLiveDiagnostics.COVERAGE_BINS - 1)
+                    visitedBins[bin] = true
+                    val covFrac = visitedBins.count { it }.toFloat() / visitedBins.size
+
+                    val blobs = BlobDetector.detect(
+                        frame.image,
+                        minPeakAboveBg = 28.0,
+                        maxBlobs = 120
+                    )
+
+                    _diagnostics.update { prev ->
+                        prev.copy(
+                            isScanning = true,
+                            frameCount = n,
+                            fps = emaFps,
+                            blobCount = blobs.size,
+                            coverageFraction = covFrac,
+                            coverageBins = visitedBins.toList(),
+                            trackingHealth = frame.trackingHealth,
+                            latestFrame = frame.image,
+                            latestBlobs = blobs,
+                            statusMessage =
+                            "${frame.trackingHealth.label} • ${(covFrac * 100).toInt()}% 360°"
+                        )
+                    }
+
+                    if (expectedTotalFrames != null && n >= expectedTotalFrames) {
+                        onAllFramesCaptured?.invoke()
+                    }
+                }
+            }
+    }
+
+    private fun launchWledPatternLoop(ledCount: Int) {
+        wledDriverJob =
+            scope.launch(Dispatchers.IO) {
+                val client = wledRepository.currentClient() ?: return@launch
+                val rgbBuffer = RgbBuffer(ledCount)
+                val codec = CodecConfig()
+                val tStartNs = System.nanoTime()
+
+                // 1. Calibration preamble
+                for (slot in 0 until codec.calibrationSlotCount) {
+                    if (!isActive) return@launch
+                    val tMs = (System.nanoTime() - tStartNs) / 1_000_000.0
+                    SparseEccCodec.renderCalibrationPattern(slotIndex = slot, outBuffer = rgbBuffer)
+                    client.sendFrame(rgbBuffer)
+                    emittedEvents.add(
+                        WledEvent(
+                            sentTimestampMs = tMs,
+                            slotIndex = slot,
+                            phase = ScanPhase.CALIBRATION,
+                            groupIndex = 0,
+                            cycleIndex = 0
+                        )
+                    )
+                    delay(codec.calibrationSlotDurationMs.toLong())
+                }
+
+                // 2. Continuous SPARSE_ECC_V1 cycles
+                var cycleIdx = 0
+                while (isActive) {
+                    val groupIdx = cycleIdx % codec.groupCount
+                    for (slotInCycle in 0 until codec.codeLength) {
+                        if (!isActive) return@launch
+                        val tMs = (System.nanoTime() - tStartNs) / 1_000_000.0
+                        SparseEccCodec.renderEncodingPattern(
+                            slotInCycle = slotInCycle,
+                            activeGroup = groupIdx,
+                            groupCount = codec.groupCount,
+                            outBuffer = rgbBuffer
+                        )
+                        client.sendFrame(rgbBuffer)
+                        emittedEvents.add(
+                            WledEvent(
+                                sentTimestampMs = tMs,
+                                slotIndex = slotInCycle,
+                                phase = ScanPhase.ENCODING,
+                                groupIndex = groupIdx,
+                                cycleIndex = cycleIdx
+                            )
+                        )
+                        delay(codec.slotDurationMs.toLong())
+                    }
+                    cycleIdx++
+                }
+            }
+    }
+
+    private suspend fun stopWledDriverAndRelease() {
+        wledDriverJob?.cancel()
+        wledDriverJob = null
+        wledRepository.currentClient()?.releaseLiveOverride()
+    }
+
+    private fun buildCurrentSession(): ScanSession? {
+        val intrinsics = capturedIntrinsics ?: return null
+        val framesSnapshot = synchronized(capturedFrames) { capturedFrames.toList() }
+        if (framesSnapshot.isEmpty()) return null
+        val eventsSnapshot = synchronized(emittedEvents) { emittedEvents.toList() }
+        val codec = demoBundle?.session?.codec ?: CodecConfig()
+        val ledCount = demoBundle?.session?.ledCount ?: configuredLedCount
+        return ScanSession(
+            ledCount = ledCount,
+            intrinsics = intrinsics,
+            codec = codec,
+            wledEvents = eventsSnapshot,
+            frames = framesSnapshot
+        )
+    }
+
+    private fun computeMeanLuma(frame: GrayscaleFrame): Double {
+        var sum = 0L
+        for (b in frame.luma) sum += (b.toInt() and 0xFF)
+        return sum.toDouble() / frame.luma.size.coerceAtLeast(1)
+    }
+}

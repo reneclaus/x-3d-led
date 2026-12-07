@@ -32,6 +32,10 @@ import com.x3dled.app.X3dLedApplication
 import com.x3dled.app.di.AppContainer
 import com.x3dled.app.ui.connect.ConnectScreen
 import com.x3dled.app.ui.connect.ConnectViewModel
+import com.x3dled.app.ui.scan.ScanScreen
+import com.x3dled.app.ui.scan.ScanViewModel
+import com.x3dled.app.ui.trees.TreesScreen
+import com.x3dled.app.ui.trees.TreesViewModel
 
 enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
     Connect("connect", "Connect", Icons.Filled.Wifi),
@@ -95,13 +99,28 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                 )
             }
             composable(AppTab.Scan.route) {
-                PlaceholderScreen(title = "Scan Screen")
+                val vm: ScanViewModel =
+                    viewModel(key = "scan") {
+                        ScanViewModel(
+                            appContext = container.appContext,
+                            wledRepository = container.wledRepository,
+                            treeProfileStore = container.treeProfileStore
+                        )
+                    }
+                ScanScreen(
+                    viewModel = vm,
+                    onTreeSaved = { navigateToTab(AppTab.Play) }
+                )
             }
             composable(AppTab.Play.route) {
                 PlaceholderScreen(title = "Play Screen")
             }
             composable(AppTab.Trees.route) {
-                PlaceholderScreen(title = "Trees Screen")
+                val vm: TreesViewModel =
+                    viewModel(key = "trees") {
+                        TreesViewModel(store = container.treeProfileStore)
+                    }
+                TreesScreen(viewModel = vm)
             }
         }
     }

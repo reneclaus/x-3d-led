@@ -77,3 +77,22 @@ This document records architectural and minor design decisions made during imple
 - **Options Considered**: Single-pass bottom-up decode + global strand-spacing outlier filter (`sMax`) vs two-pass recovery (`GuidedLedMatcher`) with post-BA re-triangulation and adaptive local spacing (`localSMax`).
 - **Decision**: Pass 1 strict bottom-up decode + Schur BA + `localSMax` strand clean -> post-BA re-triangulation + 2-pass inward-closing top-down `GuidedLedMatcher` -> final `StrandPriorProcessor`.
 - **Rationale**: Post-BA refined poses allow recovering occluded/narrow-parallax LEDs inside a tight 30 px / `<= 0.11 m` spatial prior without false aliasing, while `localSMax` accounts for conical tree tapering (~12.5 cm base spacing vs ~3.9 cm tip spacing) so upper-tree ornament glints are cleanly rejected without dropping valid base LEDs.
+
+---
+
+## 4. Scanning & Multi-Tree Profile Decisions (Phase 5 Minor Decisions)
+
+### 4.1 ARCore to Z-Up OpenCV Pose Boundary Conversion
+- **Options Considered**: Adapting ARCore Y-up coordinates throughout the reconstruction pipeline vs converting poses once at `ArCoreFramePoseSource`.
+- **Decision**: `ArCorePoseConverter` converts ARCore `camera.pose` (`Y`-up world, `-Z` camera forward) into `x-3d-led`'s Z-up world / OpenCV optical frame via `q_arWorld_to_zUp = Rx(+90°)` and `q_cvCam_to_arCam = Rx(180°)` (`t_zUp = (tx, -tz, ty)`).
+- **Rationale**: Keeps `:core` geometry identical between Python simulator inputs and live ARCore captures, verified by `ArCorePoseConversionTest`.
+
+### 4.2 Procedural In-Memory Demo Scan Generator
+- **Options Considered**: Shipping large pre-rendered PNG asset zips inside the APK vs generating the synthetic `SPARSE_ECC_V1` scan procedurally at runtime (`DemoScanSessionGenerator`).
+- **Decision**: Procedural in-memory generation (`64` LEDs on a mini conical tree, `152` `160x120` grayscale frames across 2 orbits with 60 ms simulated WLED latency).
+- **Rationale**: Adds zero APK binary bloat while exercising the exact calibration, blob detection, short-window decoding, Schur BA, and strand prior pipeline on-device and in Robolectric tests.
+
+### 4.3 Multi-Tree Profile Storage & 24-Bin Angular Coverage HUD
+- **Options Considered**: Room SQLite database vs per-profile JSON files in `filesDir/trees/` (`TreeProfileStore`), and fixed compass UI vs centroid-relative 24-bin azimuth ring.
+- **Decision**: Per-profile JSON persistence in `filesDir/trees/` (plus immutable built-in 500-LED Demo Tree) and centroid-relative 24-bin 360° coverage ring in `ScanOrchestrator` / `ScanPreviewCard`.
+- **Rationale**: Human-readable JSON aligns directly with export/debugging workflows, and running centroid azimuth bins work from any starting walking angle around the tree.

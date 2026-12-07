@@ -27,12 +27,12 @@ class MainActivityTest {
         composeRule.onNodeWithText("WLED Controller").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_scan").performClick()
-        composeRule.onNodeWithText("Scan Screen").assertIsDisplayed()
+        composeRule.onNodeWithText("3D Tree Scan").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_play").performClick()
         composeRule.onNodeWithText("Play Screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_trees").performClick()
-        composeRule.onNodeWithText("Trees Screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Tree Profiles").assertIsDisplayed()
     }
 }
