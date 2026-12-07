@@ -17,6 +17,7 @@ import com.x3dled.core.recon.ReconstructionStage
 import com.x3dled.core.scan.BlobDetector
 import com.x3dled.core.scan.DetectedBlob
 import com.x3dled.core.scan.SparseEccCodec
+import java.io.File
 import java.util.Collections
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -70,10 +71,13 @@ class ScanOrchestrator(
 
     private var isDemoSession = false
     private var demoBundle: DemoScanBundle? = null
+    private var liveCacheDir: File? = null
     private var capturedIntrinsics: CameraIntrinsics? = null
     private var configuredLedCount: Int = 500
     private val capturedFrames = Collections.synchronizedList(ArrayList<ScanFrameMeta>())
-    private val framesByPath = Collections.synchronizedMap(LinkedHashMap<String, GrayscaleFrame>())
+    private val demoFramesByPath = Collections.synchronizedMap(
+        LinkedHashMap<String, GrayscaleFrame>()
+    )
     private val emittedEvents = Collections.synchronizedList(ArrayList<WledEvent>())
 
     private val visitedBins = BooleanArray(ScanLiveDiagnostics.COVERAGE_BINS)
@@ -167,15 +171,48 @@ class ScanOrchestrator(
                 ?: return Result.failure(IllegalStateException("No scan frames captured"))
 
         recorder?.writeSession(session)
+        val intr = session.intrinsics
+        val cacheDirSnapshot = liveCacheDir
+        val useDemoMap = isDemoSession
+        Log.i(
+            TAG,
+            "Starting reconstruction: ${session.frames.size} frames, " +
+                "${session.wledEvents.size} WLED events, cacheDir=${cacheDirSnapshot?.name}"
+        )
 
         return withContext(Dispatchers.Default) {
             runCatching {
                 ReconstructionPipeline.run(
                     session = session,
                     treeId = "scan-${System.currentTimeMillis()}",
-                    frameLoader = { meta -> framesByPath[meta.imagePath] },
+                    frameLoader = { meta ->
+                        if (useDemoMap) {
+                            demoFramesByPath[meta.imagePath]
+                        } else {
+                            val dir = cacheDirSnapshot ?: return@run null
+                            val f = File(dir, meta.imagePath)
+                            if (!f.exists()) {
+                                null
+                            } else {
+                                val bytes = f.readBytes()
+                                if (bytes.size == intr.width * intr.height) {
+                                    GrayscaleFrame(intr.width, intr.height, bytes)
+                                } else {
+                                    null
+                                }
+                            }
+                        }
+                    },
                     onProgress = onProgress
                 )
+            }.onSuccess { res ->
+                Log.i(
+                    TAG,
+                    "Reconstruction complete: measured=${res.stats.measuredCount}/" +
+                        "${res.cloud.ledCount}, syncDelay=${res.stats.syncDelayMs}ms"
+                )
+            }.onFailure { err ->
+                Log.e(TAG, "Reconstruction failed: ${err.message}", err)
             }
         }
     }
@@ -201,11 +238,19 @@ class ScanOrchestrator(
         firstFrameReady = CompletableDeferred()
         capturedIntrinsics = null
         capturedFrames.clear()
-        framesByPath.clear()
+        demoFramesByPath.clear()
         emittedEvents.clear()
         visitedBins.fill(false)
         centerAccumX = 0.0
         centerAccumY = 0.0
+        val cacheRoot = File(appContext.cacheDir, "scan_cache")
+        cacheRoot.deleteRecursively()
+        liveCacheDir =
+            if (!isReplay) {
+                File(cacheRoot, "session_${System.currentTimeMillis()}").apply { mkdirs() }
+            } else {
+                null
+            }
         recorder =
             if (recordRaw) {
                 SessionRecorder(appContext, "scan_${System.currentTimeMillis()}")
@@ -248,7 +293,15 @@ class ScanOrchestrator(
                     recorder?.let { rec ->
                         meta = rec.saveFrame(meta, frame.image)
                     }
-                    framesByPath[meta.imagePath] = frame.image
+                    if (isDemoSession) {
+                        demoFramesByPath[meta.imagePath] = frame.image
+                    } else {
+                        val rawName = "frame_%04d.luma".format(frame.frameIndex)
+                        meta = meta.copy(imagePath = rawName)
+                        liveCacheDir?.let { dir ->
+                            File(dir, rawName).writeBytes(frame.image.luma)
+                        }
+                    }
                     capturedFrames.add(meta)
 
                     if (lastTsMs >= 0.0) {
@@ -273,17 +326,19 @@ class ScanOrchestrator(
                     visitedBins[bin] = true
                     val covFrac = visitedBins.count { it }.toFloat() / visitedBins.size
 
-                    val blobs = BlobDetector.detect(
-                        frame.image,
-                        minPeakAboveBg = 28.0,
-                        maxBlobs = 120
-                    )
+                    val prevDiag = _diagnostics.value
+                    val updatePreviewFrame =
+                        prevDiag.latestFrame == null ||
+                            frame.image.width < 480 ||
+                            n % 2 == 0
+                    val blobs =
+                        if (updatePreviewFrame) {
+                            BlobDetector.detect(frame.image, minPeakAboveBg = 28.0, maxBlobs = 120)
+                        } else {
+                            prevDiag.latestBlobs
+                        }
 
                     _diagnostics.update { prev ->
-                        val updatePreviewFrame =
-                            prev.latestFrame == null ||
-                                frame.image.width < 480 ||
-                                n % 2 == 0
                         prev.copy(
                             isScanning = true,
                             frameCount = n,

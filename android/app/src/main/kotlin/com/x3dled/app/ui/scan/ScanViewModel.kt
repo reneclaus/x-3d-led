@@ -139,6 +139,7 @@ class ScanViewModel(
                     }
                 },
                 onFailure = { err ->
+                    android.util.Log.e("ScanViewModel", "Reconstruction failed", err)
                     internalState.update {
                         it.copy(
                             isReconstructing = false,

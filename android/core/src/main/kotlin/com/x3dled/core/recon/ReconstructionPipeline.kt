@@ -55,14 +55,18 @@ object ReconstructionPipeline {
                 slotDurationMs = session.codec.calibrationSlotDurationMs
             )
 
-        onProgress(ReconstructionStage.DECODING, 0.25f)
+        onProgress(ReconstructionStage.DECODING, 0.15f)
         val treeCenterEst = estimateOrbitCenterDistance(session.frames)
         val extraction =
             ShortWindowTracker.extractWithCache(
                 session = session,
                 syncDelayMs = syncResult.estimatedDelayMs,
                 frameLoader = frameLoader,
-                approxTreeDepthMeters = treeCenterEst
+                approxTreeDepthMeters = treeCenterEst,
+                onCycleProgress = { done, total ->
+                    val frac = 0.15f + 0.40f * (done.toFloat() / total.coerceAtLeast(1))
+                    onProgress(ReconstructionStage.DECODING, frac)
+                }
             )
         val observations = extraction.observations
 
@@ -138,6 +142,7 @@ object ReconstructionPipeline {
                     strandPointsPass1 = workingStrand,
                     existingMeasured = workingCleanMap,
                     cycles = extraction.cycles,
+                    frameLoader = frameLoader,
                     refinedPoses = baResult.refinedPoses,
                     intrinsics = session.intrinsics,
                     approxDepthMeters = treeCenterEst
@@ -186,10 +191,93 @@ object ReconstructionPipeline {
 
     private fun estimateOrbitCenterDistance(frames: List<ScanFrameMeta>): Double {
         if (frames.size < 4) return 2.15
-        // Average XY radius of camera poses around centroid
+        // Intersect sampled camera optical forward axes in 3D via least squares so both full 360
+        // and partial wall-adjacent arcs estimate scene distance accurately.
+        val step = kotlin.math.max(1, frames.size / 32)
+        var a00 = 0.0
+        var a01 = 0.0
+        var a02 = 0.0
+        var a11 = 0.0
+        var a12 = 0.0
+        var a22 = 0.0
+        var b0 = 0.0
+        var b1 = 0.0
+        var b2 = 0.0
+        var count = 0
+        for (i in frames.indices step step) {
+            val pose = frames[i].pose
+            val o = pose.position()
+            val d = pose.orientation().rotate(
+                com.x3dled.core.model.Vec3(0.0, 0.0, 1.0)
+            ).normalized()
+            val p00 = 1.0 - d.x * d.x
+            val p01 = -d.x * d.y
+            val p02 = -d.x * d.z
+            val p11 = 1.0 - d.y * d.y
+            val p12 = -d.y * d.z
+            val p22 = 1.0 - d.z * d.z
+            a00 += p00
+            a01 += p01
+            a02 += p02
+            a11 += p11
+            a12 += p12
+            a22 += p22
+            b0 += p00 * o.x + p01 * o.y + p02 * o.z
+            b1 += p01 * o.x + p11 * o.y + p12 * o.z
+            b2 += p02 * o.x + p12 * o.y + p22 * o.z
+            count++
+        }
+        val solved =
+            if (count >= 4) solveSymmetric3x3(a00, a01, a02, a11, a12, a22, b0, b1, b2) else null
+        if (solved != null) {
+            val dists = frames.map { (it.pose.position() - solved).norm() }
+            val avgDist = dists.average()
+            if (avgDist in 0.8..5.5) {
+                return avgDist.coerceIn(1.0, 4.5)
+            }
+        }
         val cx = frames.map { it.pose.tx }.average()
         val cy = frames.map { it.pose.ty }.average()
         val avgR = frames.map { kotlin.math.hypot(it.pose.tx - cx, it.pose.ty - cy) }.average()
         return avgR.coerceIn(1.0, 4.5)
+    }
+
+    private fun solveSymmetric3x3(
+        a00: Double,
+        a01: Double,
+        a02: Double,
+        a11: Double,
+        a12: Double,
+        a22: Double,
+        b0: Double,
+        b1: Double,
+        b2: Double
+    ): com.x3dled.core.model.Vec3? {
+        val m =
+            arrayOf(
+                doubleArrayOf(a00, a01, a02, b0),
+                doubleArrayOf(a01, a11, a12, b1),
+                doubleArrayOf(a02, a12, a22, b2)
+            )
+        for (col in 0 until 3) {
+            var piv = col
+            for (row in col + 1 until 3) {
+                if (kotlin.math.abs(m[row][col]) > kotlin.math.abs(m[piv][col])) piv = row
+            }
+            if (kotlin.math.abs(m[piv][col]) < 1e-6) return null
+            if (piv != col) {
+                val tmp = m[col]
+                m[col] = m[piv]
+                m[piv] = tmp
+            }
+            val inv = 1.0 / m[col][col]
+            for (j in col until 4) m[col][j] *= inv
+            for (r in 0 until 3) {
+                if (r == col) continue
+                val f = m[r][col]
+                for (j in col until 4) m[r][j] -= f * m[col][j]
+            }
+        }
+        return com.x3dled.core.model.Vec3(m[0][3], m[1][3], m[2][3])
     }
 }

@@ -62,10 +62,8 @@ object ShortWindowTracker {
         val cycleIndex: Int,
         val groupIndex: Int,
         val orderedFrames: List<SlotFrame>,
-        val loadedImages: Map<Int, GrayscaleFrame>,
         val blobsByFrame: Map<Int, List<DetectedBlob>>,
-        val blankFrame: ScanFrameMeta?,
-        val blankImage: GrayscaleFrame?
+        val blankFrame: ScanFrameMeta?
     )
 
     data class ExtractionResult(val observations: List<LedObservation>, val cycles: List<CycleData>)
@@ -82,7 +80,8 @@ object ShortWindowTracker {
         session: ScanSession,
         syncDelayMs: Double,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
-        approxTreeDepthMeters: Double = 2.15
+        approxTreeDepthMeters: Double = 2.15,
+        onCycleProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): ExtractionResult {
         val encodingEvents =
             session.wledEvents
@@ -117,8 +116,10 @@ object ShortWindowTracker {
         }
 
         val byCycle = slotFrames.groupBy { it.cycleIndex }
+        val totalCycles = byCycle.size
+        var completedCycles = 0
         val allObservations = ArrayList<LedObservation>()
-        val cycles = ArrayList<CycleData>(byCycle.size)
+        val cycles = ArrayList<CycleData>(totalCycles)
 
         for ((cycleIdx, cycleFrames) in byCycle) {
             val groupIdx = cycleFrames.first().groupIndex
@@ -167,10 +168,8 @@ object ShortWindowTracker {
                     cycleIndex = cycleIdx,
                     groupIndex = groupIdx,
                     orderedFrames = orderedFrames,
-                    loadedImages = loadedImages,
                     blobsByFrame = blobsByFrame,
-                    blankFrame = blankSlotFrame?.frameMeta,
-                    blankImage = blankImage
+                    blankFrame = blankSlotFrame?.frameMeta
                 )
             )
 
@@ -189,6 +188,8 @@ object ShortWindowTracker {
                     approxDepthMeters = approxTreeDepthMeters
                 )
             allObservations.addAll(cycleObs)
+            completedCycles++
+            onCycleProgress(completedCycles, totalCycles)
         }
 
         return ExtractionResult(allObservations, cycles)

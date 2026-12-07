@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -77,6 +79,13 @@ fun ScanScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val view = LocalView.current
+    val keepScreenOn = uiState.diagnostics.isScanning || uiState.isReconstructing
+    DisposableEffect(view, keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose { view.keepScreenOn = false }
+    }
+
     var showSaveDialog by remember { mutableStateOf(false) }
     var treeNameInput by remember { mutableStateOf("Living Room Tree") }
 
@@ -105,6 +114,48 @@ fun ScanScreen(
 
         // Live / Replay Camera Viewport + 360° Coverage Ring
         ScanPreviewCard(diagnostics = uiState.diagnostics)
+
+        // Reconstruction progress card (immediately visible below preview)
+        if (uiState.isReconstructing) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = uiState.reconStage?.label ?: "Reconstructing…",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    LinearProgressIndicator(
+                        progress = { uiState.reconProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "${(uiState.reconProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Error card
+        uiState.errorMessage?.let { msg ->
+            Card(
+                colors =
+                CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = msg,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
 
         // Scan Controls
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -197,48 +248,6 @@ fun ScanScreen(
                         }
                     }
                 }
-            }
-        }
-
-        // Reconstruction progress card
-        if (uiState.isReconstructing) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = uiState.reconStage?.label ?: "Reconstructing…",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    LinearProgressIndicator(
-                        progress = { uiState.reconProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "${(uiState.reconProgress * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Error card
-        uiState.errorMessage?.let { msg ->
-            Card(
-                colors =
-                CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = msg,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp)
-                )
             }
         }
 
@@ -357,36 +366,59 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val boxModifier =
+                if (diagnostics.isReplayMode) {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(4f / 3f)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                }
             Box(
                 modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(4f / 3f)
+                boxModifier
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF0B1018))
             ) {
                 val frame = diagnostics.latestFrame
+                val rotateCw90 = !diagnostics.isReplayMode
                 val imageBitmap =
-                    remember(frame) {
-                        frame?.let { grayscaleToImageBitmap(it) }
+                    remember(frame, rotateCw90) {
+                        frame?.let { grayscaleToImageBitmap(it, rotateCw90 = rotateCw90) }
                     }
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (imageBitmap != null) {
+                    if (imageBitmap != null && frame != null) {
+                        val dispW = imageBitmap.width.toFloat().coerceAtLeast(1f)
+                        val dispH = imageBitmap.height.toFloat().coerceAtLeast(1f)
+                        val scale = kotlin.math.min(size.width / dispW, size.height / dispH)
+                        val drawW = (dispW * scale).toInt().coerceAtLeast(1)
+                        val drawH = (dispH * scale).toInt().coerceAtLeast(1)
+                        val offX = ((size.width - drawW) * 0.5f).toInt()
+                        val offY = ((size.height - drawH) * 0.5f).toInt()
+
                         drawImage(
                             image = imageBitmap,
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(size.width.toInt(), size.height.toInt())
+                            dstOffset = IntOffset(offX, offY),
+                            dstSize = IntSize(drawW, drawH)
                         )
-                        val fw = frame!!.width.toFloat().coerceAtLeast(1f)
-                        val fh = frame.height.toFloat().coerceAtLeast(1f)
-                        val sx = size.width / fw
-                        val sy = size.height / fh
+                        val sx = drawW / dispW
+                        val sy = drawH / dispH
+                        val fh = frame.height.toFloat()
                         for (blob in diagnostics.latestBlobs) {
+                            val bu =
+                                if (rotateCw90) {
+                                    (fh - 1f - blob.v.toFloat())
+                                } else {
+                                    blob.u.toFloat()
+                                }
+                            val bv = if (rotateCw90) blob.u.toFloat() else blob.v.toFloat()
                             drawCircle(
                                 color = Color(0xFF4ADE80),
                                 radius = 6f,
-                                center = Offset(blob.u.toFloat() * sx, blob.v.toFloat() * sy),
+                                center = Offset(offX + bu * sx, offY + bv * sy),
                                 style = Stroke(width = 2f)
                             )
                         }
@@ -460,20 +492,44 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
                     )
                 }
             }
+            Text(
+                text = "Partial scans (e.g. tree against a wall) work fine — walk around all " +
+                    "accessible sides, then tap Stop & Reconstruct.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
-private fun grayscaleToImageBitmap(frame: GrayscaleFrame): ImageBitmap {
-    val argb = IntArray(frame.width * frame.height)
-    for (i in argb.indices) {
-        val y = frame.luma[i].toInt() and 0xFF
-        argb[i] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
+private fun grayscaleToImageBitmap(
+    frame: GrayscaleFrame,
+    rotateCw90: Boolean = false
+): ImageBitmap {
+    val srcW = frame.width
+    val srcH = frame.height
+    val dstW = if (rotateCw90) srcH else srcW
+    val dstH = if (rotateCw90) srcW else srcH
+    val argb = IntArray(dstW * dstH)
+    if (!rotateCw90) {
+        for (i in argb.indices) {
+            val y = frame.luma[i].toInt() and 0xFF
+            argb[i] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
+        }
+    } else {
+        for (sy in 0 until srcH) {
+            val rowOff = sy * srcW
+            val dx = srcH - 1 - sy
+            for (sx in 0 until srcW) {
+                val y = frame.luma[rowOff + sx].toInt() and 0xFF
+                argb[sx * dstW + dx] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
+            }
+        }
     }
     return android.graphics.Bitmap.createBitmap(
         argb,
-        frame.width,
-        frame.height,
+        dstW,
+        dstH,
         android.graphics.Bitmap.Config.ARGB_8888
     ).asImageBitmap()
 }

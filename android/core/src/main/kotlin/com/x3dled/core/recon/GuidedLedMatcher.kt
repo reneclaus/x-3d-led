@@ -29,39 +29,60 @@ object GuidedLedMatcher {
         strandPointsPass1: List<LedPoint>,
         existingMeasured: Map<Int, TriangulatedLed>,
         cycles: List<ShortWindowTracker.CycleData>,
+        frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         refinedPoses: Map<Int, CameraPose>,
         intrinsics: CameraIntrinsics,
         approxDepthMeters: Double
     ): Map<Int, TriangulatedLed> {
-        val recovered = HashMap<Int, TriangulatedLed>()
-        val cyclesByGroup = cycles.groupBy { it.groupIndex }
-
+        val missingByGroup = HashMap<Int, MutableList<Pair<Int, Vec3>>>()
         for (ledIdx in 0 until ledCount) {
             if (ledIdx in existingMeasured) continue
             val priorPt = strandPointsPass1.getOrNull(ledIdx) ?: continue
             if (priorPt.status == LedStatus.UNSEEN) continue
-            val xPrior = priorPt.position()
+            missingByGroup.getOrPut(ledIdx % groupCount) { ArrayList() }
+                .add(ledIdx to priorPt.position())
+        }
+        if (missingByGroup.isEmpty()) return emptyMap()
 
-            val groupIdx = ledIdx % groupCount
-            val groupCycles = cyclesByGroup[groupIdx] ?: continue
-            val guidedObs = ArrayList<LedObservation>()
+        val guidedObsByLed = HashMap<Int, MutableList<LedObservation>>()
+        for (cycle in cycles) {
+            if (cycle.orderedFrames.size < 8) continue
+            val candidates = missingByGroup[cycle.groupIndex] ?: continue
+            val loadedImages = HashMap<Int, GrayscaleFrame>(cycle.orderedFrames.size)
+            for (sf in cycle.orderedFrames) {
+                val img = frameLoader(sf.frameMeta) ?: continue
+                loadedImages[sf.frameMeta.frameIndex] = img
+            }
+            if (loadedImages.isEmpty()) continue
+            val blankImg = cycle.blankFrame?.let { bf ->
+                loadedImages[bf.frameIndex] ?: frameLoader(bf)
+            }
 
-            for (cycle in groupCycles) {
+            for ((ledIdx, xPrior) in candidates) {
                 val cycleObs =
                     matchInCycle(
                         ledIndex = ledIdx,
-                        groupIndex = groupIdx,
+                        groupIndex = cycle.groupIndex,
                         groupCount = groupCount,
                         xPrior = xPrior,
                         cycle = cycle,
+                        loadedImages = loadedImages,
+                        blankImage = blankImg,
                         refinedPoses = refinedPoses,
                         intrinsics = intrinsics,
                         approxDepthMeters = approxDepthMeters
                     )
-                guidedObs.addAll(cycleObs)
+                if (cycleObs.isNotEmpty()) {
+                    guidedObsByLed.getOrPut(ledIdx) { ArrayList() }.addAll(cycleObs)
+                }
             }
+        }
 
+        val recovered = HashMap<Int, TriangulatedLed>()
+        for ((ledIdx, guidedObs) in guidedObsByLed) {
             if (guidedObs.size < 3) continue
+            val priorPt = strandPointsPass1.getOrNull(ledIdx) ?: continue
+            val xPrior = priorPt.position()
             val tri =
                 Triangulator.triangulateSingle(
                     ledIndex = ledIdx,
@@ -86,6 +107,8 @@ object GuidedLedMatcher {
         groupCount: Int,
         xPrior: Vec3,
         cycle: ShortWindowTracker.CycleData,
+        loadedImages: Map<Int, GrayscaleFrame>,
+        blankImage: GrayscaleFrame?,
         refinedPoses: Map<Int, CameraPose>,
         intrinsics: CameraIntrinsics,
         approxDepthMeters: Double
@@ -174,6 +197,8 @@ object GuidedLedMatcher {
                     groupCount = groupCount,
                     ptWorld = cand,
                     cycle = cycle,
+                    loadedImages = loadedImages,
+                    blankImage = blankImage,
                     refinedPoses = refinedPoses,
                     intrinsics = intrinsics,
                     approxDepthMeters = approxDepthMeters
@@ -192,6 +217,8 @@ object GuidedLedMatcher {
         groupCount: Int,
         ptWorld: Vec3,
         cycle: ShortWindowTracker.CycleData,
+        loadedImages: Map<Int, GrayscaleFrame>,
+        blankImage: GrayscaleFrame?,
         refinedPoses: Map<Int, CameraPose>,
         intrinsics: CameraIntrinsics,
         approxDepthMeters: Double
@@ -204,7 +231,7 @@ object GuidedLedMatcher {
         val obsList = ArrayList<LedObservation>()
 
         for (sf in cycle.orderedFrames) {
-            val img = cycle.loadedImages[sf.frameMeta.frameIndex] ?: continue
+            val img = loadedImages[sf.frameMeta.frameIndex] ?: continue
             val pose = refinedPoses[sf.frameMeta.frameIndex] ?: sf.frameMeta.pose
             val proj = pose.projectWorldPoint(ptWorld, intrinsics) ?: continue
             if (!intrinsics.contains(proj.u, proj.v)) continue
@@ -220,7 +247,7 @@ object GuidedLedMatcher {
                     currPose = pose,
                     currImage = img,
                     blankFrame = cycle.blankFrame,
-                    blankImage = cycle.blankImage,
+                    blankImage = blankImage,
                     intrinsics = intrinsics,
                     depthMeters = approxDepthMeters
                 )
