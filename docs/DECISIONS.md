@@ -167,3 +167,9 @@ This document records architectural and minor design decisions made during imple
 - **Decisions**:
   1. Added `ScanOrchestratorLiveTest` (`:app:testDebugUnitTest`) driving `startLiveScan(..., recordRawSession = true)` with a synthetic `FramePoseSource` and asserting `SAVING_RECORDING` runs strictly off the main thread while writing `session.json` + PNGs.
   2. Added `GlBlobExtractorInstrumentedTest` (`:app/src/androidTest`) asserting exact centroid (`< 0.15 px`) and peak parity against CPU `BlobDetector` on `640×480` frames. Instrumented GPU/service tests should run on an **isolated Android Emulator AVD** (not against a daily physical Pixel holding saved tree profiles; `/dev/kvm` is available once the `emulator` and an x86_64 API 35 system-image package are installed via `sdkmanager`, e.g., `emulator -avd x3dled_api35 -no-window -gpu swiftshader_indirect`).
+
+### 6.11 Unified Live Color Guidance, Gamma-Tuned Dim Green & Zero-Allocation `ShortWindowTracker`
+- **Decisions**:
+  1. Enabled the `Red` (unseen) -> `Purple` (partial/move) -> `Green` (3D-locked) -> dim steady green (saturated) live palette on **all scans** (both fresh and rescan), with `ScanScreen` showing the legend and live progress bar across both modes.
+  2. Lowered saturated green PWM from `110/255` (`0x006E00`) to `10/255` (`0x000A00`) and locked green to `128/255` flash / `14/255` idle (`255` red/purple active) to match perceptual WS2812 ~2.2 gamma so finished LEDs look genuinely dim next to active targets.
+  3. Replaced per-hypothesis `Quaternion.toRotationMatrix()`, `Vec3`, `TrackSample`, `groupBy`, and `List.sorted()` allocations inside `ShortWindowTracker.evaluate3DHypothesis` with cycle-cached `CachedFrameProj` scalars and reusable `EvalScratch` primitive arrays + inline insertion sort, eliminating the multi-hundred-MB GC churn during `"Detecting & decoding LEDs"`.

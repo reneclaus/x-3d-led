@@ -162,7 +162,7 @@ fun ScanScreen(
                         ) {
                             RescanLegendItem(Color(0xFFFF0000), "Missing")
                             RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
-                            RescanLegendItem(Color(0xFF00DC00), "Locked")
+                            RescanLegendItem(Color(0xFF00C853), "Locked")
                             RescanLegendItem(Color(0xFFD0D0D0), "Anchor")
                         }
 
@@ -196,7 +196,10 @@ fun ScanScreen(
         }
 
         // Live / Replay Camera Viewport + 360° Coverage Ring
-        ScanPreviewCard(diagnostics = uiState.diagnostics)
+        ScanPreviewCard(
+            diagnostics = uiState.diagnostics,
+            isMergeTargetSelected = uiState.mergeTargetProfile != null
+        )
 
         // Reconstruction progress card (immediately visible below preview)
         if (uiState.isReconstructing) {
@@ -495,7 +498,10 @@ fun ScanScreen(
 }
 
 @Composable
-private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
+private fun ScanPreviewCard(
+    diagnostics: ScanLiveDiagnostics,
+    isMergeTargetSelected: Boolean = false
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -606,8 +612,9 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
                                 "Sync ✓ • ${lp.missingLockedCount}/${lp.expectedMissingCount} " +
                                     "missing • ${lp.activeGroupCount}g • $accel"
                             lp.decodedCycles > 0 ->
-                                "Decoded: ${lp.totalDecodedLeds} • Locked: ${lp.totalLockedLeds}" +
-                                    " • ${lp.activeGroupCount}g • $accel"
+                                "Locked: ${lp.totalLockedLeds} • " +
+                                    "Partial: ${lp.missingPartialCount} • " +
+                                    "${lp.activeGroupCount}g • $accel"
                             else -> "$accel live ready"
                         }
                     Text(
@@ -652,6 +659,40 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
                         } fps • ${diagnostics.blobCount} blobs",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            val lp = diagnostics.liveProgress
+            if (!lp.isRescanMode && !isMergeTargetSelected) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RescanLegendItem(Color(0xFFFF0000), "Unseen")
+                    RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
+                    RescanLegendItem(Color(0xFF00C853), "Locked")
+                }
+                if (diagnostics.isScanning &&
+                    !diagnostics.isReplayMode &&
+                    lp.expectedMissingCount > 0
+                ) {
+                    val frac =
+                        (lp.totalLockedLeds.toFloat() / lp.expectedMissingCount.coerceAtLeast(1))
+                            .coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text =
+                        if (!lp.liveSyncLocked) {
+                            "Calibrating sync…"
+                        } else {
+                            "Locked: ${lp.totalLockedLeds}/${lp.expectedMissingCount} " +
+                                "(${lp.missingPartialCount} partial) • ${lp.activeGroupCount}g"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

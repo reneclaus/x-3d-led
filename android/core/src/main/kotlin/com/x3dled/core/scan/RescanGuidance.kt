@@ -29,12 +29,12 @@ enum class LiveLedState(
     val steadyAlways: Boolean = false
 ) {
     IGNORED(activeRgb = 0x000000, idleRgb = 0x000000),
-    ANCHOR_NEEDED(activeRgb = 0x696969, idleRgb = 0x000000),
-    ANCHOR_LOCKED(activeRgb = 0x202430, idleRgb = 0x000000),
-    TARGET_UNSEEN(activeRgb = 0xFF0000, idleRgb = 0x550000),
-    TARGET_PARTIAL(activeRgb = 0xE600FF, idleRgb = 0x4B005F),
-    TARGET_LOCKED(activeRgb = 0x00FF00, idleRgb = 0x005A00),
-    TARGET_SATURATED(activeRgb = 0x006E00, idleRgb = 0x006E00, steadyAlways = true);
+    ANCHOR_NEEDED(activeRgb = 0x555555, idleRgb = 0x000000),
+    ANCHOR_LOCKED(activeRgb = 0x101218, idleRgb = 0x000000),
+    TARGET_UNSEEN(activeRgb = 0xFF0000, idleRgb = 0x280000),
+    TARGET_PARTIAL(activeRgb = 0xE600FF, idleRgb = 0x240030),
+    TARGET_LOCKED(activeRgb = 0x008000, idleRgb = 0x000E00),
+    TARGET_SATURATED(activeRgb = 0x000A00, idleRgb = 0x000A00, steadyAlways = true);
 
     val packedRgb: Int get() = activeRgb
 }
@@ -182,6 +182,8 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
         roles =
             Array(ledCount) { idx ->
                 if (!isRescanMode) {
+                    expectedMissingMask[idx] = true
+                    missingExpect++
                     RescanLedRole.TARGET
                 } else {
                     val pt = byIdx[idx]
@@ -215,18 +217,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                     RescanLedRole.TARGET -> LiveLedState.TARGET_UNSEEN
                 }
             }
-        activeRgbColors =
-            IntArray(ledCount) { idx ->
-                if (!isRescanMode) 0xFFFFFF else states[idx].activeRgb
-            }
-        idleRgbColors =
-            IntArray(ledCount) { idx ->
-                if (!isRescanMode) 0x000000 else states[idx].idleRgb
-            }
-        steadyAlwaysMask =
-            BooleanArray(ledCount) { idx ->
-                isRescanMode && states[idx].steadyAlways
-            }
+        activeRgbColors = IntArray(ledCount) { idx -> states[idx].activeRgb }
+        idleRgbColors = IntArray(ledCount) { idx -> states[idx].idleRgb }
+        steadyAlwaysMask = BooleanArray(ledCount) { idx -> states[idx].steadyAlways }
         basePositions =
             Array(ledCount) { idx ->
                 byIdx[idx]?.takeIf { it.status != LedStatus.UNSEEN }?.position()
@@ -473,15 +466,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                     }
                 }
             states[idx] = nextState
-            if (!isRescanMode) {
-                activeRgbColors[idx] = 0xFFFFFF
-                idleRgbColors[idx] = 0x000000
-                steadyAlwaysMask[idx] = false
-            } else {
-                activeRgbColors[idx] = nextState.activeRgb
-                idleRgbColors[idx] = nextState.idleRgb
-                steadyAlwaysMask[idx] = nextState.steadyAlways
-            }
+            activeRgbColors[idx] = nextState.activeRgb
+            idleRgbColors[idx] = nextState.idleRgb
+            steadyAlwaysMask[idx] = nextState.steadyAlways
         }
     }
 

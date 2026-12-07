@@ -267,15 +267,26 @@ class RescanGuidanceTest {
             outBuffer = bufSlot1
         )
 
-        // Saturated target 32 is solid green (0, 0x6E, 0) on BOTH slot 0 and slot 1
-        assertEquals(0x6E, bufSlot0.getGreen(targetLed))
-        assertEquals(0x6E, bufSlot1.getGreen(targetLed))
-        // Inactive group unseen target 33 holds constant dim red (0x55, 0, 0) on both slots
-        assertEquals(0x55, bufSlot0.getRed(inactiveLed))
-        assertEquals(0x55, bufSlot1.getRed(inactiveLed))
+        // Saturated target 32 is genuinely dim solid green (0, 0x0A, 0) on BOTH slot 0 and slot 1
+        assertEquals(0x0A, bufSlot0.getGreen(targetLed))
+        assertEquals(0x0A, bufSlot1.getGreen(targetLed))
+        // Inactive group unseen target 33 holds constant dim red (0x28, 0, 0) on both slots
+        assertEquals(0x28, bufSlot0.getRed(inactiveLed))
+        assertEquals(0x28, bufSlot1.getRed(inactiveLed))
         // Active group unseen target 36 is dark on slot 0 and bright red on slot 1
         assertEquals(0, bufSlot0.getRed(36))
         assertEquals(0xFF, bufSlot1.getRed(36))
+
+        // Verify fresh scans (baseCloud = null) also use the Red -> Purple -> Green color guidance
+        val freshTracker = LiveScanProgressTracker(ledCount = 40, baseCloud = null)
+        assertEquals(40, freshTracker.snapshot().expectedMissingCount)
+        assertEquals(0xFF0000, freshTracker.snapshotRgbColors()[0])
+        freshTracker.ingestCycle(0, listOf(obsFor(f1)), frames, intrinsics = intr)
+        assertEquals(LiveLedState.TARGET_PARTIAL, freshTracker.stateOf(targetLed))
+        assertEquals(0xE600FF, freshTracker.snapshotRgbColors()[targetLed])
+        freshTracker.ingestCycle(1, listOf(obsFor(f2), obsFor(f3)), frames, intrinsics = intr)
+        assertEquals(LiveLedState.TARGET_LOCKED, freshTracker.stateOf(targetLed))
+        assertEquals(0x008000, freshTracker.snapshotRgbColors()[targetLed])
     }
 
     @Test
