@@ -9,6 +9,7 @@ import com.x3dled.core.model.Vec3
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -56,31 +57,64 @@ object CloudMerger {
             )
         }
 
-        // Robust 2-round similarity fit (Horn's quaternion eigensolver)
-        var inliers = commonIndices
+        // 1. Deterministic 3-point RANSAC rigid consensus (handles branches shifted by ornaments)
         var transform =
-            fitSimilarity(
-                src = inliers.map { suppByIdx[it]!!.position() },
-                dst = inliers.map { baseByIdx[it]!!.position() }
-            )
-        repeat(2) {
-            val filtered =
-                commonIndices.filter { idx ->
-                    val aligned = transform.transform(suppByIdx[idx]!!.position())
-                    (aligned - baseByIdx[idx]!!.position()).norm() <= 0.12
-                }
-            if (filtered.size >= 6) {
-                inliers = filtered
-                transform =
-                    fitSimilarity(
-                        src = inliers.map { suppByIdx[it]!!.position() },
-                        dst = inliers.map { baseByIdx[it]!!.position() }
-                    )
+            if (commonIndices.size >= 8) {
+                ransacRigidInit(commonIndices, suppByIdx, baseByIdx)
+            } else {
+                fitWeightedSimilarity(
+                    src = commonIndices.map { suppByIdx[it]!!.position() },
+                    dst = commonIndices.map { baseByIdx[it]!!.position() },
+                    weights = DoubleArray(commonIndices.size) { 1.0 },
+                    allowScale = true
+                )
             }
+
+        var inliers =
+            commonIndices.filter { idx ->
+                (transform.transform(suppByIdx[idx]!!.position()) - baseByIdx[idx]!!.position())
+                    .norm() <= 0.06
+            }
+        if (inliers.size < 6) {
+            inliers =
+                commonIndices.filter { idx ->
+                    (transform.transform(suppByIdx[idx]!!.position()) - baseByIdx[idx]!!.position())
+                        .norm() <= 0.10
+                }
+        }
+        if (inliers.size < 6) inliers = commonIndices
+
+        // 2. Huber IRLS refinement with tight scale bounds (0.94..1.06)
+        val srcAll = commonIndices.map { suppByIdx[it]!!.position() }
+        val dstAll = commonIndices.map { baseByIdx[it]!!.position() }
+        repeat(4) {
+            val weights =
+                DoubleArray(commonIndices.size) { k ->
+                    val err = (transform.transform(srcAll[k]) - dstAll[k]).norm()
+                    when {
+                        err <= 0.025 -> 1.0
+                        err <= 0.055 -> 0.025 / err
+                        else -> 1e-4
+                    }
+                }
+            transform =
+                fitWeightedSimilarity(
+                    src = srcAll,
+                    dst = dstAll,
+                    weights = weights,
+                    allowScale = true
+                )
         }
 
+        val consensus =
+            commonIndices.filter { idx ->
+                (transform.transform(suppByIdx[idx]!!.position()) - baseByIdx[idx]!!.position())
+                    .norm() <= 0.06
+            }.ifEmpty { inliers }
+        val finalInliers = if (consensus.size >= 6) consensus else commonIndices
+
         val residualsSq =
-            inliers.map { idx ->
+            finalInliers.map { idx ->
                 val d =
                     transform.transform(suppByIdx[idx]!!.position()) - baseByIdx[idx]!!.position()
                 d.normSq()
@@ -104,8 +138,11 @@ object CloudMerger {
                     val qSupp = scoreQuality(sPt)
                     val dist = (pBase - pSupp).norm()
                     val fusedPos =
-                        if (dist <= 0.12) {
-                            (pBase * qBase + pSupp * qSupp) / (qBase + qSupp)
+                        if (dist <= 0.10) {
+                            // Slight preference for newer scan geometry if a branch shifted slightly.
+                            val wBase = qBase
+                            val wSupp = qSupp * 1.15
+                            (pBase * wBase + pSupp * wSupp) / (wBase + wSupp)
                         } else if (qBase >= qSupp) {
                             pBase
                         } else {
@@ -150,10 +187,68 @@ object CloudMerger {
             MergeResult(
                 mergedCloud = normalized,
                 newlyMeasuredCount = newlyMeasured,
-                commonAnchorCount = inliers.size,
+                commonAnchorCount = finalInliers.size,
                 alignmentRmsCm = rmsCm
             )
         )
+    }
+
+    private fun ransacRigidInit(
+        commonIndices: List<Int>,
+        suppByIdx: Map<Int, LedPoint>,
+        baseByIdx: Map<Int, LedPoint>
+    ): Similarity3 {
+        val m = commonIndices.size
+        val srcPts = Array(m) { suppByIdx[commonIndices[it]]!!.position() }
+        val dstPts = Array(m) { baseByIdx[commonIndices[it]]!!.position() }
+        val truncSq = 0.025 * 0.025
+        var bestLoss = Double.POSITIVE_INFINITY
+        var bestModel =
+            fitWeightedSimilarity(
+                src = srcPts.toList(),
+                dst = dstPts.toList(),
+                weights = DoubleArray(m) { 1.0 },
+                allowScale = false
+            )
+
+        var seed = 0x5DEECE66DL
+        fun nextInt(bound: Int): Int {
+            seed = (seed * 25214903917L + 11L) and ((1L shl 48) - 1L)
+            return ((seed ushr 17) % bound.toLong()).toInt()
+        }
+
+        val unitWeights = DoubleArray(3) { 1.0 }
+        repeat(120) {
+            val i0 = nextInt(m)
+            var i1 = nextInt(m)
+            var i2 = nextInt(m)
+            if (i1 == i0) i1 = (i0 + 1) % m
+            if (i2 == i0 || i2 == i1) i2 = (i1 + 1) % m
+            if (i2 == i0) i2 = (i0 + 2) % m
+
+            val a = srcPts[i1] - srcPts[i0]
+            val b = srcPts[i2] - srcPts[i0]
+            val crossArea = 0.5 * a.cross(b).norm()
+            if (crossArea < 0.005) return@repeat
+
+            val cand =
+                fitWeightedSimilarity(
+                    src = listOf(srcPts[i0], srcPts[i1], srcPts[i2]),
+                    dst = listOf(dstPts[i0], dstPts[i1], dstPts[i2]),
+                    weights = unitWeights,
+                    allowScale = false
+                )
+            var loss = 0.0
+            for (k in 0 until m) {
+                val errSq = (cand.transform(srcPts[k]) - dstPts[k]).normSq()
+                loss += min(errSq, truncSq)
+            }
+            if (loss < bestLoss) {
+                bestLoss = loss
+                bestModel = cand
+            }
+        }
+        return bestModel
     }
 
     private fun scoreQuality(pt: LedPoint): Double =
@@ -171,10 +266,15 @@ object CloudMerger {
         )
 
     /**
-     * Horn's closed-form quaternion alignment for `dst ~= scale * R * src + t`.
+     * Weighted Horn closed-form quaternion alignment for `dst ~= scale * R * src + t`.
      */
-    private fun fitSimilarity(src: List<Vec3>, dst: List<Vec3>): Similarity3 {
-        val n = src.size.toDouble()
+    private fun fitWeightedSimilarity(
+        src: List<Vec3>,
+        dst: List<Vec3>,
+        weights: DoubleArray,
+        allowScale: Boolean
+    ): Similarity3 {
+        var wSum = 0.0
         var mx = 0.0
         var my = 0.0
         var mz = 0.0
@@ -182,15 +282,17 @@ object CloudMerger {
         var dy = 0.0
         var dz = 0.0
         for (i in src.indices) {
-            mx += src[i].x
-            my += src[i].y
-            mz += src[i].z
-            dx += dst[i].x
-            dy += dst[i].y
-            dz += dst[i].z
+            val w = weights[i].coerceAtLeast(1e-6)
+            wSum += w
+            mx += w * src[i].x
+            my += w * src[i].y
+            mz += w * src[i].z
+            dx += w * dst[i].x
+            dy += w * dst[i].y
+            dz += w * dst[i].z
         }
-        val meanSrc = Vec3(mx / n, my / n, mz / n)
-        val meanDst = Vec3(dx / n, dy / n, dz / n)
+        val meanSrc = Vec3(mx / wSum, my / wSum, mz / wSum)
+        val meanDst = Vec3(dx / wSum, dy / wSum, dz / wSum)
 
         var sxx = 0.0
         var sxy = 0.0
@@ -202,22 +304,21 @@ object CloudMerger {
         var szy = 0.0
         var szz = 0.0
         var srcVar = 0.0
-        var dstVar = 0.0
 
         for (i in src.indices) {
+            val w = weights[i].coerceAtLeast(1e-6)
             val a = src[i] - meanSrc
             val b = dst[i] - meanDst
-            srcVar += a.normSq()
-            dstVar += b.normSq()
-            sxx += a.x * b.x
-            sxy += a.x * b.y
-            sxz += a.x * b.z
-            syx += a.y * b.x
-            syy += a.y * b.y
-            syz += a.y * b.z
-            szx += a.z * b.x
-            szy += a.z * b.y
-            szz += a.z * b.z
+            srcVar += w * a.normSq()
+            sxx += w * a.x * b.x
+            sxy += w * a.x * b.y
+            sxz += w * a.x * b.z
+            syx += w * a.y * b.x
+            syy += w * a.y * b.y
+            syz += w * a.y * b.z
+            szx += w * a.z * b.x
+            szy += w * a.z * b.y
+            szz += w * a.z * b.z
         }
 
         // Horn's 4x4 symmetric N matrix for [qw, qx, qy, qz]
@@ -231,13 +332,19 @@ object CloudMerger {
         val qVec = largestEigenvector4x4(nMat)
         val rot = Quaternion(qx = qVec[1], qy = qVec[2], qz = qVec[3], qw = qVec[0]).normalized()
 
-        var crossSum = 0.0
-        for (i in src.indices) {
-            val ra = rot.rotate(src[i] - meanSrc)
-            crossSum += ra.dot(dst[i] - meanDst)
-        }
-        val rawScale = if (srcVar > 1e-9) crossSum / srcVar else 1.0
-        val scale = rawScale.coerceIn(0.85, 1.15)
+        val scale =
+            if (!allowScale) {
+                1.0
+            } else {
+                var crossSum = 0.0
+                for (i in src.indices) {
+                    val w = weights[i].coerceAtLeast(1e-6)
+                    val ra = rot.rotate(src[i] - meanSrc)
+                    crossSum += w * ra.dot(dst[i] - meanDst)
+                }
+                val rawScale = if (srcVar > 1e-9) crossSum / srcVar else 1.0
+                rawScale.coerceIn(0.94, 1.06)
+            }
         val trans = meanDst - rot.rotate(meanSrc) * scale
         return Similarity3(scale, rot, trans)
     }

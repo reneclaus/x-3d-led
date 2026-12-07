@@ -6,6 +6,7 @@ import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CodecConfig
 import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.model.RoomPlane
 import com.x3dled.core.model.ScanFrameMeta
@@ -17,7 +18,11 @@ import com.x3dled.core.recon.ReconstructionResult
 import com.x3dled.core.recon.ReconstructionStage
 import com.x3dled.core.scan.BlobDetector
 import com.x3dled.core.scan.DetectedBlob
+import com.x3dled.core.scan.LiveScanProgressSnapshot
+import com.x3dled.core.scan.LiveScanProgressTracker
+import com.x3dled.core.scan.ShortWindowTracker
 import com.x3dled.core.scan.SparseEccCodec
+import com.x3dled.core.scan.SyncLatencyCalibrator
 import java.io.File
 import java.util.Collections
 import kotlin.math.PI
@@ -26,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +52,7 @@ data class ScanLiveDiagnostics(
     val trackingHealth: TrackingHealth = TrackingHealth.TRACKING,
     val latestFrame: GrayscaleFrame? = null,
     val latestBlobs: List<DetectedBlob> = emptyList(),
+    val liveProgress: LiveScanProgressSnapshot = LiveScanProgressSnapshot(),
     val statusMessage: String = "Ready to scan"
 ) {
     companion object {
@@ -68,6 +75,9 @@ class ScanOrchestrator(
     private var activeSource: FramePoseSource? = null
     private var captureJob: Job? = null
     private var wledDriverJob: Job? = null
+    private var liveDecodeJob: Job? = null
+    private var completedCyclesChannel: Channel<Int>? = null
+    private var liveTracker: LiveScanProgressTracker? = null
     private var recorder: SessionRecorder? = null
 
     private var isDemoSession = false
@@ -92,11 +102,16 @@ class ScanOrchestrator(
 
     val sessionStartMonoNsProvider: () -> Long = { sessionStartMonoNs }
 
-    fun startLiveScan(source: FramePoseSource, recordRawSession: Boolean) {
+    fun startLiveScan(
+        source: FramePoseSource,
+        recordRawSession: Boolean,
+        rescanBaseCloud: LedCloud? = null
+    ) {
         resetSession(
             isReplay = false,
             ledCount = wledRepository.activeLedCount(),
-            recordRaw = recordRawSession
+            recordRaw = recordRawSession,
+            rescanBaseCloud = rescanBaseCloud
         )
         activeSource = source
         _diagnostics.update {
@@ -243,6 +258,10 @@ class ScanOrchestrator(
     suspend fun stopCaptureOnly() {
         captureJob?.cancel()
         captureJob = null
+        liveDecodeJob?.cancel()
+        liveDecodeJob = null
+        completedCyclesChannel?.close()
+        completedCyclesChannel = null
         activeSource?.stop()
         activeSource = null
         stopWledDriverAndRelease()
@@ -251,9 +270,18 @@ class ScanOrchestrator(
 
     fun lastRecordedDir(): String? = recorder?.outputDir?.absolutePath
 
-    private fun resetSession(isReplay: Boolean, ledCount: Int, recordRaw: Boolean) {
+    private fun resetSession(
+        isReplay: Boolean,
+        ledCount: Int,
+        recordRaw: Boolean,
+        rescanBaseCloud: LedCloud? = null
+    ) {
         captureJob?.cancel()
         wledDriverJob?.cancel()
+        liveDecodeJob?.cancel()
+        liveDecodeJob = null
+        completedCyclesChannel?.close()
+        completedCyclesChannel = null
         isDemoSession = isReplay
         if (!isReplay) demoBundle = null
         configuredLedCount = ledCount.coerceIn(1, 1024)
@@ -280,7 +308,14 @@ class ScanOrchestrator(
             } else {
                 null
             }
-        _diagnostics.value = ScanLiveDiagnostics(isScanning = false, isReplayMode = isReplay)
+        val tracker = LiveScanProgressTracker(configuredLedCount, rescanBaseCloud)
+        liveTracker = tracker
+        _diagnostics.value =
+            ScanLiveDiagnostics(
+                isScanning = false,
+                isReplayMode = isReplay,
+                liveProgress = tracker.snapshot()
+            )
     }
 
     private fun launchCaptureLoop(
@@ -409,19 +444,45 @@ class ScanOrchestrator(
                     delay(codec.calibrationSlotDurationMs.toLong())
                 }
 
-                // 2. Continuous SPARSE_ECC_V1 cycles
+                // 2. Continuous SPARSE_ECC_V1 cycles (masked + color-coded when rescanning)
+                val cycleChan = Channel<Int>(Channel.CONFLATED)
+                completedCyclesChannel = cycleChan
+                val tracker = liveTracker
+                val cacheDir = liveCacheDir
+                if (tracker != null && cacheDir != null) {
+                    liveDecodeJob =
+                        launchLiveDecodeLoop(
+                            codec = codec,
+                            tracker = tracker,
+                            cacheDir = cacheDir,
+                            cycleChannel = cycleChan,
+                            ledCount = ledCount
+                        )
+                }
+
                 var cycleIdx = 0
                 while (isActive) {
                     val groupIdx = cycleIdx % codec.groupCount
                     for (slotInCycle in 0 until codec.codeLength) {
                         if (!isActive) return@launch
                         val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
-                        SparseEccCodec.renderEncodingPattern(
-                            slotInCycle = slotInCycle,
-                            activeGroup = groupIdx,
-                            groupCount = codec.groupCount,
-                            outBuffer = rgbBuffer
-                        )
+                        val colors = tracker?.snapshotRgbColors()
+                        if (colors != null) {
+                            SparseEccCodec.renderEncodingPattern(
+                                slotInCycle = slotInCycle,
+                                activeGroup = groupIdx,
+                                ledRgbColors = colors,
+                                groupCount = codec.groupCount,
+                                outBuffer = rgbBuffer
+                            )
+                        } else {
+                            SparseEccCodec.renderEncodingPattern(
+                                slotInCycle = slotInCycle,
+                                activeGroup = groupIdx,
+                                groupCount = codec.groupCount,
+                                outBuffer = rgbBuffer
+                            )
+                        }
                         client.sendFrame(rgbBuffer)
                         emittedEvents.add(
                             WledEvent(
@@ -434,9 +495,90 @@ class ScanOrchestrator(
                         )
                         delay(codec.slotDurationMs.toLong())
                     }
+                    cycleChan.trySend(cycleIdx)
                     cycleIdx++
                 }
             }
+    }
+
+    private fun launchLiveDecodeLoop(
+        codec: CodecConfig,
+        tracker: LiveScanProgressTracker,
+        cacheDir: File,
+        cycleChannel: Channel<Int>,
+        ledCount: Int
+    ): Job = scope.launch(Dispatchers.Default) {
+        delay(450L)
+        var syncDelayMs = 120.0
+        var locked = false
+        for (attempt in 0 until 2) {
+            val calibEvents =
+                synchronized(emittedEvents) {
+                    emittedEvents.filter { it.phase == ScanPhase.CALIBRATION }.toList()
+                }
+            val calibFrames = synchronized(capturedFrames) { capturedFrames.toList() }
+            val res = SyncLatencyCalibrator.calibrate(calibEvents, calibFrames)
+            if (res.confidence >= 0.15) {
+                syncDelayMs = res.estimatedDelayMs
+                locked = true
+                break
+            }
+            if (attempt == 0) delay(500L)
+        }
+        val snapAfterSync = tracker.setSyncLocked(syncDelayMs)
+        _diagnostics.update { it.copy(liveProgress = snapAfterSync) }
+        Log.i(TAG, "Live sync ${if (locked) "locked" else "fallback"}: ${syncDelayMs}ms")
+
+        for (cycleIdx in cycleChannel) {
+            if (!isActive) break
+            val waitMs = (syncDelayMs + 140.0).toLong().coerceIn(150L, 550L)
+            delay(waitMs)
+            val intr = capturedIntrinsics ?: continue
+            val cycleEvents =
+                synchronized(emittedEvents) {
+                    emittedEvents.filter {
+                        it.phase == ScanPhase.ENCODING && it.cycleIndex == cycleIdx
+                    }.toList()
+                }
+            if (cycleEvents.isEmpty()) continue
+            val tMin = cycleEvents.first().sentTimestampMs - 50.0
+            val tMax = cycleEvents.last().sentTimestampMs + syncDelayMs + 150.0
+            val cycleFrames =
+                synchronized(capturedFrames) {
+                    capturedFrames.filter { it.timestampMs in tMin..tMax }
+                }
+            if (cycleFrames.size < 4) continue
+
+            val miniSession =
+                ScanSession(
+                    ledCount = ledCount,
+                    intrinsics = intr,
+                    codec = codec,
+                    wledEvents = cycleEvents,
+                    frames = cycleFrames
+                )
+            val obs =
+                ShortWindowTracker.extractObservations(
+                    session = miniSession,
+                    syncDelayMs = syncDelayMs,
+                    frameLoader = { meta ->
+                        val f = File(cacheDir, meta.imagePath)
+                        if (!f.exists()) {
+                            null
+                        } else {
+                            val bytes = f.readBytes()
+                            if (bytes.size == intr.width * intr.height) {
+                                GrayscaleFrame(intr.width, intr.height, bytes)
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                )
+            val byFrame = cycleFrames.associateBy { it.frameIndex }
+            val snap = tracker.ingestCycle(cycleIdx, obs, byFrame)
+            _diagnostics.update { it.copy(liveProgress = snap) }
+        }
     }
 
     private suspend fun stopWledDriverAndRelease() {

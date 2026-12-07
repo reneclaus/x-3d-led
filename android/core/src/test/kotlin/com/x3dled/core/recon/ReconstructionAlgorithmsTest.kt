@@ -230,5 +230,63 @@ class ReconstructionAlgorithmsTest {
         )
     }
 
+    @Test
+    fun cloudMergerHandlesBranchShiftsBetweenScans() {
+        val fullTruth =
+            (0 until 40).map { i ->
+                val u = i / 39.0
+                val th = i * 0.25
+                val r = 0.50 * (1.0 - 0.5 * u)
+                Vec3(r * cos(th), r * sin(th), 0.2 + u * 1.4)
+            }
+        // Base has 0..29 measured
+        val basePts =
+            fullTruth.mapIndexed { i, p ->
+                LedPoint(
+                    index = i,
+                    x = p.x,
+                    y = p.y,
+                    z = p.z,
+                    status = if (i < 30) LedStatus.MEASURED else LedStatus.UNSEEN,
+                    confidence = 0.9,
+                    observationCount = 12,
+                    reprojectionErrorPx = 0.4
+                )
+            }
+        val baseCloud = LedCloud(treeId = "base-shift", ledCount = 40, leds = basePts)
+
+        // Supplement rotated & shifted, with 25% of overlapping anchors (indices 6..12) sagging 8cm down
+        val rotZ = Quaternion(0.0, 0.0, sin(PI / 6.0), cos(PI / 6.0))
+        val offset = Vec3(0.8, -0.4, 0.3)
+        val suppPts =
+            fullTruth.mapIndexed { i, p ->
+                if (i >= 5) {
+                    val sag = if (i in 6..12) Vec3(0.03, -0.02, -0.08) else Vec3(0.0, 0.0, 0.0)
+                    val tp = rotZ.rotate(p + sag) + offset
+                    LedPoint(
+                        index = i,
+                        x = tp.x,
+                        y = tp.y,
+                        z = tp.z,
+                        status = LedStatus.MEASURED,
+                        confidence = 0.9,
+                        observationCount = 12,
+                        reprojectionErrorPx = 0.4
+                    )
+                } else {
+                    LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                }
+            }
+        val suppCloud = LedCloud(treeId = "supp-shift", ledCount = 40, leds = suppPts)
+
+        val merged = CloudMerger.merge(baseCloud, suppCloud).getOrThrow()
+        assertEquals(40, merged.mergedCloud.measuredCount)
+        assertEquals(10, merged.newlyMeasuredCount)
+        assertTrue(
+            merged.alignmentRmsCm < 1.0,
+            "Expected RANSAC+Huber consensus RMS < 1.0 cm despite 8cm shifted branch, got ${merged.alignmentRmsCm} cm"
+        )
+    }
+
     private fun absSum(vals: List<Double>): Double = kotlin.math.abs(vals.sum() / vals.size)
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -126,21 +127,69 @@ fun ScanScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Rescanning: ${target.name}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text =
-                            "New measured LEDs will merge into \"${target.name}\" " +
-                                "(${target.cloud.measuredCount}/${target.cloud.ledCount} measured).",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    TextButton(onClick = viewModel::clearMergeTarget) {
-                        Text("New Scan")
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Rescanning: ${target.name}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text =
+                                    "Only missing LEDs + alignment anchors will flash, shifting " +
+                                        "color dynamically as data locks " +
+                                        "(${target.cloud.measuredCount}/${target.cloud.ledCount}).",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            TextButton(onClick = viewModel::clearMergeTarget) {
+                                Text("New Scan")
+                            }
+                        }
+
+                        // Physical tree color legend during rescan
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RescanLegendItem(Color(0xFFFFF078), "Missing")
+                            RescanLegendItem(Color(0xFF3CFFFF), "Move for 3D")
+                            RescanLegendItem(Color(0xFF28EB50), "Locked")
+                            RescanLegendItem(Color(0xFFFFA0FF), "Anchor")
+                        }
+
+                        val lp = uiState.diagnostics.liveProgress
+                        if (uiState.diagnostics.isScanning && lp.isRescanMode) {
+                            val totalMissing = lp.expectedMissingCount.coerceAtLeast(1)
+                            val frac = (lp.missingLockedCount.toFloat() / totalMissing)
+                                .coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val statusText =
+                                if (!lp.liveSyncLocked) {
+                                    "Calibrating sync…"
+                                } else {
+                                    "Missing locked: ${lp.missingLockedCount} / " +
+                                        "${lp.expectedMissingCount} " +
+                                        "(${lp.missingPartialCount} partial) • " +
+                                        "Anchors: ${lp.anchorsLockedCount}/${lp.anchorsTotalCount}"
+                                }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     }
                 }
             }
@@ -547,6 +596,34 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
                     )
                 }
 
+                if (diagnostics.isScanning && !diagnostics.isReplayMode) {
+                    val lp = diagnostics.liveProgress
+                    val pillText =
+                        when {
+                            lp.isRescanMode && !lp.liveSyncLocked -> "Calibrating sync…"
+                            lp.isRescanMode ->
+                                "Sync ✓ • ${lp.missingLockedCount}/${lp.expectedMissingCount} " +
+                                    "missing • ${lp.missingPartialCount} partial"
+                            lp.decodedCycles > 0 ->
+                                "Decoded: ${lp.totalDecodedLeds} • Locked: ${lp.totalLockedLeds}"
+                            else -> null
+                        }
+                    if (pillText != null) {
+                        Text(
+                            text = pillText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 // HUD metrics bar at bottom
                 Row(
                     modifier =
@@ -618,4 +695,21 @@ private fun grayscaleToImageBitmap(
         dstH,
         android.graphics.Bitmap.Config.ARGB_8888
     ).asImageBitmap()
+}
+
+@Composable
+private fun RescanLegendItem(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier =
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(text = label, style = MaterialTheme.typography.labelSmall)
+    }
 }

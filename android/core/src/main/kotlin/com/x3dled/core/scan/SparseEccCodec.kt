@@ -134,4 +134,24 @@ object SparseEccCodec {
             }
         }
     }
+
+    /**
+     * Renders an encoding pattern slot using per-LED packed RGB colors (`0xRRGGBB`, `0` = muted).
+     */
+    fun renderEncodingPattern(
+        slotInCycle: Int,
+        activeGroup: Int,
+        ledRgbColors: IntArray,
+        groupCount: Int = DEFAULT_GROUP_COUNT,
+        outBuffer: RgbBuffer
+    ) {
+        for (i in 0 until outBuffer.ledCount) {
+            val rgb = if (i < ledRgbColors.size) ledRgbColors[i] else 0xFFFFFF
+            if (rgb != 0 && ledSlotState(i, slotInCycle, activeGroup, groupCount)) {
+                outBuffer.setLed(i, (rgb ushr 16) and 0xFF, (rgb ushr 8) and 0xFF, rgb and 0xFF)
+            } else {
+                outBuffer.setLed(i, 0, 0, 0)
+            }
+        }
+    }
 }

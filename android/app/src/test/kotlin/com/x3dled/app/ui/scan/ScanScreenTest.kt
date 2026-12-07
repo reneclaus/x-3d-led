@@ -75,4 +75,31 @@ class ScanScreenTest {
         assertTrue(savedCallbackCalled)
         assertTrue(store.profiles.value.any { it.name == "Patio Pine" })
     }
+
+    @Test
+    fun rescanBannerDisplaysMissingLedColorLegend() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val demoProfile = store.profiles.value.first()
+        store.requestMergeForProfile(demoProfile.id)
+        val vm =
+            ScanViewModel(
+                appContext = ctx,
+                wledRepository = WledRepository(),
+                treeProfileStore = store,
+                demoFrameIntervalMs = 0L
+            )
+
+        composeRule.setContent {
+            X3dLedTheme {
+                ScanScreen(viewModel = vm)
+            }
+        }
+
+        composeRule.onNodeWithTag("scan_merge_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Missing").assertIsDisplayed()
+        composeRule.onNodeWithText("Move for 3D").assertIsDisplayed()
+        composeRule.onNodeWithText("Locked").assertIsDisplayed()
+        composeRule.onNodeWithText("Anchor").assertIsDisplayed()
+    }
 }

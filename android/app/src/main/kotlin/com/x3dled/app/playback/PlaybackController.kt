@@ -53,6 +53,9 @@ class PlaybackController(
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private var renderJob: Job? = null
+
+    @Volatile
+    private var activeLoopToken: Any? = null
     private var simTimeSec: Double = 0.0
 
     init {
@@ -94,6 +97,7 @@ class PlaybackController(
 
     fun pause(notifyService: Boolean = true) {
         val wasPlaying = _state.value.isPlaying || renderJob != null
+        activeLoopToken = null
         renderJob?.cancel()
         renderJob = null
         _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
@@ -104,6 +108,7 @@ class PlaybackController(
     }
 
     fun stop(notifyService: Boolean = true) {
+        activeLoopToken = null
         renderJob?.cancel()
         renderJob = null
         simTimeSec = 0.0
@@ -149,6 +154,8 @@ class PlaybackController(
 
     private fun startRenderLoop() {
         renderJob?.cancel()
+        val loopToken = Any()
+        activeLoopToken = loopToken
         renderJob =
             scope.launch(Dispatchers.Default) {
                 val connState = wledRepository.connectionState.value
@@ -164,15 +171,7 @@ class PlaybackController(
                 var emaFps = 60.0
                 var sendFailures = 0L
 
-                _state.update {
-                    it.copy(
-                        isPlaying = true,
-                        isStreamingToWled = client != null,
-                        wledTargetName = (connState as? ConnectionState.Connected)?.device?.name
-                    )
-                }
-
-                while (isActive) {
+                while (isActive && activeLoopToken === loopToken) {
                     val nowNs = System.nanoTime()
                     val dtSec = ((nowNs - lastTickNs) / 1_000_000_000.0).coerceIn(0.001, 0.1)
                     lastTickNs = nowNs
@@ -201,14 +200,18 @@ class PlaybackController(
                     }
 
                     _state.update { prev ->
-                        prev.copy(
-                            isPlaying = true,
-                            measuredFps = emaFps,
-                            isStreamingToWled = liveClient != null,
-                            wledTargetName = liveConn?.device?.name,
-                            latestRgb = rgbBuffer.bytes.copyOf(),
-                            frameSequence = prev.frameSequence + 1L
-                        )
+                        if (activeLoopToken !== loopToken) {
+                            prev
+                        } else {
+                            prev.copy(
+                                isPlaying = true,
+                                measuredFps = emaFps,
+                                isStreamingToWled = liveClient != null,
+                                wledTargetName = liveConn?.device?.name,
+                                latestRgb = rgbBuffer.bytes.copyOf(),
+                                frameSequence = prev.frameSequence + 1L
+                            )
+                        }
                     }
                     delay(16L)
                 }

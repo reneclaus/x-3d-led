@@ -99,7 +99,8 @@ class ScanViewModel(
                 )
         orchestrator.startLiveScan(
             source = source,
-            recordRawSession = internalState.value.recordRawSession
+            recordRawSession = internalState.value.recordRawSession,
+            rescanBaseCloud = uiState.value.mergeTargetProfile?.cloud
         )
     }
 
