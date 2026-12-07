@@ -145,4 +145,116 @@ class AnimationEngineTest {
         assertTrue("Expected bright base flames, avg sum=$bottomBright", bottomBright > 120.0)
         assertTrue("Expected top 25% mostly dark, got $topLitCount lit", topLitCount < 15)
     }
+
+    @Test
+    fun fireworksRespectsMaxSizeFrequencyAndFadeWithSize() {
+        val cloud = makeSampleCloud(500)
+        val fireworks = AnimationRegistry.byId("fireworks_3d")
+        val bufSmall = RgbBuffer(500)
+        val bufLarge = RgbBuffer(500)
+
+        fun totalRgb(buf: RgbBuffer): Long = (0 until buf.ledCount).sumOf { i ->
+            (buf.getRed(i) + buf.getGreen(i) + buf.getBlue(i)).toLong()
+        }
+
+        fun litCount(buf: RgbBuffer, thresh: Int = 15): Int = (0 until buf.ledCount).count { i ->
+            buf.getRed(i) + buf.getGreen(i) + buf.getBlue(i) > thresh
+        }
+
+        // 1. Max firework size bounds spatial spread across frames.
+        var smallLitSum = 0
+        var largeLitSum = 0
+        for (step in 1..20) {
+            val t = step * 0.15
+            fireworks.render(
+                cloud,
+                t,
+                AnimationParams(fireworkMaxSize = 0.15f, fireworkFrequency = 2.0f),
+                bufSmall
+            )
+            fireworks.render(
+                cloud,
+                t,
+                AnimationParams(fireworkMaxSize = 1.0f, fireworkFrequency = 2.0f),
+                bufLarge
+            )
+            smallLitSum += litCount(bufSmall)
+            largeLitSum += litCount(bufLarge)
+        }
+        assertTrue(
+            "Expected large max size ($largeLitSum) to light far more LEDs than small ($smallLitSum)",
+            largeLitSum > smallLitSum * 2
+        )
+
+        // 2. Higher frequency spawns more concurrent bursts and total lit LEDs.
+        var lowFreqLit = 0
+        var highFreqLit = 0
+        for (step in 1..20) {
+            val t = step * 0.2
+            fireworks.render(
+                cloud,
+                t,
+                AnimationParams(fireworkMaxSize = 0.45f, fireworkFrequency = 0.4f),
+                bufSmall
+            )
+            fireworks.render(
+                cloud,
+                t,
+                AnimationParams(fireworkMaxSize = 0.45f, fireworkFrequency = 4.5f),
+                bufLarge
+            )
+            lowFreqLit += litCount(bufSmall)
+            highFreqLit += litCount(bufLarge)
+        }
+        assertTrue(
+            "Expected high frequency ($highFreqLit) > 2x low frequency ($lowFreqLit)",
+            highFreqLit > lowFreqLit * 2
+        )
+
+        // 3. Fade brightness as it grows: bright when small/young, much dimmer late vs steady mode.
+        val bufFade = RgbBuffer(500)
+        val bufSteady = RgbBuffer(500)
+        var maxRatioFadeOverSteady = 0.0
+        var minRatioFadeOverSteady = Double.MAX_VALUE
+        for (step in 0..80) {
+            val t = step * 0.05
+            val base =
+                AnimationParams(
+                    speed = 1.0f,
+                    fireworkMaxSize = 0.70f,
+                    fireworkFrequency = 0.3f
+                )
+            fireworks.render(cloud, t, base.copy(fireworkFadeWithSize = true), bufFade)
+            fireworks.render(cloud, t, base.copy(fireworkFadeWithSize = false), bufSteady)
+            val fSum = totalRgb(bufFade)
+            val sSum = totalRgb(bufSteady)
+            if (sSum > 1000) {
+                val ratio = fSum.toDouble() / sSum.toDouble()
+                if (ratio > maxRatioFadeOverSteady) maxRatioFadeOverSteady = ratio
+                if (ratio < minRatioFadeOverSteady) minRatioFadeOverSteady = ratio
+            }
+        }
+        assertTrue(
+            "Expected fade-with-size to start bright when small (maxRatio=$maxRatioFadeOverSteady)",
+            maxRatioFadeOverSteady >= 1.15
+        )
+        assertTrue(
+            "Expected fade-with-size to dim strongly as burst grows (minRatio=$minRatioFadeOverSteady)",
+            minRatioFadeOverSteady < 0.25
+        )
+
+        // 4. Performance check at maximum frequency (5.0 /s).
+        val maxFreqParams = AnimationParams(fireworkFrequency = 5.0f, fireworkMaxSize = 0.8f)
+        repeat(50) { f -> fireworks.render(cloud, f * 0.016, maxFreqParams, bufLarge) }
+        val t0 = System.nanoTime()
+        val iterations = 400
+        for (f in 0 until iterations) {
+            fireworks.render(cloud, f * 0.016, maxFreqParams, bufLarge)
+        }
+        val perFrameMs = (System.nanoTime() - t0) / 1_000_000.0 / iterations
+        assertTrue(
+            "High-freq fireworks took ${perFrameMs}ms/frame (>= 2.0ms)",
+            perFrameMs < 2.0
+        )
+    }
 }

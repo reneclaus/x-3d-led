@@ -14,5 +14,8 @@ data class AnimationParams(
     val paletteId: String = "rainbow",
     val primaryColor: Int = 0xFF22D3EE.toInt(),
     val secondaryColor: Int = 0xFFEF4444.toInt(),
-    val axisAngleDeg: Float = 18.0f
+    val axisAngleDeg: Float = 18.0f,
+    val fireworkMaxSize: Float = 0.55f,
+    val fireworkFrequency: Float = 1.5f,
+    val fireworkFadeWithSize: Boolean = true
 )

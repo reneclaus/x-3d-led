@@ -79,6 +79,22 @@ class PlayViewModel(
         playbackController.updateParams { it.copy(density = density.coerceIn(0.05f, 1.0f)) }
     }
 
+    fun setFireworkMaxSize(maxSize: Float) {
+        playbackController.updateParams {
+            it.copy(fireworkMaxSize = maxSize.coerceIn(0.15f, 1.20f))
+        }
+    }
+
+    fun setFireworkFrequency(frequency: Float) {
+        playbackController.updateParams {
+            it.copy(fireworkFrequency = frequency.coerceIn(0.3f, 5.0f))
+        }
+    }
+
+    fun setFireworkFadeWithSize(fadeWithSize: Boolean) {
+        playbackController.updateParams { it.copy(fireworkFadeWithSize = fadeWithSize) }
+    }
+
     fun togglePlayPause() {
         playbackController.togglePlayPause()
     }

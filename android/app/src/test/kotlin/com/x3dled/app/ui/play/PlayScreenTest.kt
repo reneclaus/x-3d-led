@@ -14,7 +14,9 @@ import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
+import com.x3dled.core.anim.Fireworks3DAnimation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +62,16 @@ class PlayScreenTest {
         val targetAnim = AnimationRegistry.all.last()
         composeRule.onNodeWithTag("anim_card_${targetAnim.id}").performScrollTo().performClick()
         assertEquals(targetAnim.id, vm.uiState.value.playback.selectedAnimationId)
+
+        // Verify 3D Fireworks specific controls appear and toggle works.
+        composeRule.onNodeWithTag("anim_card_${Fireworks3DAnimation.id}")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("Max Firework Size").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Firework Frequency").performScrollTo().assertIsDisplayed()
+        assertTrue(vm.uiState.value.playback.params.fireworkFadeWithSize)
+        composeRule.onNodeWithTag("firework_fade_switch").performScrollTo().performClick()
+        assertFalse(vm.uiState.value.playback.params.fireworkFadeWithSize)
 
         composeRule.onNodeWithTag("play_toggle_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {

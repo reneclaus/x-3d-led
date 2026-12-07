@@ -137,3 +137,7 @@ This document records architectural and minor design decisions made during imple
   2. Changed `INTERPOLATED` status color from amber to high-contrast **Magenta** (`#E879F9`), added the 1D `LedStripStatusBar` visualizer, and added **"Show Status on Tree"** in `TreesScreen` to push Green/Magenta/Red status frames directly to WLED.
   3. Capped `StrandPriorProcessor` head/tail extrapolation at `16` indices (`> 16 -> UNSEEN`) so configured excess WLED channels past the end of a strand aren't extrapolated into space.
   4. Added `CloudMerger` (Horn's 4x4 quaternion eigensolver + robust inlier refit) and **"Rescan Missing"** workflow to merge new scan angles into an existing saved tree profile.
+
+### 6.5 Decoupled 3D Fireworks Size, Frequency & Size-Fade Controls
+- **Decision**: Added `fireworkMaxSize` (`0.15f..1.20f`, default `0.55f`), `fireworkFrequency` (`0.3f..5.0f` bursts/s, default `1.5f`), and `fireworkFadeWithSize` (default `true`) to `AnimationParams`, backing up to 12 concurrent overlapping deterministic burst slots with per-burst launch jitter in `Fireworks3DAnimation` and conditionally shown inside `PlayScreen`'s Parameters card when 3D Fireworks is selected.
+- **Rationale**: Decoupling expansion duration (`speed`) from launch frequency (`fireworkFrequency`) with jittered slots lets multiple fireworks ignite simultaneously, while `fireworkMaxSize` caps burst radius and `fireworkFadeWithSize` toggles between a high-intensity initial pop `(1 - age)^2.4` and steady plateau brightness as shells expand.

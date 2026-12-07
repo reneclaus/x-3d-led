@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.app.wled.ConnectionState
+import com.x3dled.core.anim.Fireworks3DAnimation
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -185,6 +187,39 @@ fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
                     valueRange = 0.05f..1.0f,
                     onValueChange = viewModel::setDensity
                 )
+                if (playback.selectedAnimationId == Fireworks3DAnimation.id) {
+                    ParameterSlider(
+                        label = "Max Firework Size",
+                        valueText =
+                        String.format(Locale.US, "%.2f", playback.params.fireworkMaxSize),
+                        value = playback.params.fireworkMaxSize,
+                        valueRange = 0.15f..1.20f,
+                        onValueChange = viewModel::setFireworkMaxSize
+                    )
+                    ParameterSlider(
+                        label = "Firework Frequency",
+                        valueText =
+                        String.format(Locale.US, "%.1f /s", playback.params.fireworkFrequency),
+                        value = playback.params.fireworkFrequency,
+                        valueRange = 0.3f..5.0f,
+                        onValueChange = viewModel::setFireworkFrequency
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Fade Brightness as It Grows",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(
+                            checked = playback.params.fireworkFadeWithSize,
+                            onCheckedChange = viewModel::setFireworkFadeWithSize,
+                            modifier = Modifier.testTag("firework_fade_switch")
+                        )
+                    }
+                }
 
                 Text(
                     text = "Color Palette",

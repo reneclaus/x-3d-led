@@ -4,6 +4,7 @@ import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -363,6 +364,13 @@ object Fireworks3DAnimation : LedAnimation {
     override val displayName: String = "3D Fireworks"
     override val description: String = "Periodic spherical bursts blooming throughout the volume."
 
+    private const val MAX_ACTIVE_BURSTS = 12
+
+    private fun hash01(seed: Int, salt: Double): Double {
+        val v = sin((seed + 10007) * salt) * 43758.5453
+        return v - floor(v)
+    }
+
     override fun render(
         cloud: LedCloud,
         timeSec: Double,
@@ -370,69 +378,109 @@ object Fireworks3DAnimation : LedAnimation {
         outBuffer: RgbBuffer
     ) {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
+        if (n == 0) return
+
         val palette = ColorPalette.byId(params.paletteId)
-        val rate = params.speed.toDouble().coerceIn(0.15, 4.0) * 0.65
+        val speed = params.speed.toDouble().coerceIn(0.15, 4.0)
         val scale = params.scale.toDouble().coerceIn(0.3, 3.0)
         val density = params.density.toDouble().coerceIn(0.05, 1.0)
-        val shellWidthFactor = (15.5 - 7.5 * density).coerceIn(7.0, 16.0)
+        val freq = params.fireworkFrequency.toDouble().coerceIn(0.3, 5.0)
+        val maxRadius = params.fireworkMaxSize.toDouble().coerceIn(0.10, 1.50)
+        val fadeWithSize = params.fireworkFadeWithSize
 
-        val cycle0 = floor(timeSec * rate).toInt()
-        val age0 = timeSec * rate - cycle0
-        val cycle1 = floor(timeSec * rate + 0.5).toInt()
-        val age1 = (timeSec * rate + 0.5) - cycle1
+        val burstDuration = (1.6 / speed).coerceIn(0.35, 6.0)
+        val spawnPeriod = 1.0 / freq
 
-        fun burstCenter(cycle: Int): Triple<Double, Double, Double> {
-            val h1 = sin(cycle * 12.9898) * 43758.5453
-            val h2 = sin(cycle * 78.233) * 19341.123
-            val h3 = sin(cycle * 39.425) * 28411.771
-            val f1 = h1 - floor(h1)
-            val f2 = h2 - floor(h2)
-            val f3 = h3 - floor(h3)
+        val baseThickness = (0.045 + 0.065 * density) / scale
+        val effectiveThickness = minOf(baseThickness, maxRadius * 0.45).coerceAtLeast(0.025)
+        val shellInv = 1.0 / effectiveThickness
+
+        val cx = DoubleArray(MAX_ACTIVE_BURSTS)
+        val cy = DoubleArray(MAX_ACTIVE_BURSTS)
+        val cz = DoubleArray(MAX_ACTIVE_BURSTS)
+        val radArr = DoubleArray(MAX_ACTIVE_BURSTS)
+        val gainArr = DoubleArray(MAX_ACTIVE_BURSTS)
+        val cutoffSqArr = DoubleArray(MAX_ACTIVE_BURSTS)
+        val cr = IntArray(MAX_ACTIVE_BURSTS)
+        val cg = IntArray(MAX_ACTIVE_BURSTS)
+        val cb = IntArray(MAX_ACTIVE_BURSTS)
+
+        val maxBurstId = ceil(timeSec / spawnPeriod + 0.65).toInt()
+        val minBurstId = floor((timeSec - burstDuration) / spawnPeriod - 0.65).toInt()
+        var activeCount = 0
+
+        for (burstId in maxBurstId downTo minBurstId) {
+            if (activeCount >= MAX_ACTIVE_BURSTS) break
+            // Deterministic launch jitter allows overlapping or simultaneous starts.
+            val jitter = (hash01(burstId, 91.345) - 0.5) * 1.3 * spawnPeriod
+            val launchTime = burstId * spawnPeriod + jitter
+            val age = (timeSec - launchTime) / burstDuration
+            if (age < 0.0 || age > 1.0) continue
+
+            val f1 = hash01(burstId, 12.9898)
+            val f2 = hash01(burstId, 78.233)
+            val f3 = hash01(burstId, 39.425)
             val zN = 0.22 + 0.62 * f3
-            val rad = 0.28 * (1.0 - 0.7 * zN)
+            val centerR = 0.28 * (1.0 - 0.7 * zN)
             val ang = f1 * 2.0 * PI
-            return Triple(rad * cos(ang), rad * sin(ang), zN + (f2 - 0.5) * 0.1)
+
+            val r = age * maxRadius
+            val gain =
+                if (fadeWithSize) {
+                    (1.0 - age).pow(2.4) * 1.45
+                } else if (age < 0.85) {
+                    1.0
+                } else {
+                    ((1.0 - age) / 0.15).coerceIn(0.0, 1.0)
+                }
+            if (gain <= 1e-4) continue
+
+            val cutoff = minOf(r + effectiveThickness * 2.5, maxRadius + effectiveThickness * 1.5)
+            val col = palette.sample(burstId * 0.37, cyclic = true)
+
+            cx[activeCount] = centerR * cos(ang)
+            cy[activeCount] = centerR * sin(ang)
+            cz[activeCount] = zN + (f2 - 0.5) * 0.1
+            radArr[activeCount] = r
+            gainArr[activeCount] = gain
+            cutoffSqArr[activeCount] = cutoff * cutoff
+            cr[activeCount] = col.r
+            cg[activeCount] = col.g
+            cb[activeCount] = col.b
+            activeCount++
         }
 
-        val c0 = burstCenter(cycle0)
-        val c1 = burstCenter(cycle1)
-        val r0 = age0 * 0.85 / scale
-        val r1 = age1 * 0.85 / scale
-        val fade0 = (1.0 - age0).coerceIn(0.0, 1.0)
-        val fade1 = (1.0 - age1).coerceIn(0.0, 1.0)
-        val col0 = palette.sample(cycle0 * 0.37, cyclic = true)
-        val col1 = palette.sample(cycle1 * 0.37 + 0.5, cyclic = true)
-
+        val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
         for (i in 0 until n) {
             val led = cloud.leds[i]
-            if (led.status == LedStatus.UNSEEN) {
+            if (led.status == LedStatus.UNSEEN || activeCount == 0 || bri <= 0.0) {
                 outBuffer.setLed(i, 0, 0, 0)
                 continue
             }
-            val d0 =
-                sqrt(
-                    (led.x - c0.first).pow(2) +
-                        (led.y - c0.second).pow(2) +
-                        (led.zNorm - c0.third).pow(2)
-                )
-            val d1 =
-                sqrt(
-                    (led.x - c1.first).pow(2) +
-                        (led.y - c1.second).pow(2) +
-                        (led.zNorm - c1.third).pow(2)
-                )
-            val w0 = exp(-((d0 - r0) * shellWidthFactor).pow(2)) * fade0
-            val w1 = exp(-((d1 - r1) * shellWidthFactor).pow(2)) * fade1
-
-            val r = (col0.r * w0 + col1.r * w1).roundToInt().coerceIn(0, 255)
-            val g = (col0.g * w0 + col1.g * w1).roundToInt().coerceIn(0, 255)
-            val b = (col0.b * w0 + col1.b * w1).roundToInt().coerceIn(0, 255)
-            val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
+            var accR = 0.0
+            var accG = 0.0
+            var accB = 0.0
+            for (b in 0 until activeCount) {
+                val dx = led.x - cx[b]
+                val dy = led.y - cy[b]
+                val dz = led.zNorm - cz[b]
+                val dSq = dx * dx + dy * dy + dz * dz
+                if (dSq > cutoffSqArr[b]) continue
+                val d = sqrt(dSq)
+                val shell = (d - radArr[b]) * shellInv
+                val w = exp(-(shell * shell)) * gainArr[b]
+                accR += cr[b] * w
+                accG += cg[b] * w
+                accB += cb[b] * w
+            }
+            val r = accR.roundToInt().coerceIn(0, 255)
+            val g = accG.roundToInt().coerceIn(0, 255)
+            val bVal = accB.roundToInt().coerceIn(0, 255)
             outBuffer.setLed(
                 i,
                 (r * bri).roundToInt().coerceIn(0, 255),
                 (g * bri).roundToInt().coerceIn(0, 255),
-                (b * bri).roundToInt().coerceIn(0, 255)
+                (bVal * bri).roundToInt().coerceIn(0, 255)
             )
         }
     }
