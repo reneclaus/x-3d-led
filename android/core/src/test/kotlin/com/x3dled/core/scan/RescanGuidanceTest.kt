@@ -1,11 +1,13 @@
 package com.x3dled.core.scan
 
+import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.model.ScanFrameMeta
+import com.x3dled.core.model.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -196,5 +198,77 @@ class RescanGuidanceTest {
         assertEquals(0xE6, buf.getRed(8))
         assertEquals(0x00, buf.getGreen(8))
         assertEquals(0xFF, buf.getBlue(8))
+    }
+
+    @Test
+    fun triangulatorPromotionAndSteadyGlowPaletteBehavior() {
+        val cloud = makePartialCloud()
+        val tracker = LiveScanProgressTracker(ledCount = 120, baseCloud = cloud, maxAnchors = 20)
+        val intr = CameraIntrinsics(640, 480, 500.0, 500.0, 320.0, 240.0)
+        val targetLed = 32 // 32 % 4 == 0 (group 0)
+        val inactiveLed = 33 // 33 % 4 == 1 (inactive during group 0)
+        val ledWorld = Vec3(0.0, 0.0, 2.0)
+
+        val f1 = makeFrame(1, -0.25, 0.0, 0.0)
+        val f2 = makeFrame(2, 0.0, 0.0, 0.0)
+        val f3 = makeFrame(3, 0.25, 0.0, 0.0)
+        val f4 = makeFrame(4, -0.20, 0.10, 0.0)
+        val f5 = makeFrame(5, 0.20, 0.10, 0.0)
+        val f6 = makeFrame(6, 0.0, -0.15, 0.0)
+        val frames = listOf(f1, f2, f3, f4, f5, f6).associateBy { it.frameIndex }
+
+        fun obsFor(frame: ScanFrameMeta): LedObservation {
+            val px = frame.pose.projectWorldPoint(ledWorld, intr)!!
+            return LedObservation(targetLed, frame.frameIndex, px.u, px.v)
+        }
+
+        // Cycle 0 with 3 triangulatable observations (>= 4.5 deg parallax) -> immediately TARGET_LOCKED
+        tracker.ingestCycle(
+            cycleIndex = 0,
+            observations = listOf(obsFor(f1), obsFor(f2), obsFor(f3)),
+            framesByIndex = frames,
+            intrinsics = intr
+        )
+        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(targetLed))
+
+        // Cycle 1 reaches >= 6 inliers across >= 2 cycles -> TARGET_SATURATED (solid steady green)
+        tracker.ingestCycle(
+            cycleIndex = 1,
+            observations = listOf(obsFor(f4), obsFor(f5), obsFor(f6)),
+            framesByIndex = frames,
+            intrinsics = intr
+        )
+        assertEquals(LiveLedState.TARGET_SATURATED, tracker.stateOf(targetLed))
+
+        // Verify steady glow & solid green rendering across slot 0 (blank) and slot 1 (anchor start)
+        val pal = tracker.snapshotColorPalette()
+        val bufSlot0 = RgbBuffer(120)
+        val bufSlot1 = RgbBuffer(120)
+        SparseEccCodec.renderEncodingPattern(
+            slotInCycle = 0,
+            activeGroup = 0,
+            activeRgbColors = pal.activeRgb,
+            idleRgbColors = pal.idleRgb,
+            steadyAlwaysMask = pal.steadyAlways,
+            outBuffer = bufSlot0
+        )
+        SparseEccCodec.renderEncodingPattern(
+            slotInCycle = 1,
+            activeGroup = 0,
+            activeRgbColors = pal.activeRgb,
+            idleRgbColors = pal.idleRgb,
+            steadyAlwaysMask = pal.steadyAlways,
+            outBuffer = bufSlot1
+        )
+
+        // Saturated target 32 is solid green (0, 0x6E, 0) on BOTH slot 0 and slot 1
+        assertEquals(0x6E, bufSlot0.getGreen(targetLed))
+        assertEquals(0x6E, bufSlot1.getGreen(targetLed))
+        // Inactive group unseen target 33 holds constant dim red (0x55, 0, 0) on both slots
+        assertEquals(0x55, bufSlot0.getRed(inactiveLed))
+        assertEquals(0x55, bufSlot1.getRed(inactiveLed))
+        // Active group unseen target 36 is dark on slot 0 and bright red on slot 1
+        assertEquals(0, bufSlot0.getRed(36))
+        assertEquals(0xFF, bufSlot1.getRed(36))
     }
 }

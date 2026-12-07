@@ -31,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -445,7 +446,8 @@ class ScanOrchestrator(
                 }
 
                 // 2. Continuous SPARSE_ECC_V1 cycles (masked + color-coded when rescanning)
-                val cycleChan = Channel<Int>(Channel.CONFLATED)
+                val cycleChan =
+                    Channel<Int>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
                 completedCyclesChannel = cycleChan
                 val tracker = liveTracker
                 val cacheDir = liveCacheDir
@@ -466,12 +468,14 @@ class ScanOrchestrator(
                     for (slotInCycle in 0 until codec.codeLength) {
                         if (!isActive) return@launch
                         val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
-                        val colors = tracker?.snapshotRgbColors()
-                        if (colors != null) {
+                        if (tracker != null && tracker.isRescanMode) {
+                            val pal = tracker.snapshotColorPalette()
                             SparseEccCodec.renderEncodingPattern(
                                 slotInCycle = slotInCycle,
                                 activeGroup = groupIdx,
-                                ledRgbColors = colors,
+                                activeRgbColors = pal.activeRgb,
+                                idleRgbColors = pal.idleRgb,
+                                steadyAlwaysMask = pal.steadyAlways,
                                 groupCount = codec.groupCount,
                                 outBuffer = rgbBuffer
                             )
@@ -531,8 +535,6 @@ class ScanOrchestrator(
 
         for (cycleIdx in cycleChannel) {
             if (!isActive) break
-            val waitMs = (syncDelayMs + 140.0).toLong().coerceIn(150L, 550L)
-            delay(waitMs)
             val intr = capturedIntrinsics ?: continue
             val cycleEvents =
                 synchronized(emittedEvents) {
@@ -541,8 +543,14 @@ class ScanOrchestrator(
                     }.toList()
                 }
             if (cycleEvents.isEmpty()) continue
+
+            val cycleEndMs = cycleEvents.last().sentTimestampMs + codec.slotDurationMs
+            val nowMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
+            val waitMs = ((cycleEndMs + syncDelayMs + 110.0) - nowMs).toLong()
+            if (waitMs > 0L) delay(waitMs.coerceAtMost(500L))
+
             val tMin = cycleEvents.first().sentTimestampMs - 50.0
-            val tMax = cycleEvents.last().sentTimestampMs + syncDelayMs + 150.0
+            val tMax = cycleEndMs + syncDelayMs + 150.0
             val cycleFrames =
                 synchronized(capturedFrames) {
                     capturedFrames.filter { it.timestampMs in tMin..tMax }
@@ -573,11 +581,18 @@ class ScanOrchestrator(
                                 null
                             }
                         }
-                    }
+                    },
+                    fastLiveMode = true
                 )
             val byFrame = cycleFrames.associateBy { it.frameIndex }
-            val snap = tracker.ingestCycle(cycleIdx, obs, byFrame)
+            val snap = tracker.ingestCycle(cycleIdx, obs, byFrame, intrinsics = intr)
             _diagnostics.update { it.copy(liveProgress = snap) }
+            Log.i(
+                TAG,
+                "Live cycle $cycleIdx: ${obs.size} obs -> " +
+                    "locked=${snap.missingLockedCount}/${snap.expectedMissingCount}, " +
+                    "partial=${snap.missingPartialCount}"
+            )
         }
     }
 

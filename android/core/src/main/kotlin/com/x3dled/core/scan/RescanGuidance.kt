@@ -1,9 +1,12 @@
 package com.x3dled.core.scan
 
+import com.x3dled.core.model.CameraIntrinsics
+import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.Vec3
+import com.x3dled.core.recon.Triangulator
 
 enum class RescanLedRole {
     TARGET,
@@ -13,18 +16,33 @@ enum class RescanLedRole {
 
 /**
  * Per-LED emission state using deeply saturated, unmistakable colors for actionable targets
- * (`Red` unseen, `Purple` needs parallax, `Green` locked) and softer neutral white for anchors so
- * missing LEDs stand out immediately while remaining bright enough (`Y >= 76`) for detection.
+ * (`Red` unseen, `Purple` needs parallax, `Green` localized) and softer neutral white for anchors.
+ *
+ * [idleRgb] is emitted on ALL slots (`0..15`) of inactive groups' cycles (and ALL slots across all
+ * groups when [steadyAlways] is `true`), keeping status visibly lit continuously while remaining
+ * invariant between slot 0 (`BLANK`) and slots 1..15 so background subtraction cancels it out.
  */
-enum class LiveLedState(val packedRgb: Int) {
-    IGNORED(0x000000),
-    ANCHOR_NEEDED(0x696969),
-    ANCHOR_LOCKED(0x202430),
-    TARGET_UNSEEN(0xFF0000),
-    TARGET_PARTIAL(0xE600FF),
-    TARGET_LOCKED(0x00DC00),
-    TARGET_SATURATED(0x003700)
+enum class LiveLedState(
+    val activeRgb: Int,
+    val idleRgb: Int = 0x000000,
+    val steadyAlways: Boolean = false
+) {
+    IGNORED(activeRgb = 0x000000, idleRgb = 0x000000),
+    ANCHOR_NEEDED(activeRgb = 0x696969, idleRgb = 0x000000),
+    ANCHOR_LOCKED(activeRgb = 0x202430, idleRgb = 0x000000),
+    TARGET_UNSEEN(activeRgb = 0xFF0000, idleRgb = 0x550000),
+    TARGET_PARTIAL(activeRgb = 0xE600FF, idleRgb = 0x4B005F),
+    TARGET_LOCKED(activeRgb = 0x00FF00, idleRgb = 0x005A00),
+    TARGET_SATURATED(activeRgb = 0x006E00, idleRgb = 0x006E00, steadyAlways = true);
+
+    val packedRgb: Int get() = activeRgb
 }
+
+data class RescanColorPalette(
+    val activeRgb: IntArray,
+    val idleRgb: IntArray,
+    val steadyAlways: BooleanArray
+)
 
 data class LiveScanProgressSnapshot(
     val isRescanMode: Boolean = false,
@@ -103,7 +121,7 @@ object RescanGuidance {
 
 /**
  * Thread-safe incremental tracker updated cycle-by-cycle during live scans and read by the WLED
- * pattern driver to color LEDs dynamically according to accumulated 3D observation sufficiency.
+ * pattern driver to color LEDs dynamically according to accumulated 3D localizability.
  */
 class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchors: Int = 48) {
     val isRescanMode: Boolean = baseCloud != null && baseCloud.measuredCount > 0
@@ -115,11 +133,18 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
 
     private val seenCycles: Array<MutableSet<Int>> = Array(ledCount) { HashSet(4) }
     private val obsCounts: IntArray = IntArray(ledCount)
+    private val ledObservations: Array<ArrayList<LedObservation>> =
+        Array(ledCount) { ArrayList(8) }
+    private val posesByFrame: HashMap<Int, CameraPose> = HashMap()
     private val camPositions: Array<ArrayList<Vec3>> = Array(ledCount) { ArrayList(6) }
     private val maxBaselineM: DoubleArray = DoubleArray(ledCount)
+    private val localizableByTri: BooleanArray = BooleanArray(ledCount)
+    private val saturatedByTri: BooleanArray = BooleanArray(ledCount)
     private val anchorIndividuallyLocked: BooleanArray = BooleanArray(ledCount)
     private val states: Array<LiveLedState>
-    private val packedColors: IntArray
+    private val activeRgbColors: IntArray
+    private val idleRgbColors: IntArray
+    private val steadyAlwaysMask: BooleanArray
 
     private var liveSyncLocked: Boolean = false
     private var syncDelayMs: Double? = null
@@ -184,9 +209,17 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                     RescanLedRole.TARGET -> LiveLedState.TARGET_UNSEEN
                 }
             }
-        packedColors =
+        activeRgbColors =
             IntArray(ledCount) { idx ->
-                if (!isRescanMode) 0xFFFFFF else states[idx].packedRgb
+                if (!isRescanMode) 0xFFFFFF else states[idx].activeRgb
+            }
+        idleRgbColors =
+            IntArray(ledCount) { idx ->
+                if (!isRescanMode) 0x000000 else states[idx].idleRgb
+            }
+        steadyAlwaysMask =
+            BooleanArray(ledCount) { idx ->
+                isRescanMode && states[idx].steadyAlways
             }
     }
 
@@ -199,16 +232,26 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     fun ingestCycle(
         cycleIndex: Int,
         observations: List<LedObservation>,
-        framesByIndex: Map<Int, ScanFrameMeta>
+        framesByIndex: Map<Int, ScanFrameMeta>,
+        intrinsics: CameraIntrinsics? = null
     ): LiveScanProgressSnapshot = synchronized(this) {
         decodedCycles++
+        val touchedLeds = HashSet<Int>()
         for (obs in observations) {
             val idx = obs.ledIndex
             if (idx !in 0 until ledCount) continue
             seenCycles[idx].add(cycleIndex)
             obsCounts[idx]++
-            val camPos = framesByIndex[obs.frameIndex]?.pose?.position()
-            if (camPos != null) {
+            touchedLeds.add(idx)
+
+            val obsList = ledObservations[idx]
+            if (obsList.size < 40) {
+                obsList.add(obs)
+            }
+            val meta = framesByIndex[obs.frameIndex]
+            if (meta != null) {
+                posesByFrame[obs.frameIndex] = meta.pose
+                val camPos = meta.pose.position()
                 val list = camPositions[idx]
                 val farEnough = list.isEmpty() || (camPos - list.last()).normSq() > 1e-4
                 if (farEnough && list.size < 16) {
@@ -223,7 +266,34 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             }
         }
 
-        recomputeStatesLocked()
+        if (intrinsics != null) {
+            for (idx in touchedLeds) {
+                val obsList = ledObservations[idx]
+                if (obsList.size >= 3 && (!saturatedByTri[idx] || !localizableByTri[idx])) {
+                    val tri =
+                        Triangulator.triangulateSingle(
+                            ledIndex = idx,
+                            observations = obsList,
+                            posesByFrame = posesByFrame,
+                            intrinsics = intrinsics,
+                            minParallaxDeg = 4.5,
+                            ransacThreshPx = 7.5,
+                            maxReprojPx = 5.5
+                        )
+                    if (tri != null && tri.inlierCount >= 3 && tri.maxParallaxDeg >= 4.5) {
+                        localizableByTri[idx] = true
+                        if (seenCycles[idx].size >= 2 &&
+                            tri.inlierCount >= 6 &&
+                            tri.maxParallaxDeg >= 7.5
+                        ) {
+                            saturatedByTri[idx] = true
+                        }
+                    }
+                }
+            }
+        }
+
+        recomputeStatesLocked(useTriangulation = intrinsics != null)
         buildSnapshotLocked()
     }
 
@@ -232,21 +302,30 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     }
 
     fun snapshotRgbColors(): IntArray = synchronized(this) {
-        packedColors.copyOf()
+        activeRgbColors.copyOf()
+    }
+
+    fun snapshotColorPalette(): RescanColorPalette = synchronized(this) {
+        RescanColorPalette(
+            activeRgb = activeRgbColors.copyOf(),
+            idleRgb = idleRgbColors.copyOf(),
+            steadyAlways = steadyAlwaysMask.copyOf()
+        )
     }
 
     fun snapshot(): LiveScanProgressSnapshot = synchronized(this) {
         buildSnapshotLocked()
     }
 
-    private fun recomputeStatesLocked() {
+    private fun recomputeStatesLocked(useTriangulation: Boolean) {
         var anchorsLocked = 0
         for (idx in 0 until ledCount) {
             if (roles[idx] == RescanLedRole.ANCHOR) {
-                val locked =
+                val heuristicLocked =
                     seenCycles[idx].size >= 2 &&
                         obsCounts[idx] >= 4 &&
                         maxBaselineM[idx] >= 0.18
+                val locked = localizableByTri[idx] || (!useTriangulation && heuristicLocked)
                 anchorIndividuallyLocked[idx] = locked
                 if (locked) anchorsLocked++
             }
@@ -266,24 +345,31 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                         } else {
                             LiveLedState.ANCHOR_NEEDED
                         }
-                    RescanLedRole.TARGET ->
+                    RescanLedRole.TARGET -> {
+                        val isSat =
+                            saturatedByTri[idx] ||
+                                (!useTriangulation && cycles >= 4 && obs >= 8 && baseline >= 0.25)
+                        val isLock =
+                            localizableByTri[idx] ||
+                                (!useTriangulation && cycles >= 2 && obs >= 4 && baseline >= 0.18)
                         when {
-                            cycles >= 4 && obs >= 8 && baseline >= 0.25 ->
-                                LiveLedState.TARGET_SATURATED
-                            cycles >= 2 && obs >= 4 && baseline >= 0.18 ->
-                                LiveLedState.TARGET_LOCKED
-                            cycles >= 1 || obs >= 1 ->
-                                LiveLedState.TARGET_PARTIAL
+                            isSat -> LiveLedState.TARGET_SATURATED
+                            isLock -> LiveLedState.TARGET_LOCKED
+                            cycles >= 1 || obs >= 1 -> LiveLedState.TARGET_PARTIAL
                             else -> LiveLedState.TARGET_UNSEEN
                         }
+                    }
                 }
             states[idx] = nextState
-            packedColors[idx] =
-                if (!isRescanMode) {
-                    0xFFFFFF
-                } else {
-                    nextState.packedRgb
-                }
+            if (!isRescanMode) {
+                activeRgbColors[idx] = 0xFFFFFF
+                idleRgbColors[idx] = 0x000000
+                steadyAlwaysMask[idx] = false
+            } else {
+                activeRgbColors[idx] = nextState.activeRgb
+                idleRgbColors[idx] = nextState.idleRgb
+                steadyAlwaysMask[idx] = nextState.steadyAlways
+            }
         }
     }
 

@@ -33,7 +33,8 @@ object ShortWindowTracker {
         val cycleIndex: Int,
         val groupIndex: Int,
         val slotInCycle: Int,
-        val isInterior: Boolean
+        val isInterior: Boolean,
+        val offsetFromCenterMs: Double = 0.0
     )
 
     private data class TrackSample(
@@ -72,16 +73,23 @@ object ShortWindowTracker {
         session: ScanSession,
         syncDelayMs: Double,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
-        approxTreeDepthMeters: Double = 2.15
-    ): List<LedObservation> =
-        extractWithCache(session, syncDelayMs, frameLoader, approxTreeDepthMeters).observations
+        approxTreeDepthMeters: Double = 2.15,
+        fastLiveMode: Boolean = false
+    ): List<LedObservation> = extractWithCache(
+        session = session,
+        syncDelayMs = syncDelayMs,
+        frameLoader = frameLoader,
+        approxTreeDepthMeters = approxTreeDepthMeters,
+        fastLiveMode = fastLiveMode
+    ).observations
 
     fun extractWithCache(
         session: ScanSession,
         syncDelayMs: Double,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         approxTreeDepthMeters: Double = 2.15,
-        onCycleProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+        onCycleProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+        fastLiveMode: Boolean = false
     ): ExtractionResult {
         val encodingEvents =
             session.wledEvents
@@ -110,7 +118,8 @@ object ShortWindowTracker {
                     cycleIndex = ev.cycleIndex,
                     groupIndex = ev.groupIndex,
                     slotInCycle = ev.slotIndex,
-                    isInterior = isInterior
+                    isInterior = isInterior,
+                    offsetFromCenterMs = abs(offsetInSlot - slotDurationMs * 0.5)
                 )
             )
         }
@@ -128,7 +137,13 @@ object ShortWindowTracker {
             val selectedBySlot = HashMap<Int, List<SlotFrame>>()
             for ((slot, list) in framesBySlot) {
                 val interior = list.filter { it.isInterior }
-                selectedBySlot[slot] = interior.ifEmpty { list }
+                val pool = interior.ifEmpty { list }
+                selectedBySlot[slot] =
+                    if (fastLiveMode) {
+                        listOfNotNull(pool.minByOrNull { it.offsetFromCenterMs })
+                    } else {
+                        pool
+                    }
             }
 
             val blankSlotFrame = selectedBySlot[0]?.firstOrNull()
@@ -185,7 +200,8 @@ object ShortWindowTracker {
                     groupIndex = groupIdx,
                     groupCount = groupCount,
                     codeLength = codeLength,
-                    approxDepthMeters = approxTreeDepthMeters
+                    approxDepthMeters = approxTreeDepthMeters,
+                    fastLiveMode = fastLiveMode
                 )
             allObservations.addAll(cycleObs)
             completedCycles++
@@ -206,7 +222,8 @@ object ShortWindowTracker {
         groupIndex: Int,
         groupCount: Int,
         codeLength: Int,
-        approxDepthMeters: Double
+        approxDepthMeters: Double,
+        fastLiveMode: Boolean = false
     ): List<LedObservation> {
         val decodedObs = ArrayList<LedObservation>()
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
@@ -214,9 +231,10 @@ object ShortWindowTracker {
 
         val minDepth = (approxDepthMeters - 0.95).coerceAtLeast(0.8)
         val maxDepth = approxDepthMeters + 1.25
+        val depthCount = if (fastLiveMode) 7 else 17
         val fallbackDepths =
-            DoubleArray(17) { i ->
-                minDepth + i * (maxDepth - minDepth) / 16.0
+            DoubleArray(depthCount) { i ->
+                minDepth + i * (maxDepth - minDepth) / (depthCount - 1).toDouble()
             }
 
         val startCandidates =
@@ -231,9 +249,10 @@ object ShortWindowTracker {
                 orderedFrames.lastOrNull { it.slotInCycle == 14 },
                 orderedFrames.lastOrNull { it.slotInCycle == 13 }
             ).distinctBy { it.frameMeta.frameIndex }
+        val anchorTake = if (fastLiveMode) 1 else 2
 
         // Pass 1: Seed from start anchor frames and pair epipolarly with end anchor candidates
-        for (startFrame in startCandidates.take(2)) {
+        for (startFrame in startCandidates.take(anchorTake)) {
             val startBlobs = blobsByFrame[startFrame.frameMeta.frameIndex].orEmpty()
             for (seedBlob in startBlobs) {
                 if (isAlreadyClaimed(
@@ -281,7 +300,7 @@ object ShortWindowTracker {
         }
 
         // Pass 2: Seed from unclaimed end anchor blobs (recovers LEDs occluded at start)
-        for (endFrame in endCandidates.take(2)) {
+        for (endFrame in endCandidates.take(anchorTake)) {
             val endBlobs = blobsByFrame[endFrame.frameMeta.frameIndex].orEmpty()
             for (endBlob in endBlobs) {
                 if (isAlreadyClaimed(
@@ -326,54 +345,56 @@ object ShortWindowTracker {
         }
 
         // Pass 3: Seed from mid-cycle slots (5, 7, 8, 10) for LEDs occluded at both start and end
-        val midCandidates =
-            listOfNotNull(
-                orderedFrames.firstOrNull { it.slotInCycle == 5 },
-                orderedFrames.firstOrNull { it.slotInCycle == 7 },
-                orderedFrames.firstOrNull { it.slotInCycle == 8 },
-                orderedFrames.firstOrNull { it.slotInCycle == 10 }
-            ).distinctBy { it.frameMeta.frameIndex }
-        val allAnchors =
-            (startCandidates + endCandidates + midCandidates)
-                .distinctBy { it.frameMeta.frameIndex }
-        for (midFrame in midCandidates) {
-            val midBlobs = blobsByFrame[midFrame.frameMeta.frameIndex].orEmpty()
-            for (midBlob in midBlobs) {
-                if (isAlreadyClaimed(
-                        midFrame.frameMeta.frameIndex,
-                        midBlob,
-                        claimedEndKeys
-                    )
-                ) {
-                    continue
-                }
-                val cand =
-                    solveSeedBlob(
-                        seedFrame = midFrame,
-                        seedBlob = midBlob,
-                        partnerFrames = allAnchors,
-                        fallbackDepths = fallbackDepths,
-                        minDepth = minDepth,
-                        maxDepth = maxDepth,
-                        orderedFrames = orderedFrames,
-                        loadedImages = loadedImages,
-                        blobsByFrame = blobsByFrame,
-                        blankFrame = blankFrame,
-                        blankImage = blankImage,
-                        intrinsics = intrinsics,
-                        ledCount = ledCount,
-                        groupIndex = groupIndex,
-                        groupCount = groupCount,
-                        codeLength = codeLength,
-                        approxDepthMeters = approxDepthMeters,
-                        minSlotDelta = 4
-                    )
-                if (cand != null) {
-                    for (obs in cand.observations) {
-                        if (usedSamples.add(obs.ledIndex to obs.frameIndex)) {
-                            decodedObs.add(obs)
-                            if (cand.hammingDist == 0 && cand.erasureCount == 0) {
-                                claimedEndKeys.add(obs.frameIndex to packCoord(obs.u, obs.v))
+        if (!fastLiveMode) {
+            val midCandidates =
+                listOfNotNull(
+                    orderedFrames.firstOrNull { it.slotInCycle == 5 },
+                    orderedFrames.firstOrNull { it.slotInCycle == 7 },
+                    orderedFrames.firstOrNull { it.slotInCycle == 8 },
+                    orderedFrames.firstOrNull { it.slotInCycle == 10 }
+                ).distinctBy { it.frameMeta.frameIndex }
+            val allAnchors =
+                (startCandidates + endCandidates + midCandidates)
+                    .distinctBy { it.frameMeta.frameIndex }
+            for (midFrame in midCandidates) {
+                val midBlobs = blobsByFrame[midFrame.frameMeta.frameIndex].orEmpty()
+                for (midBlob in midBlobs) {
+                    if (isAlreadyClaimed(
+                            midFrame.frameMeta.frameIndex,
+                            midBlob,
+                            claimedEndKeys
+                        )
+                    ) {
+                        continue
+                    }
+                    val cand =
+                        solveSeedBlob(
+                            seedFrame = midFrame,
+                            seedBlob = midBlob,
+                            partnerFrames = allAnchors,
+                            fallbackDepths = fallbackDepths,
+                            minDepth = minDepth,
+                            maxDepth = maxDepth,
+                            orderedFrames = orderedFrames,
+                            loadedImages = loadedImages,
+                            blobsByFrame = blobsByFrame,
+                            blankFrame = blankFrame,
+                            blankImage = blankImage,
+                            intrinsics = intrinsics,
+                            ledCount = ledCount,
+                            groupIndex = groupIndex,
+                            groupCount = groupCount,
+                            codeLength = codeLength,
+                            approxDepthMeters = approxDepthMeters,
+                            minSlotDelta = 4
+                        )
+                    if (cand != null) {
+                        for (obs in cand.observations) {
+                            if (usedSamples.add(obs.ledIndex to obs.frameIndex)) {
+                                decodedObs.add(obs)
+                                if (cand.hammingDist == 0 && cand.erasureCount == 0) {
+                                    claimedEndKeys.add(obs.frameIndex to packCoord(obs.u, obs.v))
+                                }
                             }
                         }
                     }

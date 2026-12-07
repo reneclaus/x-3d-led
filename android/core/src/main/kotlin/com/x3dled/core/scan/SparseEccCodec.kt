@@ -154,4 +154,41 @@ object SparseEccCodec {
             }
         }
     }
+
+    /**
+     * Renders an encoding pattern slot supporting constant steady glow on inactive groups
+     * (`idleRgbColors`, constant across slots `0..15` so `slot 0` background subtraction cancels
+     * it out) and solid steady emission across all cycles (`steadyAlwaysMask`).
+     */
+    fun renderEncodingPattern(
+        slotInCycle: Int,
+        activeGroup: Int,
+        activeRgbColors: IntArray,
+        idleRgbColors: IntArray,
+        steadyAlwaysMask: BooleanArray,
+        groupCount: Int = DEFAULT_GROUP_COUNT,
+        outBuffer: RgbBuffer
+    ) {
+        for (i in 0 until outBuffer.ledCount) {
+            val steady = i < steadyAlwaysMask.size && steadyAlwaysMask[i]
+            val rgb =
+                if (steady) {
+                    if (i < idleRgbColors.size) idleRgbColors[i] else 0x006E00
+                } else if (i % groupCount != activeGroup) {
+                    if (i < idleRgbColors.size) idleRgbColors[i] else 0
+                } else {
+                    val active = if (i < activeRgbColors.size) activeRgbColors[i] else 0xFFFFFF
+                    if (active != 0 && ledSlotState(i, slotInCycle, activeGroup, groupCount)) {
+                        active
+                    } else {
+                        0
+                    }
+                }
+            if (rgb != 0) {
+                outBuffer.setLed(i, (rgb ushr 16) and 0xFF, (rgb ushr 8) and 0xFF, rgb and 0xFF)
+            } else {
+                outBuffer.setLed(i, 0, 0, 0)
+            }
+        }
+    }
 }
