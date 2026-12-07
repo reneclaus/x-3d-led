@@ -1,8 +1,14 @@
 package com.x3dled.app.di
 
 import android.content.Context
+import com.x3dled.app.wled.NsdWledDiscovery
+import com.x3dled.app.wled.WledDiscoveryService
+import com.x3dled.app.wled.WledRepository
 
 /**
  * Lightweight dependency container owned by [com.x3dled.app.X3dLedApplication].
  */
-open class AppContainer(val appContext: Context)
+open class AppContainer(val appContext: Context) {
+    open val wledRepository: WledRepository by lazy { WledRepository() }
+    open val wledDiscoveryService: WledDiscoveryService by lazy { NsdWledDiscovery(appContext) }
+}

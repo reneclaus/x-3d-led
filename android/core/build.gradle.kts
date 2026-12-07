@@ -21,3 +21,9 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("runWledSmoke") {
+    group = "application"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.x3dled.core.cli.WledSmokeMain")
+}

@@ -1,0 +1,110 @@
+package com.x3dled.core.wled
+
+import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.model.WledDevice
+import com.x3dled.core.model.WledInfo
+import java.io.IOException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/**
+ * High-level WLED controller client supporting HTTP JSON inspection/control and UDP DDP streaming.
+ */
+class WledClient(
+    private val device: WledDevice,
+    private val transport: WledTransport = JvmWledTransport(),
+    private val packetizer: DdpPacketizer = DdpPacketizer()
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun baseUrl(): String {
+        val host = device.host.trim()
+        val formattedHost = if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
+        return "http://$formattedHost:${device.httpPort}"
+    }
+
+    suspend fun fetchInfo(): Result<WledInfo> = runCatching {
+        val raw = transport.httpGet("${baseUrl()}/json/info")
+        parseWledInfo(raw, device.ddpPort)
+    }
+
+    suspend fun setState(
+        on: Boolean? = null,
+        brightness: Int? = null,
+        liveOverride: Int? = null
+    ): Result<Unit> = runCatching {
+        val payload =
+            buildJsonObject {
+                if (on != null) put("on", on)
+                if (brightness != null) put("bri", brightness.coerceIn(0, 255))
+                if (liveOverride != null) put("lor", liveOverride)
+            }.toString()
+        transport.httpPostJson("${baseUrl()}/json/state", payload)
+        Unit
+    }
+
+    /**
+     * Releases WLED live realtime override (`lor = 0`) so normal WLED effects resume cleanly.
+     */
+    suspend fun releaseLiveOverride(): Result<Unit> = setState(liveOverride = 0)
+
+    /**
+     * Streams a full per-LED RGB frame to WLED via UDP DDP (`device.ddpPort`).
+     */
+    suspend fun sendFrame(rgbBuffer: RgbBuffer): Result<Unit> = runCatching {
+        val packets = packetizer.buildPackets(rgbBuffer)
+        transport.sendUdpPackets(device.host, device.ddpPort, packets)
+    }
+
+    /**
+     * Streams a raw RGB byte array (`3 * ledCount` bytes) via UDP DDP.
+     */
+    suspend fun sendFrame(rgbBytes: ByteArray): Result<Unit> = runCatching {
+        val packets = packetizer.buildPackets(rgbBytes)
+        transport.sendUdpPackets(device.host, device.ddpPort, packets)
+    }
+
+    fun close() {
+        transport.close()
+    }
+
+    companion object {
+        fun parseWledInfo(
+            rawJson: String,
+            ddpPort: Int = DdpPacketizer.DEFAULT_DDP_PORT
+        ): WledInfo {
+            val root: JsonObject =
+                try {
+                    Json.parseToJsonElement(rawJson).jsonObject
+                } catch (e: Exception) {
+                    throw IOException("Invalid WLED /json/info JSON", e)
+                }
+            val ledsObj =
+                root["leds"]?.jsonObject
+                    ?: throw IOException("Missing 'leds' object in WLED /json/info")
+            val ledCount =
+                ledsObj["count"]?.jsonPrimitive?.intOrNull
+                    ?: throw IOException("Missing 'leds.count' in WLED /json/info")
+            if (ledCount <= 0) {
+                throw IOException("Invalid WLED LED count: $ledCount")
+            }
+            val name = root["name"]?.jsonPrimitive?.content ?: "WLED"
+            val version = root["ver"]?.jsonPrimitive?.content ?: "unknown"
+            val mac = root["mac"]?.jsonPrimitive?.content ?: ""
+            val udpPort = root["udpport"]?.jsonPrimitive?.intOrNull ?: 21324
+            return WledInfo(
+                name = name,
+                version = version,
+                ledCount = ledCount,
+                mac = mac,
+                udpPort = udpPort,
+                ddpPort = ddpPort
+            )
+        }
+    }
+}

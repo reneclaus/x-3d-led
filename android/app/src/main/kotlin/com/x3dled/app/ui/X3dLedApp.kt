@@ -19,12 +19,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.x3dled.app.X3dLedApplication
+import com.x3dled.app.di.AppContainer
+import com.x3dled.app.ui.connect.ConnectScreen
+import com.x3dled.app.ui.connect.ConnectViewModel
 
 enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
     Connect("connect", "Connect", Icons.Filled.Wifi),
@@ -34,10 +41,22 @@ enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun X3dLedApp(modifier: Modifier = Modifier) {
+fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = null) {
+    val context = LocalContext.current
+    val container = containerOverride ?: (context.applicationContext as X3dLedApplication).container
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+
+    fun navigateToTab(tab: AppTab) {
+        navController.navigate(tab.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -48,17 +67,10 @@ fun X3dLedApp(modifier: Modifier = Modifier) {
                         currentDestination?.hierarchy?.any { it.route == tab.route } == true
                     NavigationBarItem(
                         selected = selected,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTab(tab) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("nav_tab_${tab.route}")
                     )
                 }
             }
@@ -69,10 +81,27 @@ fun X3dLedApp(modifier: Modifier = Modifier) {
             startDestination = AppTab.Connect.route,
             modifier = Modifier.padding(innerPadding)
         ) {
-            AppTab.entries.forEach { tab ->
-                composable(tab.route) {
-                    PlaceholderScreen(title = "${tab.label} Screen")
-                }
+            composable(AppTab.Connect.route) {
+                val vm: ConnectViewModel =
+                    viewModel(key = "connect") {
+                        ConnectViewModel(
+                            wledRepository = container.wledRepository,
+                            discoveryService = container.wledDiscoveryService
+                        )
+                    }
+                ConnectScreen(
+                    viewModel = vm,
+                    onContinueToScan = { navigateToTab(AppTab.Scan) }
+                )
+            }
+            composable(AppTab.Scan.route) {
+                PlaceholderScreen(title = "Scan Screen")
+            }
+            composable(AppTab.Play.route) {
+                PlaceholderScreen(title = "Play Screen")
+            }
+            composable(AppTab.Trees.route) {
+                PlaceholderScreen(title = "Trees Screen")
             }
         }
     }

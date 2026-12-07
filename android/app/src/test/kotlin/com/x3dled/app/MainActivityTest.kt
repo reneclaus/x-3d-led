@@ -2,6 +2,7 @@ package com.x3dled.app
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,20 +19,20 @@ class MainActivityTest {
 
     @Test
     fun navigationTabsRenderAndSwitchScreens() {
-        composeRule.onNodeWithText("Connect").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan").assertIsDisplayed()
-        composeRule.onNodeWithText("Play").assertIsDisplayed()
-        composeRule.onNodeWithText("Trees").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_connect").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_scan").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_play").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_trees").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Connect Screen").assertIsDisplayed()
+        composeRule.onNodeWithText("WLED Controller").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Scan").performClick()
+        composeRule.onNodeWithTag("nav_tab_scan").performClick()
         composeRule.onNodeWithText("Scan Screen").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Play").performClick()
+        composeRule.onNodeWithTag("nav_tab_play").performClick()
         composeRule.onNodeWithText("Play Screen").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Trees").performClick()
+        composeRule.onNodeWithTag("nav_tab_trees").performClick()
         composeRule.onNodeWithText("Trees Screen").assertIsDisplayed()
     }
 }
