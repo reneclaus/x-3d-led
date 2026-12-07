@@ -160,10 +160,10 @@ fun ScanScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RescanLegendItem(Color(0xFFFFF078), "Missing")
-                            RescanLegendItem(Color(0xFF3CFFFF), "Move for 3D")
-                            RescanLegendItem(Color(0xFF28EB50), "Locked")
-                            RescanLegendItem(Color(0xFFFFA0FF), "Anchor")
+                            RescanLegendItem(Color(0xFFFF0000), "Missing")
+                            RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
+                            RescanLegendItem(Color(0xFF00DC00), "Locked")
+                            RescanLegendItem(Color(0xFFD0D0D0), "Anchor")
                         }
 
                         val lp = uiState.diagnostics.liveProgress

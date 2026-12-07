@@ -173,11 +173,12 @@ class RescanGuidanceTest {
 
     @Test
     fun renderEncodingPatternMasksZeroAndWritesExactPerLedRgb() {
-        val colors = IntArray(8) { 0x000000 }
-        // Group 0 indices are 0 and 4. Slot 1 is ANCHOR_START (all group 0 LEDs ON).
-        colors[0] = LiveLedState.TARGET_UNSEEN.packedRgb // 0xFFF078
+        val colors = IntArray(12) { 0x000000 }
+        // Group 0 indices are 0, 4, and 8. Slot 1 is ANCHOR_START (all group 0 LEDs ON).
+        colors[0] = LiveLedState.TARGET_UNSEEN.packedRgb // 0xFF0000 (Red)
         colors[4] = 0x000000 // masked IGNORED
-        val buf = RgbBuffer(8)
+        colors[8] = LiveLedState.TARGET_PARTIAL.packedRgb // 0xE600FF (Purple)
+        val buf = RgbBuffer(12)
 
         SparseEccCodec.renderEncodingPattern(
             slotInCycle = 1,
@@ -187,10 +188,13 @@ class RescanGuidanceTest {
         )
 
         assertEquals(0xFF, buf.getRed(0))
-        assertEquals(0xF0, buf.getGreen(0))
-        assertEquals(0x78, buf.getBlue(0))
+        assertEquals(0x00, buf.getGreen(0))
+        assertEquals(0x00, buf.getBlue(0))
         assertEquals(0, buf.getRed(4))
         assertEquals(0, buf.getGreen(4))
         assertEquals(0, buf.getBlue(4))
+        assertEquals(0xE6, buf.getRed(8))
+        assertEquals(0x00, buf.getGreen(8))
+        assertEquals(0xFF, buf.getBlue(8))
     }
 }

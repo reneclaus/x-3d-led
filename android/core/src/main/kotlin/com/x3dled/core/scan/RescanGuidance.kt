@@ -12,17 +12,18 @@ enum class RescanLedRole {
 }
 
 /**
- * Per-LED emission state using high-luminance colors for active targets (`Y = 0.30R + 0.59G + 0.11B`)
- * so visual cues on the tree remain bright enough for monochrome camera detection.
+ * Per-LED emission state using deeply saturated, unmistakable colors for actionable targets
+ * (`Red` unseen, `Purple` needs parallax, `Green` locked) and softer neutral white for anchors so
+ * missing LEDs stand out immediately while remaining bright enough (`Y >= 76`) for detection.
  */
 enum class LiveLedState(val packedRgb: Int) {
     IGNORED(0x000000),
-    ANCHOR_NEEDED(0xFFA0FF),
-    ANCHOR_LOCKED(0x231E6E),
-    TARGET_UNSEEN(0xFFF078),
-    TARGET_PARTIAL(0x3CFFFF),
-    TARGET_LOCKED(0x28EB50),
-    TARGET_SATURATED(0x0C4B19)
+    ANCHOR_NEEDED(0x696969),
+    ANCHOR_LOCKED(0x202430),
+    TARGET_UNSEEN(0xFF0000),
+    TARGET_PARTIAL(0xE600FF),
+    TARGET_LOCKED(0x00DC00),
+    TARGET_SATURATED(0x003700)
 }
 
 data class LiveScanProgressSnapshot(
