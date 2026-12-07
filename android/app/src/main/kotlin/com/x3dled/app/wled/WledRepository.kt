@@ -114,12 +114,15 @@ class WledRepository(
         val client = activeClient ?: return Result.failure(IllegalStateException("Not connected"))
         val count = activeLedCount()
         val buf = RgbBuffer(count)
-        client.setState(on = true, brightness = 160, liveOverride = 1)
+        client.enableLiveStream(brightness = 180)
         buf.fill(255, 220, 140)
         val res = client.sendFrame(buf)
-        delay(220)
+        delay(150)
+        client.sendFrame(buf)
+        delay(200)
         buf.clear()
         client.sendFrame(buf)
+        delay(50)
         client.releaseLiveOverride()
         return res
     }

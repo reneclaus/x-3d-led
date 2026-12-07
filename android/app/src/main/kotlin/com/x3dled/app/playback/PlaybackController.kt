@@ -2,6 +2,7 @@ package com.x3dled.app.playback
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
@@ -142,12 +143,15 @@ class PlaybackController(
                 val connState = wledRepository.connectionState.value
                 val client = wledRepository.currentClient()
                 if (client != null && connState is ConnectionState.Connected) {
-                    client.setState(on = true, liveOverride = 1)
+                    client.enableLiveStream().onFailure { err ->
+                        Log.w("PlaybackController", "enableLiveStream failed: ${err.message}")
+                    }
                 }
 
                 var rgbBuffer = RgbBuffer(treeProfileStore.activeProfile.value.cloud.ledCount)
                 var lastTickNs = System.nanoTime()
                 var emaFps = 60.0
+                var sendFailures = 0L
 
                 _state.update {
                     it.copy(
@@ -177,7 +181,12 @@ class PlaybackController(
                     val liveConn =
                         wledRepository.connectionState.value as? ConnectionState.Connected
                     if (liveClient != null) {
-                        liveClient.sendFrame(rgbBuffer)
+                        liveClient.sendFrame(rgbBuffer).onFailure { err ->
+                            if (sendFailures == 0L || sendFailures % 60L == 0L) {
+                                Log.w("PlaybackController", "DDP sendFrame failed: ${err.message}")
+                            }
+                            sendFailures++
+                        }
                     }
 
                     _state.update { prev ->

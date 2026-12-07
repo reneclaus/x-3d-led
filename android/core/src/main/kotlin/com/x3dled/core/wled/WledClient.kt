@@ -36,22 +36,31 @@ class WledClient(
     suspend fun setState(
         on: Boolean? = null,
         brightness: Int? = null,
-        liveOverride: Int? = null
+        liveOverride: Int? = null,
+        live: Boolean? = null
     ): Result<Unit> = runCatching {
         val payload =
             buildJsonObject {
                 if (on != null) put("on", on)
                 if (brightness != null) put("bri", brightness.coerceIn(0, 255))
                 if (liveOverride != null) put("lor", liveOverride)
+                if (live != null) put("live", live)
             }.toString()
         transport.httpPostJson("${baseUrl()}/json/state", payload)
         Unit
     }
 
     /**
-     * Releases WLED live realtime override (`lor = 0`) so normal WLED effects resume cleanly.
+     * Enables incoming UDP/DDP realtime streaming on WLED (`on = true`, `lor = 0`).
+     * Note: in WLED's JSON API `lor = 0` accepts DDP packets while `lor = 1/2` suppresses them.
      */
-    suspend fun releaseLiveOverride(): Result<Unit> = setState(liveOverride = 0)
+    suspend fun enableLiveStream(brightness: Int? = null): Result<Unit> =
+        setState(on = true, brightness = brightness, liveOverride = 0)
+
+    /**
+     * Releases WLED realtime playback (`live = false`, `lor = 0`) so normal effects resume cleanly.
+     */
+    suspend fun releaseLiveOverride(): Result<Unit> = setState(live = false, liveOverride = 0)
 
     /**
      * Streams a full per-LED RGB frame to WLED via UDP DDP (`device.ddpPort`).

@@ -367,6 +367,7 @@ class ScanOrchestrator(
                 val client = wledRepository.currentClient() ?: return@launch
                 runCatching { firstFrameReady.await() }.getOrElse { return@launch }
                 Log.i(TAG, "Starting WLED calibration preamble ($ledCount LEDs)")
+                client.enableLiveStream()
                 val rgbBuffer = RgbBuffer(ledCount)
                 val codec = CodecConfig()
 

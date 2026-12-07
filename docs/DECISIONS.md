@@ -110,3 +110,15 @@ This document records architectural and minor design decisions made during imple
 - **Options Considered**: Putting the render loop exclusively inside `AnimationPlaybackService` (requiring service binding even for disconnected Demo Tree previews) vs owning the render loop in a shared `PlaybackController` bridged to `AnimationPlaybackService` when WLED streaming is active.
 - **Decision**: `PlaybackController` owns `StateFlow<PlaybackState>` and the 60 FPS render loop; `AnimationPlaybackService` (`foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`) keeps the process alive with a persistent Play/Pause/Stop notification while streaming to WLED and releases WLED live override (`lor=0`) on Stop/Destroy.
 - **Rationale**: Disconnected preview works instantaneously without foreground notification clutter, while real WLED Wi-Fi streaming survives screen lock cleanly on Android 14/15.
+
+---
+
+## 6. Physical Hardware Field Fixes (Phase 7)
+
+### 6.1 WLED `lor` ("Live Data Override") Semantics (`lor = 0` vs `lor = 1`)
+- **Finding on Real WLED Controller**: In WLED's JSON API, `lor = 1` means *override (ignore) incoming realtime UDP/DDP packets*, whereas `lor = 0` permits incoming realtime DDP packets and `live = false` exits active realtime mode cleanly.
+- **Decision**: Added `WledClient.enableLiveStream()` (`{"on":true,"lor":0}`) and updated `releaseLiveOverride()` to send `{"live":false,"lor":0}`, fixing both **Test Flash** and **Play** streaming on physical WLED controllers.
+
+### 6.2 Disk-Backed Live Scan Frame Cache & Single-Cycle Streaming Decoding
+- **Finding on Pixel 8a**: Holding all captured `640x480` frames in Java heap + retaining every cycle's images inside `CycleData` exhausted the Android heap (`OutOfMemoryError` at ~240 MB) during multi-minute tree scans.
+- **Decision**: Stream live frames to raw binary files under `cacheDir/scan_cache/` during capture (`android:largeHeap="true"` enabled) and decode/recover one cycle at a time with cycle-by-cycle UI progress and `view.keepScreenOn` enabled while scanning or reconstructing.

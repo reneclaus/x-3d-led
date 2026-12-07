@@ -47,8 +47,8 @@ class WledClientTest {
     @Test
     fun `streams 60 frames of 500 LEDs over UDP DDP to local socket`() = runTest {
         MockWebServer().use { httpServer ->
-            httpServer.enqueue(MockResponse().setBody("""{"on":true,"bri":128,"lor":1}"""))
             httpServer.enqueue(MockResponse().setBody("""{"on":true,"bri":128,"lor":0}"""))
+            httpServer.enqueue(MockResponse().setBody("""{"on":true,"live":false,"lor":0}"""))
             httpServer.start()
 
             DatagramSocket(0).use { udpListener ->
@@ -95,8 +95,11 @@ class WledClientTest {
                 val client = WledClient(device)
                 try {
                     assertTrue(
-                        client.setState(on = true, brightness = 128, liveOverride = 1).isSuccess
+                        client.enableLiveStream(brightness = 128).isSuccess
                     )
+                    val enableReq = httpServer.takeRequest(1, TimeUnit.SECONDS)
+                    assertTrue(enableReq!!.body.readUtf8().contains(""""lor":0"""))
+
                     val frame = RgbBuffer(500)
                     for (f in 0 until 60) {
                         frame.setLed(0, f, 10, 20)
@@ -109,6 +112,10 @@ class WledClientTest {
                     assertEquals(59.toByte(), lastLatched[0])
                     assertEquals((250 - 59).toByte(), lastLatched[499 * 3])
                     assertTrue(client.releaseLiveOverride().isSuccess)
+                    val releaseReq = httpServer.takeRequest(1, TimeUnit.SECONDS)
+                    val releaseBody = releaseReq!!.body.readUtf8()
+                    assertTrue(releaseBody.contains(""""live":false"""))
+                    assertTrue(releaseBody.contains(""""lor":0"""))
                 } finally {
                     client.close()
                 }

@@ -18,9 +18,9 @@ class WledRepositoryTest {
                     """{"ver":"0.14.4","leds":{"count":500},"name":"MockTree","udpport":21324}"""
                 )
             )
-            server.enqueue(MockResponse().setBody("""{"on":true,"bri":160,"lor":1}"""))
-            server.enqueue(MockResponse().setBody("""{"on":true,"bri":160,"lor":0}"""))
-            server.enqueue(MockResponse().setBody("""{"on":true,"bri":160,"lor":0}"""))
+            server.enqueue(MockResponse().setBody("""{"on":true,"bri":180,"lor":0}"""))
+            server.enqueue(MockResponse().setBody("""{"on":true,"live":false,"lor":0}"""))
+            server.enqueue(MockResponse().setBody("""{"on":true,"live":false,"lor":0}"""))
             server.start()
 
             DatagramSocket(0).use { udp ->

@@ -55,7 +55,7 @@ object AnimSmokeMain {
             val params = AnimationParams()
             val buf = RgbBuffer(info.ledCount)
 
-            client.setState(on = true, brightness = 200, liveOverride = 1).getOrThrow()
+            client.enableLiveStream(brightness = 200).getOrThrow()
             for (f in 0 until frames) {
                 anim.render(cloud, timeSec = f / 60.0, params = params, outBuffer = buf)
                 client.sendFrame(buf).getOrThrow()

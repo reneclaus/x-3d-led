@@ -29,7 +29,7 @@ object WledSmokeMain {
         try {
             val info = client.fetchInfo().getOrThrow()
             println("Connected to ${info.name} v${info.version} (${info.ledCount} LEDs)")
-            client.setState(on = true, brightness = 180, liveOverride = 1).getOrThrow()
+            client.enableLiveStream(brightness = 180).getOrThrow()
             val buf = RgbBuffer(info.ledCount)
             for (f in 0 until frames) {
                 for (i in 0 until info.ledCount) {

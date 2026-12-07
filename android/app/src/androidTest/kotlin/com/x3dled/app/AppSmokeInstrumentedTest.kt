@@ -32,7 +32,17 @@ class AppSmokeInstrumentedTest {
                 assertTrue("Compose root view should be attached", content.childCount > 0)
 
                 val app = activity.application as X3dLedApplication
-                assertEquals(500, app.container.treeProfileStore.activeProfile.value.cloud.ledCount)
+                assertTrue(
+                    "Demo tree (500 LEDs) should always be present",
+                    app.container.treeProfileStore.profiles.value.any {
+                        it.id == com.x3dled.app.data.TreeProfileStore.DEMO_TREE_ID &&
+                            it.cloud.ledCount == 500
+                    }
+                )
+                assertTrue(
+                    "Active tree should have LEDs",
+                    app.container.treeProfileStore.activeProfile.value.cloud.ledCount > 0
+                )
 
                 val arAvailable =
                     runBlocking {
