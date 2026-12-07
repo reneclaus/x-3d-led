@@ -204,30 +204,45 @@ class ScanOrchestrator(
         val cacheDirSnapshot = liveCacheDir
 
         recorder?.let { rec ->
-            if (!useDemoMap && cacheDirSnapshot != null) {
-                val exportedFrames =
-                    session.frames.map { meta ->
-                        val rawFile = File(cacheDirSnapshot, meta.imagePath)
-                        if (rawFile.exists()) {
-                            val bytes = rawFile.readBytes()
-                            if (bytes.size == intr.width * intr.height) {
-                                rec.saveFrame(meta, GrayscaleFrame(intr.width, intr.height, bytes))
+            withContext(Dispatchers.IO) {
+                if (!useDemoMap && cacheDirSnapshot != null) {
+                    val total = session.frames.size.coerceAtLeast(1)
+                    onProgress(ReconstructionStage.SAVING_RECORDING, 0f)
+                    val exportedFrames =
+                        session.frames.mapIndexed { idx, meta ->
+                            if (idx % 15 == 0) {
+                                onProgress(
+                                    ReconstructionStage.SAVING_RECORDING,
+                                    (idx.toFloat() / total).coerceIn(0f, 0.99f)
+                                )
+                            }
+                            val rawFile = File(cacheDirSnapshot, meta.imagePath)
+                            if (rawFile.exists()) {
+                                val bytes = rawFile.readBytes()
+                                if (bytes.size == intr.width * intr.height) {
+                                    rec.saveFrame(
+                                        meta,
+                                        GrayscaleFrame(intr.width, intr.height, bytes)
+                                    )
+                                } else {
+                                    meta
+                                }
                             } else {
                                 meta
                             }
-                        } else {
-                            meta
                         }
-                    }
-                rec.writeSession(session.copy(frames = exportedFrames))
-            } else {
-                rec.writeSession(session)
+                    onProgress(ReconstructionStage.SAVING_RECORDING, 1f)
+                    rec.writeSession(session.copy(frames = exportedFrames))
+                } else {
+                    rec.writeSession(session)
+                }
             }
         }
         Log.i(
             TAG,
             "Starting reconstruction: ${session.frames.size} frames, " +
-                "${session.wledEvents.size} WLED events, cacheDir=${cacheDirSnapshot?.name}"
+                "${session.wledEvents.size} WLED events, cacheDir=${cacheDirSnapshot?.name}, " +
+                "gpu=${!useDemoMap && glBlobExtractor != null}"
         )
 
         return withContext(Dispatchers.Default) {

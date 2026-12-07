@@ -29,6 +29,7 @@ data class ReconstructionResult(
 )
 
 enum class ReconstructionStage(val label: String) {
+    SAVING_RECORDING("Saving recorded frames"),
     SYNC_CALIBRATION("Calibrating WLED sync delay"),
     DECODING("Detecting & decoding LEDs"),
     TRIANGULATION("Triangulating 3D rays"),

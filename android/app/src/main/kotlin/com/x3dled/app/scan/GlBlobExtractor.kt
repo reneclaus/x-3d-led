@@ -19,6 +19,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.hypot
 
 /**
  * Pure-Kotlin OpenGL ES 3.1 compute-shader implementation of [FrameBlobExtractor].
@@ -32,9 +33,9 @@ class GlBlobExtractor private constructor(
     private val surface: EGLSurface,
     private val warpProgram: Int,
     private val nmsProgram: Int,
-    private val currTexId: Int,
-    private val blankTexId: Int,
-    private val fgTexId: Int,
+    private var currTexId: Int,
+    private var blankTexId: Int,
+    private var fgTexId: Int,
     private val ssboId: Int
 ) : FrameBlobExtractor,
     AutoCloseable {
@@ -224,7 +225,9 @@ class GlBlobExtractor private constructor(
             minPeakAboveBg.toFloat()
         )
         GLES31.glDispatchCompute(groupsX, groupsY, 1)
-        GLES31.glMemoryBarrier(GLES31.GL_BUFFER_UPDATE_BARRIER_BIT)
+        GLES31.glMemoryBarrier(
+            GLES31.GL_BUFFER_UPDATE_BARRIER_BIT or GLES31.GL_SHADER_STORAGE_BARRIER_BIT
+        )
 
         val mapped =
             GLES31.glMapBufferRange(
@@ -260,38 +263,116 @@ class GlBlobExtractor private constructor(
     }
 
     private fun ensureTexturesAllocated(w: Int, h: Int) {
-        if (w == texWidth && h == texHeight) return
+        if (w == texWidth && h == texHeight && currTexId != 0) return
         texWidth = w
         texHeight = h
         lastBlankRef = null
 
-        GLES31.glPixelStorei(GLES31.GL_UNPACK_ALIGNMENT, 1)
-        for (tid in intArrayOf(currTexId, blankTexId)) {
+        if (currTexId != 0) {
+            GLES31.glDeleteTextures(3, intArrayOf(currTexId, blankTexId, fgTexId), 0)
+        }
+        val tex = IntArray(3)
+        GLES31.glGenTextures(3, tex, 0)
+        currTexId = tex[0]
+        blankTexId = tex[1]
+        fgTexId = tex[2]
+
+        for (tid in tex) {
             GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, tid)
-            GLES31.glTexImage2D(
+            GLES31.glTexParameteri(
                 GLES31.GL_TEXTURE_2D,
-                0,
-                GLES30.GL_R8,
-                w,
-                h,
-                0,
-                GLES30.GL_RED,
-                GLES31.GL_UNSIGNED_BYTE,
-                null
+                GLES31.GL_TEXTURE_MIN_FILTER,
+                GLES31.GL_NEAREST
+            )
+            GLES31.glTexParameteri(
+                GLES31.GL_TEXTURE_2D,
+                GLES31.GL_TEXTURE_MAG_FILTER,
+                GLES31.GL_NEAREST
+            )
+            GLES31.glTexParameteri(
+                GLES31.GL_TEXTURE_2D,
+                GLES31.GL_TEXTURE_WRAP_S,
+                GLES31.GL_CLAMP_TO_EDGE
+            )
+            GLES31.glTexParameteri(
+                GLES31.GL_TEXTURE_2D,
+                GLES31.GL_TEXTURE_WRAP_T,
+                GLES31.GL_CLAMP_TO_EDGE
             )
         }
+
+        // OpenGL ES 3.1 glBindImageTexture requires immutable storage (glTexStorage2D).
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, currTexId)
+        GLES30.glTexStorage2D(GLES31.GL_TEXTURE_2D, 1, GLES30.GL_R8, w, h)
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, blankTexId)
+        GLES30.glTexStorage2D(GLES31.GL_TEXTURE_2D, 1, GLES30.GL_R8, w, h)
         GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, fgTexId)
-        GLES31.glTexImage2D(
-            GLES31.GL_TEXTURE_2D,
-            0,
-            GLES30.GL_R32F,
-            w,
-            h,
-            0,
-            GLES30.GL_RED,
-            GLES31.GL_FLOAT,
-            null
-        )
+        GLES30.glTexStorage2D(GLES31.GL_TEXTURE_2D, 1, GLES30.GL_R32F, w, h)
+    }
+
+    private fun runSelfTest(): Boolean {
+        val w = 32
+        val h = 32
+        val intr = CameraIntrinsics(w, h, 30.0, 30.0, 16.0, 16.0)
+        val curr = ByteArray(w * h) { 10.toByte() }
+        val blank = ByteArray(w * h) { 10.toByte() }
+        for (dy in -1..1) {
+            for (dx in -1..1) {
+                val v = if (dx == 0 && dy == 0) 240 else 150
+                curr[(16 + dy) * w + (16 + dx)] = v.toByte()
+            }
+        }
+        val currFrame = GrayscaleFrame(w, h, curr)
+        val blankFrame = GrayscaleFrame(w, h, blank)
+
+        // Drain any pre-existing error state before test
+        while (GLES31.glGetError() != GLES31.GL_NO_ERROR) {
+            // drain
+        }
+
+        val withBlank =
+            detectOnGlThread(
+                frame = currFrame,
+                pose = CameraPose.IDENTITY,
+                blankFrame = blankFrame,
+                blankPose = CameraPose.IDENTITY,
+                intrinsics = intr,
+                depthMeters = 2.0,
+                minPeakAboveBg = 20.0,
+                maxBlobs = 32
+            )
+        val glErr1 = GLES31.glGetError()
+        val ok1 =
+            glErr1 == GLES31.GL_NO_ERROR &&
+                withBlank.size == 1 &&
+                hypot(withBlank[0].u - 16.0, withBlank[0].v - 16.0) < 0.5
+
+        val localBgOnly =
+            detectOnGlThread(
+                frame = currFrame,
+                pose = CameraPose.IDENTITY,
+                blankFrame = null,
+                blankPose = null,
+                intrinsics = intr,
+                depthMeters = 2.0,
+                minPeakAboveBg = 20.0,
+                maxBlobs = 32
+            )
+        val glErr2 = GLES31.glGetError()
+        val ok2 =
+            glErr2 == GLES31.GL_NO_ERROR &&
+                localBgOnly.size == 1 &&
+                hypot(localBgOnly[0].u - 16.0, localBgOnly[0].v - 16.0) < 0.5
+
+        if (!ok1 || !ok2) {
+            Log.w(
+                TAG,
+                "GPU self-test failed (blank=$ok1 err=$glErr1 n=${withBlank.size}, " +
+                    "local=$ok2 err=$glErr2 n=${localBgOnly.size}); falling back to CPU"
+            )
+            return false
+        }
+        return true
     }
 
     private fun ensureUploadBuffer(size: Int): ByteBuffer {
@@ -302,25 +383,32 @@ class GlBlobExtractor private constructor(
         return allocated
     }
 
+    private fun closeOnGlThread() {
+        GLES31.glDeleteProgram(warpProgram)
+        GLES31.glDeleteProgram(nmsProgram)
+        if (currTexId != 0) {
+            GLES31.glDeleteTextures(3, intArrayOf(currTexId, blankTexId, fgTexId), 0)
+            currTexId = 0
+            blankTexId = 0
+            fgTexId = 0
+        }
+        GLES31.glDeleteBuffers(1, intArrayOf(ssboId), 0)
+        EGL14.eglMakeCurrent(
+            display,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_CONTEXT
+        )
+        EGL14.eglDestroySurface(display, surface)
+        EGL14.eglDestroyContext(display, context)
+        EGL14.eglTerminate(display)
+    }
+
     override fun close() {
         if (closed) return
         closed = true
         runCatching {
-            executor.submit {
-                GLES31.glDeleteProgram(warpProgram)
-                GLES31.glDeleteProgram(nmsProgram)
-                GLES31.glDeleteTextures(3, intArrayOf(currTexId, blankTexId, fgTexId), 0)
-                GLES31.glDeleteBuffers(1, intArrayOf(ssboId), 0)
-                EGL14.eglMakeCurrent(
-                    display,
-                    EGL14.EGL_NO_SURFACE,
-                    EGL14.EGL_NO_SURFACE,
-                    EGL14.EGL_NO_CONTEXT
-                )
-                EGL14.eglDestroySurface(display, surface)
-                EGL14.eglDestroyContext(display, context)
-                EGL14.eglTerminate(display)
-            }.get()
+            executor.submit { closeOnGlThread() }.get()
         }
         executor.shutdown()
     }
@@ -410,32 +498,6 @@ class GlBlobExtractor private constructor(
                 return null
             }
 
-            val tex = IntArray(3)
-            GLES31.glGenTextures(3, tex, 0)
-            for (tid in tex) {
-                GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, tid)
-                GLES31.glTexParameteri(
-                    GLES31.GL_TEXTURE_2D,
-                    GLES31.GL_TEXTURE_MIN_FILTER,
-                    GLES31.GL_NEAREST
-                )
-                GLES31.glTexParameteri(
-                    GLES31.GL_TEXTURE_2D,
-                    GLES31.GL_TEXTURE_MAG_FILTER,
-                    GLES31.GL_NEAREST
-                )
-                GLES31.glTexParameteri(
-                    GLES31.GL_TEXTURE_2D,
-                    GLES31.GL_TEXTURE_WRAP_S,
-                    GLES31.GL_CLAMP_TO_EDGE
-                )
-                GLES31.glTexParameteri(
-                    GLES31.GL_TEXTURE_2D,
-                    GLES31.GL_TEXTURE_WRAP_T,
-                    GLES31.GL_CLAMP_TO_EDGE
-                )
-            }
-
             val bufs = IntArray(1)
             GLES31.glGenBuffers(1, bufs, 0)
             GLES31.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, bufs[0])
@@ -446,19 +508,30 @@ class GlBlobExtractor private constructor(
                 GLES31.GL_DYNAMIC_READ
             )
 
-            Log.i(TAG, "Initialized OpenGL ES ${maj[0]}.${min[0]} compute blob extractor")
-            return GlBlobExtractor(
-                executor = executor,
-                display = display,
-                context = context,
-                surface = surface,
-                warpProgram = warpProg,
-                nmsProgram = nmsProg,
-                currTexId = tex[0],
-                blankTexId = tex[1],
-                fgTexId = tex[2],
-                ssboId = bufs[0]
+            val extractor =
+                GlBlobExtractor(
+                    executor = executor,
+                    display = display,
+                    context = context,
+                    surface = surface,
+                    warpProgram = warpProg,
+                    nmsProgram = nmsProg,
+                    currTexId = 0,
+                    blankTexId = 0,
+                    fgTexId = 0,
+                    ssboId = bufs[0]
+                )
+            if (!extractor.runSelfTest()) {
+                extractor.closed = true
+                extractor.closeOnGlThread()
+                executor.shutdown()
+                return null
+            }
+            Log.i(
+                TAG,
+                "Initialized & verified OpenGL ES ${maj[0]}.${min[0]} compute blob extractor"
             )
+            return extractor
         }
 
         private fun cleanupInit(display: EGLDisplay, surface: EGLSurface, context: EGLContext) {
@@ -506,6 +579,8 @@ class GlBlobExtractor private constructor(
         private val WARP_DIFF_SHADER =
             """
             #version 310 es
+            precision highp float;
+            precision highp int;
             layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
             layout(binding = 0) uniform highp sampler2D uCurrTex;
             layout(binding = 1) uniform highp sampler2D uBlankTex;
@@ -553,6 +628,8 @@ class GlBlobExtractor private constructor(
         private val NMS_CENTROID_SHADER =
             """
             #version 310 es
+            precision highp float;
+            precision highp int;
             layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
             layout(binding = 0) uniform highp sampler2D uFgTex;
             layout(std430, binding = 0) buffer BlobOut {
