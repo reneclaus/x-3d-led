@@ -5,8 +5,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.X3dLedApplication
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,5 +44,63 @@ class AnimationPlaybackServiceTest {
         assertTrue(shadowService.isStoppedBySelf)
 
         serviceController.destroy()
+    }
+
+    @Test
+    fun connectedPlayPauseStopDoesNotReenterServiceInInfiniteLoop() {
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            val app = ctx.applicationContext as X3dLedApplication
+            val controller = app.container.playbackController
+            val wledRepo = app.container.wledRepository
+
+            wledRepo.connectDemo(500).getOrThrow()
+            val shadowApp = shadowOf(app)
+            shadowApp.clearStartedServices()
+
+            val serviceController = Robolectric.buildService(AnimationPlaybackService::class.java)
+            val service = serviceController.create().get()
+
+            // Play queues exactly one ACTION_START; delivering it must not enqueue more intents.
+            controller.play()
+            assertTrue(controller.state.value.isPlaying)
+            val startIntent = shadowApp.nextStartedService
+            assertNotNull(startIntent)
+            assertEquals(AnimationPlaybackService.ACTION_START, startIntent.action)
+            assertNull(shadowApp.nextStartedService)
+
+            service.onStartCommand(startIntent, 0, 1)
+            assertNull(shadowApp.nextStartedService)
+            assertTrue(controller.state.value.isPlaying)
+
+            // Pause queues exactly one ACTION_PAUSE; delivering it must not trigger an infinite loop.
+            controller.pause()
+            assertFalse(controller.state.value.isPlaying)
+            val pauseIntent = shadowApp.nextStartedService
+            assertNotNull(pauseIntent)
+            assertEquals(AnimationPlaybackService.ACTION_PAUSE, pauseIntent.action)
+            assertNull(shadowApp.nextStartedService)
+
+            service.onStartCommand(pauseIntent, 0, 2)
+            assertNull(shadowApp.nextStartedService)
+            assertFalse(controller.state.value.isPlaying)
+
+            // Playing again after Pause works cleanly.
+            controller.play()
+            assertTrue(controller.state.value.isPlaying)
+            val restartIntent = shadowApp.nextStartedService
+            assertNotNull(restartIntent)
+            assertEquals(AnimationPlaybackService.ACTION_START, restartIntent.action)
+            service.onStartCommand(restartIntent, 0, 3)
+            assertNull(shadowApp.nextStartedService)
+            assertTrue(controller.state.value.isPlaying)
+
+            controller.stop()
+            assertFalse(controller.state.value.isPlaying)
+            service.onStartCommand(AnimationPlaybackService.stopIntent(ctx), 0, 4)
+            assertFalse(controller.state.value.isPlaying)
+            wledRepo.disconnect()
+            serviceController.destroy()
+        }
     }
 }

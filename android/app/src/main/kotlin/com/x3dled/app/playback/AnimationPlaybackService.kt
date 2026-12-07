@@ -29,18 +29,18 @@ class AnimationPlaybackService : Service() {
         val controller = (application as? X3dLedApplication)?.container?.playbackController
         when (intent?.action) {
             ACTION_STOP -> {
-                controller?.stop()
+                controller?.stop(notifyService = false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                controller?.pause()
+                controller?.pause(notifyService = false)
                 startForeground(NOTIFICATION_ID, buildNotification(isPlaying = false))
             }
             else -> {
                 if (controller != null && !controller.state.value.isPlaying) {
-                    controller.play()
+                    controller.play(notifyService = false)
                 }
                 startForeground(NOTIFICATION_ID, buildNotification(isPlaying = true))
             }
@@ -78,13 +78,23 @@ class AnimationPlaybackService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+        val actionIntent = if (isPlaying) pauseIntent(this) else startIntent(this)
         val toggleIntent =
-            PendingIntent.getService(
-                this,
-                1,
-                if (isPlaying) pauseIntent(this) else startIntent(this),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    this,
+                    1,
+                    actionIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            } else {
+                PendingIntent.getService(
+                    this,
+                    1,
+                    actionIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }
         val stopPendingIntent =
             PendingIntent.getService(
                 this,

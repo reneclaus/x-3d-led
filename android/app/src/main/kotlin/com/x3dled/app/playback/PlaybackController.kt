@@ -75,26 +75,35 @@ class PlaybackController(
         if (_state.value.isPlaying) pause() else play()
     }
 
-    fun play() {
+    fun play(notifyService: Boolean = true) {
         if (_state.value.isPlaying && renderJob?.isActive == true) return
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
-        if (conn != null) {
-            startServiceHook(appContext, AnimationPlaybackService.startIntent(appContext))
+        val client = wledRepository.currentClient()
+        _state.update {
+            it.copy(
+                isPlaying = true,
+                isStreamingToWled = client != null,
+                wledTargetName = conn?.device?.name
+            )
         }
         startRenderLoop()
+        if (notifyService && conn != null) {
+            startServiceHook(appContext, AnimationPlaybackService.startIntent(appContext))
+        }
     }
 
-    fun pause() {
+    fun pause(notifyService: Boolean = true) {
+        val wasPlaying = _state.value.isPlaying || renderJob != null
         renderJob?.cancel()
         renderJob = null
+        _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
-        if (conn != null) {
+        if (notifyService && wasPlaying && conn != null) {
             startServiceHook(appContext, AnimationPlaybackService.pauseIntent(appContext))
         }
-        _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
     }
 
-    fun stop() {
+    fun stop(notifyService: Boolean = true) {
         renderJob?.cancel()
         renderJob = null
         simTimeSec = 0.0
@@ -110,7 +119,9 @@ class PlaybackController(
         scope.launch(Dispatchers.IO) {
             wledRepository.currentClient()?.releaseLiveOverride()
         }
-        stopServiceHook(appContext, AnimationPlaybackService.stopIntent(appContext))
+        if (notifyService) {
+            stopServiceHook(appContext, AnimationPlaybackService.stopIntent(appContext))
+        }
     }
 
     /**
