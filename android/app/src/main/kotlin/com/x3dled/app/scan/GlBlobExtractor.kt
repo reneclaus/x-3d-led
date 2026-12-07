@@ -257,9 +257,8 @@ class GlBlobExtractor private constructor(
                 GLES30.glUnmapBuffer(GLES31.GL_SHADER_STORAGE_BUFFER)
             }
 
-        if (blobs.size <= maxBlobs) return blobs
         blobs.sortByDescending { it.peakIntensity }
-        return blobs.subList(0, maxBlobs)
+        return if (blobs.size <= maxBlobs) blobs else blobs.subList(0, maxBlobs)
     }
 
     private fun ensureTexturesAllocated(w: Int, h: Int) {
@@ -415,7 +414,7 @@ class GlBlobExtractor private constructor(
 
     companion object {
         private const val TAG = "GlBlobExtractor"
-        private const val MAX_GPU_BLOBS = 512
+        private const val MAX_GPU_BLOBS = 2048
         private const val SSBO_BYTES = 16 + MAX_GPU_BLOBS * 16
 
         fun tryCreate(): GlBlobExtractor? {
@@ -592,12 +591,45 @@ class GlBlobExtractor private constructor(
             uniform mat3 uRelMat;
             uniform vec3 uRelTrans;
 
+            float sampleCurr(int x, int y) {
+                int cx = clamp(x, 0, uSize.x - 1);
+                int cy = clamp(y, 0, uSize.y - 1);
+                return texelFetch(uCurrTex, ivec2(cx, cy), 0).r * 255.0;
+            }
+
+            float oobRing75(ivec2 p) {
+                float v[8];
+                v[0] = sampleCurr(p.x, p.y - 4);
+                v[1] = sampleCurr(p.x, p.y + 4);
+                v[2] = sampleCurr(p.x - 4, p.y);
+                v[3] = sampleCurr(p.x + 4, p.y);
+                v[4] = sampleCurr(p.x - 3, p.y - 3);
+                v[5] = sampleCurr(p.x + 3, p.y - 3);
+                v[6] = sampleCurr(p.x - 3, p.y + 3);
+                v[7] = sampleCurr(p.x + 3, p.y + 3);
+                float m1 = -1.0;
+                float m2 = -1.0;
+                float m3 = -1.0;
+                for (int i = 0; i < 8; i++) {
+                    float val = v[i];
+                    if (val >= m1) {
+                        m3 = m2; m2 = m1; m1 = val;
+                    } else if (val >= m2) {
+                        m3 = m2; m2 = val;
+                    } else if (val > m3) {
+                        m3 = val;
+                    }
+                }
+                return m3;
+            }
+
             void main() {
                 ivec2 p = ivec2(gl_GlobalInvocationID.xy);
                 if (p.x >= uSize.x || p.y >= uSize.y) return;
                 float raw = texelFetch(uCurrTex, p, 0).r * 255.0;
                 float bg = 0.0;
                 if (uHasBlank != 0) {
+                    bool inBounds = false;
                     float nx = (float(p.x) - uIntr.z) * uInvF.x;
                     float ny = (float(p.y) - uIntr.w) * uInvF.y;
                     vec3 b = uRelMat * vec3(nx, ny, 1.0) + uRelTrans;
@@ -606,7 +638,11 @@ class GlBlobExtractor private constructor(
                         int bv = int(uIntr.y * (b.y / b.z) + uIntr.w + 0.5);
                         if (bu >= 0 && bu < uSize.x && bv >= 0 && bv < uSize.y) {
                             bg = texelFetch(uBlankTex, ivec2(bu, bv), 0).r * 255.0;
+                            inBounds = true;
                         }
+                    }
+                    if (!inBounds) {
+                        bg = oobRing75(p);
                     }
                 } else {
                     float minV = 255.0;
@@ -637,7 +673,7 @@ class GlBlobExtractor private constructor(
                 uint _pad0;
                 uint _pad1;
                 uint _pad2;
-                vec4 bBlobs[512];
+                vec4 bBlobs[2048];
             };
             uniform ivec2 uSize;
             uniform float uMinPeak;
@@ -716,7 +752,7 @@ class GlBlobExtractor private constructor(
                 if (sumW <= 1e-6) return;
 
                 uint slot = atomicAdd(bCount, 1u);
-                if (slot < 512u) {
+                if (slot < 2048u) {
                     bBlobs[slot] = vec4(sumX / sumW, sumY / sumW, peakRaw, sumW);
                 }
             }

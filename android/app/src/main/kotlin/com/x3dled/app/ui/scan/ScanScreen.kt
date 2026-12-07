@@ -145,8 +145,9 @@ fun ScanScreen(
                                 Text(
                                     text =
                                     "Only missing LEDs + alignment anchors will flash, shifting " +
-                                        "color dynamically as data locks " +
-                                        "(${target.cloud.measuredCount}/${target.cloud.ledCount}).",
+                                        "color dynamically as data locks and turning off once " +
+                                        "done (${target.cloud.measuredCount}/" +
+                                        "${target.cloud.ledCount}).",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -671,6 +672,7 @@ private fun ScanPreviewCard(
                     RescanLegendItem(Color(0xFFFF0000), "Unseen")
                     RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
                     RescanLegendItem(Color(0xFF00C853), "Locked")
+                    RescanLegendItem(Color(0xFF475569), "Done (off)")
                 }
                 if (diagnostics.isScanning &&
                     !diagnostics.isReplayMode &&

@@ -282,6 +282,7 @@ object ShortWindowTracker {
                                         targetPose = sf.frameMeta.pose,
                                         intrinsics = session.intrinsics,
                                         depthMeters = approxTreeDepthMeters,
+                                        currImage = img,
                                         outBuf = scratchBg
                                     )
                                 } else {
@@ -484,6 +485,7 @@ object ShortWindowTracker {
                         groupCount = groupCount,
                         codeLength = codeLength,
                         approxDepthMeters = approxDepthMeters,
+                        fastLiveMode = fastLiveMode,
                         cycleLeds = cycleLeds
                     )
                 if (cand != null) {
@@ -533,6 +535,7 @@ object ShortWindowTracker {
                         groupCount = groupCount,
                         codeLength = codeLength,
                         approxDepthMeters = approxDepthMeters,
+                        fastLiveMode = fastLiveMode,
                         cycleLeds = cycleLeds
                     )
                 if (cand != null) {
@@ -638,6 +641,7 @@ object ShortWindowTracker {
         codeLength: Int,
         approxDepthMeters: Double,
         minSlotDelta: Int = 6,
+        fastLiveMode: Boolean = false,
         cycleLeds: IntArray? = null
     ): CandidateDecode? {
         val seedRay = seedFrame.frameMeta.pose.backProjectRay(seedBlob.u, seedBlob.v, intrinsics)
@@ -739,7 +743,19 @@ object ShortWindowTracker {
                     matchRadiusPx = 6.0,
                     cycleLeds = cycleLeds
                 )
-            if (dec != null && isBetterCandidate(dec, best)) {
+            if (dec != null &&
+                (
+                    !fastLiveMode ||
+                        (
+                            dec.hammingDist == 0 &&
+                                dec.erasureCount == 0 &&
+                                dec.unexpectedOffSlots == 0 &&
+                                dec.matchedDistinctOnSlots >= 5 &&
+                                dec.matchedSlotRatio >= 0.72
+                            )
+                    ) &&
+                isBetterCandidate(dec, best)
+            ) {
                 best = dec
             }
         }
@@ -1087,14 +1103,16 @@ object ShortWindowTracker {
                 return blankImage.getLuma(bx, by).toDouble()
             }
         }
-        val cx = (u + 0.5).toInt().coerceIn(0, cf.img.width - 1)
-        val cy = (v + 0.5).toInt().coerceIn(0, cf.img.height - 1)
+        val maxX = cf.img.width - 1
+        val maxY = cf.img.height - 1
+        val cx = (u + 0.5).toInt().coerceIn(0, maxX)
+        val cy = (v + 0.5).toInt().coerceIn(0, maxY)
         var minVal = 255
         for (dy in -4..4 step 2) {
-            val yy = (cy + dy).coerceIn(0, cf.img.height - 1)
+            val yy = (cy + dy).coerceIn(0, maxY)
             for (dx in -4..4 step 2) {
                 if (abs(dx) <= 1 && abs(dy) <= 1) continue
-                val xx = (cx + dx).coerceIn(0, cf.img.width - 1)
+                val xx = (cx + dx).coerceIn(0, maxX)
                 val pv = cf.img.getLuma(xx, yy)
                 if (pv < minVal) minVal = pv
             }
@@ -1164,12 +1182,17 @@ object ShortWindowTracker {
         targetPose: CameraPose,
         intrinsics: CameraIntrinsics,
         depthMeters: Double,
+        currImage: GrayscaleFrame? = null,
         outBuf: FloatArray? = null
     ): FloatArray {
         val w = intrinsics.width
         val h = intrinsics.height
-        val out = if (outBuf != null && outBuf.size >= w * h) outBuf else FloatArray(w * h)
-        if (outBuf != null) out.fill(0f, 0, w * h)
+        val out =
+            if (outBuf != null && outBuf.size >= w * h) {
+                outBuf.apply { fill(255f, 0, w * h) }
+            } else {
+                FloatArray(w * h) { 255f }
+            }
         val rTarget = targetPose.orientation().toRotationMatrix()
         val rBlank = blankPose.orientation().toRotationMatrix()
         val r00 = rBlank[0] * rTarget[0] + rBlank[3] * rTarget[3] + rBlank[6] * rTarget[6]
@@ -1196,6 +1219,46 @@ object ShortWindowTracker {
         val bw = blankImage.width
         val bh = blankImage.height
         val bLuma = blankImage.luma
+        val cLuma = currImage?.luma
+        val maxX = w - 1
+        val maxY = h - 1
+
+        fun oobRing75(px: Int, py: Int): Float {
+            if (cLuma == null) return 255f
+            val yM4 = (py - 4).coerceIn(0, maxY)
+            val yP4 = (py + 4).coerceIn(0, maxY)
+            val xM4 = (px - 4).coerceIn(0, maxX)
+            val xP4 = (px + 4).coerceIn(0, maxX)
+            val yM3 = (py - 3).coerceIn(0, maxY)
+            val yP3 = (py + 3).coerceIn(0, maxY)
+            val xM3 = (px - 3).coerceIn(0, maxX)
+            val xP3 = (px + 3).coerceIn(0, maxX)
+            // Find 3rd largest (= 6th smallest of 8) using partial selection without allocation
+            var m1 = -1
+            var m2 = -1
+            var m3 = -1
+            fun push(v: Int) {
+                if (v >= m1) {
+                    m3 = m2
+                    m2 = m1
+                    m1 = v
+                } else if (v >= m2) {
+                    m3 = m2
+                    m2 = v
+                } else if (v > m3) {
+                    m3 = v
+                }
+            }
+            push(cLuma[yM4 * w + px].toInt() and 0xFF)
+            push(cLuma[yP4 * w + px].toInt() and 0xFF)
+            push(cLuma[py * w + xM4].toInt() and 0xFF)
+            push(cLuma[py * w + xP4].toInt() and 0xFF)
+            push(cLuma[yM3 * w + xM3].toInt() and 0xFF)
+            push(cLuma[yM3 * w + xP3].toInt() and 0xFF)
+            push(cLuma[yP3 * w + xM3].toInt() and 0xFF)
+            push(cLuma[yP3 * w + xP3].toInt() and 0xFF)
+            return m3.toFloat()
+        }
 
         for (y in 0 until h) {
             val ny = (y - cy) * invFy
@@ -1206,13 +1269,18 @@ object ShortWindowTracker {
             for (x in 0 until w) {
                 val nx = (x - cx) * invFx
                 val bz = r20 * nx + bzBase
+                var filled = false
                 if (bz > 0.1) {
                     val invZ = 1.0 / bz
                     val bu = (fx * (r00 * nx + bxBase) * invZ + cx + 0.5).toInt()
                     val bv = (fy * (r10 * nx + byBase) * invZ + cy + 0.5).toInt()
                     if (bu in 0 until bw && bv in 0 until bh) {
                         out[rowOff + x] = (bLuma[bv * bw + bu].toInt() and 0xFF).toFloat()
+                        filled = true
                     }
+                }
+                if (!filled) {
+                    out[rowOff + x] = oobRing75(x, y)
                 }
             }
         }

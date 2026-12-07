@@ -183,9 +183,9 @@ class RescanGuidanceTest {
     fun renderEncodingPatternMasksZeroAndWritesExactPerLedRgb() {
         val colors = IntArray(12) { 0x000000 }
         // Group 0 indices are 0, 4, and 8. Slot 1 is ANCHOR_START (all group 0 LEDs ON).
-        colors[0] = LiveLedState.TARGET_UNSEEN.packedRgb // 0xFF0000 (Red)
+        colors[0] = LiveLedState.TARGET_UNSEEN.packedRgb // 0xFF7018 (Red-orange flash)
         colors[4] = 0x000000 // masked IGNORED
-        colors[8] = LiveLedState.TARGET_PARTIAL.packedRgb // 0xE600FF (Purple)
+        colors[8] = LiveLedState.TARGET_PARTIAL.packedRgb // 0xFF55FF (Magenta flash)
         val buf = RgbBuffer(12)
 
         SparseEccCodec.renderEncodingPattern(
@@ -196,13 +196,13 @@ class RescanGuidanceTest {
         )
 
         assertEquals(0xFF, buf.getRed(0))
-        assertEquals(0x00, buf.getGreen(0))
-        assertEquals(0x00, buf.getBlue(0))
+        assertEquals(0x70, buf.getGreen(0))
+        assertEquals(0x18, buf.getBlue(0))
         assertEquals(0, buf.getRed(4))
         assertEquals(0, buf.getGreen(4))
         assertEquals(0, buf.getBlue(4))
-        assertEquals(0xE6, buf.getRed(8))
-        assertEquals(0x00, buf.getGreen(8))
+        assertEquals(0xFF, buf.getRed(8))
+        assertEquals(0x55, buf.getGreen(8))
         assertEquals(0xFF, buf.getBlue(8))
     }
 
@@ -237,7 +237,7 @@ class RescanGuidanceTest {
         )
         assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(targetLed))
 
-        // Cycle 1 reaches >= 6 inliers across >= 2 cycles -> TARGET_SATURATED (solid steady green)
+        // Cycle 1 reaches >= 5 inliers & >= 6.5 deg across >= 2 cycles -> TARGET_SATURATED (OFF)
         tracker.ingestCycle(
             cycleIndex = 1,
             observations = listOf(obsFor(f4), obsFor(f5), obsFor(f6)),
@@ -246,7 +246,7 @@ class RescanGuidanceTest {
         )
         assertEquals(LiveLedState.TARGET_SATURATED, tracker.stateOf(targetLed))
 
-        // Verify steady glow & solid green rendering across slot 0 (blank) and slot 1 (anchor start)
+        // Verify steady glow & saturated shutoff across slot 0 (blank) and slot 1 (anchor start)
         val pal = tracker.snapshotColorPalette()
         val bufSlot0 = RgbBuffer(120)
         val bufSlot1 = RgbBuffer(120)
@@ -267,23 +267,29 @@ class RescanGuidanceTest {
             outBuffer = bufSlot1
         )
 
-        // Saturated target 32 is genuinely dim solid green (0, 0x0A, 0) on BOTH slot 0 and slot 1
-        assertEquals(0x0A, bufSlot0.getGreen(targetLed))
-        assertEquals(0x0A, bufSlot1.getGreen(targetLed))
+        // Saturated target 32 in rescan mode is completely OFF (0, 0, 0) on BOTH slot 0 and slot 1
+        assertEquals(0, bufSlot0.getRed(targetLed))
+        assertEquals(0, bufSlot0.getGreen(targetLed))
+        assertEquals(0, bufSlot0.getBlue(targetLed))
+        assertEquals(0, bufSlot1.getRed(targetLed))
+        assertEquals(0, bufSlot1.getGreen(targetLed))
+        assertEquals(0, bufSlot1.getBlue(targetLed))
         // Inactive group unseen target 33 holds constant dim red (0x28, 0, 0) on both slots
         assertEquals(0x28, bufSlot0.getRed(inactiveLed))
         assertEquals(0x28, bufSlot1.getRed(inactiveLed))
-        // Active group unseen target 36 is dark on slot 0 and bright red on slot 1
+        // Active group unseen target 36 is dark on slot 0 and high-luma red-orange flash on slot 1
         assertEquals(0, bufSlot0.getRed(36))
         assertEquals(0xFF, bufSlot1.getRed(36))
+        assertEquals(0x70, bufSlot1.getGreen(36))
+        assertEquals(0x18, bufSlot1.getBlue(36))
 
         // Verify fresh scans (baseCloud = null) also use the Red -> Purple -> Green color guidance
         val freshTracker = LiveScanProgressTracker(ledCount = 40, baseCloud = null)
         assertEquals(40, freshTracker.snapshot().expectedMissingCount)
-        assertEquals(0xFF0000, freshTracker.snapshotRgbColors()[0])
+        assertEquals(0xFF7018, freshTracker.snapshotRgbColors()[0])
         freshTracker.ingestCycle(0, listOf(obsFor(f1)), frames, intrinsics = intr)
         assertEquals(LiveLedState.TARGET_PARTIAL, freshTracker.stateOf(targetLed))
-        assertEquals(0xE600FF, freshTracker.snapshotRgbColors()[targetLed])
+        assertEquals(0xFF55FF, freshTracker.snapshotRgbColors()[targetLed])
         freshTracker.ingestCycle(1, listOf(obsFor(f2), obsFor(f3)), frames, intrinsics = intr)
         assertEquals(LiveLedState.TARGET_LOCKED, freshTracker.stateOf(targetLed))
         assertEquals(0x008000, freshTracker.snapshotRgbColors()[targetLed])
@@ -301,6 +307,11 @@ class RescanGuidanceTest {
         assertTrue(rot0.all { it.size <= 180 })
         // Adjacent LEDs shouldn't always stay in the exact same ordering/pairing across rotations
         assertNotEquals(rot0.first().toList(), rot1.first().toList())
+
+        // Default maxPerCycle = 240 packs 600 LEDs into 3 groups (<= 240 each)
+        val rot240 = fullTracker.buildNextRotationCycles(rotationIndex = 4)
+        assertEquals(3, rot240.size)
+        assertTrue(rot240.all { it.size <= 240 })
 
         // Saturate 320 LEDs using heuristic fallback (intrinsics = null) -> 280 remain -> 2 groups
         val frames =
@@ -452,5 +463,176 @@ class RescanGuidanceTest {
         val decodedIds = obs.map { it.ledIndex }.toSet()
         assertTrue("Expected dynamic LED 47 decoded, got $decodedIds", 47 in decodedIds)
         assertTrue("Expected dynamic LED 155 decoded, got $decodedIds", 155 in decodedIds)
+    }
+
+    @Test
+    fun freshScanDriftAnchorsAreSpatiallySpacedAndOtherSaturatedLedsTurnOff() {
+        val tracker = LiveScanProgressTracker(ledCount = 40, baseCloud = null)
+        val intr = CameraIntrinsics(640, 480, 500.0, 500.0, 320.0, 240.0)
+        // Camera positions spanning >= 0.45m (> 12 deg parallax at z = 2.0m) across 8 frames
+        val frameList =
+            listOf(
+                makeFrame(1, -0.24, 0.0, 0.0),
+                makeFrame(2, -0.16, 0.06, 0.0),
+                makeFrame(3, -0.08, -0.06, 0.0),
+                makeFrame(4, 0.0, 0.08, 0.0),
+                makeFrame(5, 0.08, -0.08, 0.0),
+                makeFrame(6, 0.16, 0.06, 0.0),
+                makeFrame(7, 0.24, 0.0, 0.0),
+                makeFrame(8, 0.0, -0.14, 0.0)
+            )
+        val frames = frameList.associateBy { it.frameIndex }
+
+        fun obsForLed(
+            ledIdx: Int,
+            worldPos: Vec3,
+            subFrames: List<ScanFrameMeta>
+        ): List<LedObservation> = subFrames.map { f ->
+            val px = f.pose.projectWorldPoint(worldPos, intr)!!
+            LedObservation(ledIdx, f.frameIndex, px.u, px.v)
+        }
+
+        val world0 = Vec3(0.0, 0.0, 2.0)
+        val world1Close = Vec3(0.05, 0.0, 2.0) // 0.05m from world0 (< 0.25m)
+        val world2Far = Vec3(0.40, 0.0, 2.0) // 0.40m from world0 (>= 0.25m)
+
+        // Single cycle promotes LED 0 to TARGET_LOCKED (stays active), never immediate shutoff
+        tracker.ingestCycle(0, obsForLed(0, world0, frameList), frames, intrinsics = intr)
+        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(0))
+
+        // Second consistent cycle verifies multi-cycle inliers -> promotes LED 0 to DRIFT_ANCHOR
+        tracker.ingestCycle(1, obsForLed(0, world0, frameList.take(4)), frames, intrinsics = intr)
+        assertEquals(LiveLedState.DRIFT_ANCHOR, tracker.stateOf(0))
+
+        // Conflicting 3D positions across cycles must NOT falsely saturate LED 5
+        tracker.ingestCycle(
+            10,
+            obsForLed(5, Vec3(0.0, 0.0, 2.0), frameList.take(4)),
+            frames,
+            intrinsics = intr
+        )
+        tracker.ingestCycle(
+            11,
+            obsForLed(5, Vec3(1.2, 0.8, 3.0), frameList.drop(4)),
+            frames,
+            intrinsics = intr
+        )
+        assertNotEquals(LiveLedState.TARGET_SATURATED, tracker.stateOf(5))
+
+        // Low-weight noisy decodes (Hamming-1 / erasure, weight < 0.85) are ignored live
+        tracker.ingestCycle(
+            12,
+            listOf(LedObservation(6, 1, 100.0, 100.0, weight = 0.65)),
+            frames,
+            intrinsics = intr
+        )
+        assertEquals(LiveLedState.TARGET_UNSEEN, tracker.stateOf(6))
+
+        // LED 1 is close (< 0.25m) to drift anchor 0, so saturation turns it completely OFF
+        tracker.ingestCycle(
+            1,
+            obsForLed(1, world1Close, frameList.take(3)),
+            frames,
+            intrinsics = intr
+        )
+        tracker.ingestCycle(
+            2,
+            obsForLed(1, world1Close, frameList.drop(3)),
+            frames,
+            intrinsics = intr
+        )
+        assertEquals(LiveLedState.TARGET_SATURATED, tracker.stateOf(1))
+        assertEquals(0x000000, tracker.snapshotRgbColors()[1])
+
+        // LED 2 is >= 0.25m away from drift anchor 0, so it becomes a spaced DRIFT_ANCHOR
+        tracker.ingestCycle(
+            3,
+            obsForLed(2, world2Far, frameList.take(4)),
+            frames,
+            intrinsics = intr
+        )
+        tracker.ingestCycle(
+            4,
+            obsForLed(2, world2Far, frameList.drop(4)),
+            frames,
+            intrinsics = intr
+        )
+        assertEquals(LiveLedState.DRIFT_ANCHOR, tracker.stateOf(2))
+
+        // Saturated LED 1 is dropped from active cycles while drift anchors 0, 2 & unverified 5 stay
+        val activeNext = tracker.buildNextRotationCycles(0).flatMap { it.toList() }.toSet()
+        assertTrue(0 in activeNext)
+        assertTrue(2 in activeNext)
+        assertTrue(5 in activeNext)
+        assertTrue(1 !in activeNext)
+
+        // Three saturated/anchored LEDs count toward totalLockedLeds
+        assertEquals(3, tracker.snapshot().totalLockedLeds)
+    }
+
+    @Test
+    fun warpBackgroundOobRing75SuppressesBrightWallWithoutErasingBorderLed() {
+        val w = 160
+        val h = 120
+        val intr = CameraIntrinsics(w, h, 200.0, 200.0, 80.0, 60.0)
+        // Camera pans horizontally (+0.15m X at depth 1.5m -> +20px shift), so right strip
+        // x >= 140 of slots 1..15 is out-of-bounds of the slot-0 blank frame.
+        // Slot 1..15 have a bright flat wall (luma=220) entering OOB (x >= 135, y < 55) PLUS
+        // real LED 0 sitting inside that OOB margin at x ~ 142, y ~ 90.
+        val images = HashMap<String, GrayscaleFrame>()
+        val events = ArrayList<WledEvent>()
+        val frames = ArrayList<ScanFrameMeta>()
+        val ledBuf = RgbBuffer(12)
+        val blankPose =
+            CameraPose(tx = 0.0, ty = 0.0, tz = 0.0, qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0)
+        val scanPose =
+            CameraPose(tx = 0.15, ty = 0.0, tz = 0.0, qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0)
+        val worldLed = Vec3(0.615, 0.225, 1.5) // projects into OOB x ~ 142, y ~ 90 in scanPose
+        for (slot in 0 until 16) {
+            SparseEccCodec.renderEncodingPattern(slot, activeGroup = 0, outBuffer = ledBuf)
+            val pose = if (slot == 0) blankPose else scanPose
+            val arr = ByteArray(w * h) { 12.toByte() }
+            if (slot != 0) {
+                for (y in 0 until 55) {
+                    for (x in 135 until w) arr[y * w + x] = 220.toByte()
+                }
+                if (ledBuf.getRed(0) > 128) {
+                    val px = pose.projectWorldPoint(worldLed, intr)!!
+                    val cx = (px.u + 0.5).toInt()
+                    val cy = (px.v + 0.5).toInt()
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            val v = if (dx == 0 && dy == 0) 245 else 150
+                            arr[(cy + dy) * w + (cx + dx)] = v.toByte()
+                        }
+                    }
+                }
+            }
+            val path = "oob_$slot.gray"
+            images[path] = GrayscaleFrame(w, h, arr)
+            events.add(
+                WledEvent(slot * 100.0, slot, ScanPhase.ENCODING, groupIndex = 0, cycleIndex = 0)
+            )
+            frames.add(ScanFrameMeta(slot, slot * 100.0 + 50.0, pose, path))
+        }
+        val session =
+            ScanSession(
+                ledCount = 12,
+                intrinsics = intr,
+                codec = CodecConfig(slotDurationMs = 100),
+                wledEvents = events,
+                frames = frames
+            )
+        val ext =
+            ShortWindowTracker.extractWithCache(
+                session = session,
+                syncDelayMs = 0.0,
+                frameLoader = { images[it.imagePath] },
+                approxTreeDepthMeters = 1.5,
+                fastLiveMode = true
+            )
+        val maxBlobs = ext.cycles.first().blobsByFrame.values.maxOf { it.size }
+        assertTrue("Expected <= 3 blobs with OOB ring75, got $maxBlobs", maxBlobs <= 3)
+        assertTrue(0 in ext.observations.map { it.ledIndex })
     }
 }

@@ -520,7 +520,7 @@ class ScanOrchestrator(
                 var rotationIdx = 0
                 while (isActive) {
                     val rotationCycles =
-                        tracker?.buildNextRotationCycles(rotationIdx, maxPerCycle = 180)
+                        tracker?.buildNextRotationCycles(rotationIdx, maxPerCycle = 240)
                             ?: listOf(IntArray(0))
                     if (tracker != null) {
                         val updatedSnap = tracker.snapshot()

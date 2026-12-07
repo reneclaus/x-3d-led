@@ -16,8 +16,10 @@ enum class RescanLedRole {
 }
 
 /**
- * Per-LED emission state using deeply saturated, unmistakable colors for actionable targets
- * (`Red` unseen, `Purple` needs parallax, `Green` localized) and softer neutral white for anchors.
+ * Per-LED emission state using deeply saturated idle glows (`Red` unseen, `Purple` needs
+ * parallax, `Green` localized) paired with high-luminance active flashes for reliable monochrome
+ * decoding, softer white for rescan alignment anchors, [DRIFT_ANCHOR] for sparse fresh-scan
+ * bundle-adjustment tie points, and completely off (`0x000000`) once saturated.
  *
  * [idleRgb] is emitted on ALL slots (`0..15`) of inactive groups' cycles (and ALL slots across all
  * groups when [steadyAlways] is `true`), keeping status visibly lit continuously while remaining
@@ -31,10 +33,11 @@ enum class LiveLedState(
     IGNORED(activeRgb = 0x000000, idleRgb = 0x000000),
     ANCHOR_NEEDED(activeRgb = 0x555555, idleRgb = 0x000000),
     ANCHOR_LOCKED(activeRgb = 0x101218, idleRgb = 0x000000),
-    TARGET_UNSEEN(activeRgb = 0xFF0000, idleRgb = 0x280000),
-    TARGET_PARTIAL(activeRgb = 0xE600FF, idleRgb = 0x240030),
+    TARGET_UNSEEN(activeRgb = 0xFF7018, idleRgb = 0x280000),
+    TARGET_PARTIAL(activeRgb = 0xFF55FF, idleRgb = 0x240030),
     TARGET_LOCKED(activeRgb = 0x008000, idleRgb = 0x000E00),
-    TARGET_SATURATED(activeRgb = 0x000A00, idleRgb = 0x000A00, steadyAlways = true);
+    DRIFT_ANCHOR(activeRgb = 0x006000, idleRgb = 0x000000),
+    TARGET_SATURATED(activeRgb = 0x000000, idleRgb = 0x000000, steadyAlways = true);
 
     val packedRgb: Int get() = activeRgb
 }
@@ -137,13 +140,16 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private val seenCycles: Array<MutableSet<Int>> = Array(ledCount) { HashSet(4) }
     private val obsCounts: IntArray = IntArray(ledCount)
     private val ledObservations: Array<ArrayList<LedObservation>> =
-        Array(ledCount) { ArrayList(8) }
+        Array(ledCount) { ArrayList(12) }
+    private val ledObsCycles: Array<ArrayList<Int>> = Array(ledCount) { ArrayList(12) }
     private val posesByFrame: HashMap<Int, CameraPose> = HashMap()
     private val camPositions: Array<ArrayList<Vec3>> = Array(ledCount) { ArrayList(6) }
     private val maxBaselineM: DoubleArray = DoubleArray(ledCount)
     private val localizableByTri: BooleanArray = BooleanArray(ledCount)
     private val saturatedByTri: BooleanArray = BooleanArray(ledCount)
     private val anchorIndividuallyLocked: BooleanArray = BooleanArray(ledCount)
+    private val triangulatedPositions: Array<Vec3?> = Array(ledCount) { null }
+    private val freshDriftAnchors: MutableSet<Int> = LinkedHashSet()
     private val states: Array<LiveLedState>
     private val activeRgbColors: IntArray
     private val idleRgbColors: IntArray
@@ -249,7 +255,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
      * - Re-shuffles LED order across rotations and greedily separates spatially close missing
      *   LEDs into distinct groups when 3D priors are available so blooming neighbors don't collide.
      */
-    fun buildNextRotationCycles(rotationIndex: Int, maxPerCycle: Int = 180): List<IntArray> =
+    fun buildNextRotationCycles(rotationIndex: Int, maxPerCycle: Int = 240): List<IntArray> =
         synchronized(this) {
             if (ledCount <= 0) return emptyList()
             val clampedMax = maxPerCycle.coerceIn(16, 256)
@@ -343,6 +349,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
         decodedCycles++
         val touchedLeds = HashSet<Int>()
         for (obs in observations) {
+            if (obs.weight < 0.85) continue
             val idx = obs.ledIndex
             if (idx !in 0 until ledCount) continue
             seenCycles[idx].add(cycleIndex)
@@ -350,8 +357,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             touchedLeds.add(idx)
 
             val obsList = ledObservations[idx]
-            if (obsList.size < 40) {
+            if (obsList.size < 64) {
                 obsList.add(obs)
+                ledObsCycles[idx].add(cycleIndex)
             }
             val meta = framesByIndex[obs.frameIndex]
             if (meta != null) {
@@ -374,6 +382,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
         if (intrinsics != null) {
             for (idx in touchedLeds) {
                 val obsList = ledObservations[idx]
+                val obsCycles = ledObsCycles[idx]
                 if (obsList.size >= 3 && (!saturatedByTri[idx] || !localizableByTri[idx])) {
                     val tri =
                         Triangulator.triangulateSingle(
@@ -382,16 +391,43 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                             posesByFrame = posesByFrame,
                             intrinsics = intrinsics,
                             minParallaxDeg = 4.5,
-                            ransacThreshPx = 7.5,
-                            maxReprojPx = 5.5
+                            ransacThreshPx = 4.0,
+                            maxReprojPx = 2.8
                         )
                     if (tri != null && tri.inlierCount >= 3 && tri.maxParallaxDeg >= 4.5) {
+                        triangulatedPositions[idx] = tri.position
                         localizableByTri[idx] = true
-                        if (seenCycles[idx].size >= 2 &&
-                            tri.inlierCount >= 6 &&
-                            tri.maxParallaxDeg >= 7.5
-                        ) {
+                        val inlierCycles = HashSet<Int>(4)
+                        for (k in obsList.indices) {
+                            val o = obsList[k]
+                            val pose = posesByFrame[o.frameIndex] ?: continue
+                            val proj = pose.projectWorldPoint(tri.position, intrinsics) ?: continue
+                            val err = kotlin.math.hypot(proj.u - o.u, proj.v - o.v)
+                            if (err <= 4.0) {
+                                inlierCycles.add(obsCycles[k])
+                            }
+                        }
+                        val justSaturated =
+                            inlierCycles.size >= 2 &&
+                                tri.inlierCount >= 6 &&
+                                tri.maxParallaxDeg >= 6.5
+                        if (justSaturated) {
                             saturatedByTri[idx] = true
+                            if (!isRescanMode &&
+                                idx !in freshDriftAnchors &&
+                                freshDriftAnchors.size < MAX_FRESH_DRIFT_ANCHORS
+                            ) {
+                                val minSq =
+                                    MIN_DRIFT_ANCHOR_SPACING_M * MIN_DRIFT_ANCHOR_SPACING_M
+                                val farEnough =
+                                    freshDriftAnchors.all { existingIdx ->
+                                        val p = triangulatedPositions[existingIdx]
+                                        p == null || (p - tri.position).normSq() >= minSq
+                                    }
+                                if (farEnough) {
+                                    freshDriftAnchors.add(idx)
+                                }
+                            }
                         }
                     }
                 }
@@ -458,7 +494,12 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                             localizableByTri[idx] ||
                                 (!useTriangulation && cycles >= 2 && obs >= 4 && baseline >= 0.18)
                         when {
-                            isSat -> LiveLedState.TARGET_SATURATED
+                            isSat ->
+                                if (!isRescanMode && idx in freshDriftAnchors) {
+                                    LiveLedState.DRIFT_ANCHOR
+                                } else {
+                                    LiveLedState.TARGET_SATURATED
+                                }
                             isLock -> LiveLedState.TARGET_LOCKED
                             cycles >= 1 || obs >= 1 -> LiveLedState.TARGET_PARTIAL
                             else -> LiveLedState.TARGET_UNSEEN
@@ -492,7 +533,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                 RescanLedRole.TARGET -> {
                     val st = states[idx]
                     val locked =
-                        st == LiveLedState.TARGET_LOCKED || st == LiveLedState.TARGET_SATURATED
+                        st == LiveLedState.TARGET_LOCKED ||
+                            st == LiveLedState.TARGET_SATURATED ||
+                            st == LiveLedState.DRIFT_ANCHOR
                     if (locked) totalLocked++
                     if (expectedMissingMask[idx]) {
                         if (locked) {
@@ -520,5 +563,10 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             activeGroupCount = activeGroupCount,
             usingGpuAcceleration = usingGpuAcceleration
         )
+    }
+
+    companion object {
+        private const val MAX_FRESH_DRIFT_ANCHORS: Int = 24
+        private const val MIN_DRIFT_ANCHOR_SPACING_M: Double = 0.25
     }
 }
