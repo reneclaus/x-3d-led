@@ -10,6 +10,7 @@ import com.x3dled.app.scan.FramePoseSource
 import com.x3dled.app.scan.ScanLiveDiagnostics
 import com.x3dled.app.scan.ScanOrchestrator
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.recon.CloudMerger
 import com.x3dled.core.recon.ReconstructionResult
 import com.x3dled.core.recon.ReconstructionStage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,9 @@ data class ScanUiState(
     val reconStage: ReconstructionStage? = null,
     val reconProgress: Float = 0f,
     val result: ReconstructionResult? = null,
+    val mergeTargetProfile: TreeProfile? = null,
+    val mergeResult: CloudMerger.MergeResult? = null,
+    val mergeError: String? = null,
     val savedProfile: TreeProfile? = null,
     val lastRecordedPath: String? = null,
     val errorMessage: String? = null
@@ -52,13 +56,24 @@ class ScanViewModel(
     private val internalState = MutableStateFlow(ScanUiState())
 
     val uiState: StateFlow<ScanUiState> =
-        combine(orchestrator.diagnostics, internalState) { diag, state ->
-            state.copy(diagnostics = diag)
+        combine(
+            orchestrator.diagnostics,
+            internalState,
+            treeProfileStore.pendingMergeProfileId,
+            treeProfileStore.profiles
+        ) { diag, state, mergeId, profiles ->
+            val target = mergeId?.let { id -> profiles.firstOrNull { it.id == id } }
+            state.copy(diagnostics = diag, mergeTargetProfile = target)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = ScanUiState()
         )
+
+    fun clearMergeTarget() {
+        treeProfileStore.requestMergeForProfile(null)
+        internalState.update { it.copy(mergeResult = null, mergeError = null) }
+    }
 
     fun setRecordRawSession(enabled: Boolean) {
         internalState.update { it.copy(recordRawSession = enabled) }
@@ -68,6 +83,8 @@ class ScanViewModel(
         internalState.update {
             it.copy(
                 result = null,
+                mergeResult = null,
+                mergeError = null,
                 savedProfile = null,
                 errorMessage = null,
                 isReconstructing = false
@@ -90,6 +107,8 @@ class ScanViewModel(
         internalState.update {
             it.copy(
                 result = null,
+                mergeResult = null,
+                mergeError = null,
                 savedProfile = null,
                 errorMessage = null,
                 isReconstructing = false
@@ -129,11 +148,22 @@ class ScanViewModel(
                 }
             outcome.fold(
                 onSuccess = { reconResult ->
+                    val target = uiState.value.mergeTargetProfile
+                    var mRes: CloudMerger.MergeResult? = null
+                    var mErr: String? = null
+                    if (target != null) {
+                        CloudMerger.merge(target.cloud, reconResult.cloud).fold(
+                            onSuccess = { merged -> mRes = merged },
+                            onFailure = { err -> mErr = err.message ?: "Merge failed" }
+                        )
+                    }
                     internalState.update {
                         it.copy(
                             isReconstructing = false,
                             reconProgress = 1f,
                             result = reconResult,
+                            mergeResult = mRes,
+                            mergeError = mErr,
                             lastRecordedPath = orchestrator.lastRecordedDir()
                         )
                     }
@@ -151,9 +181,22 @@ class ScanViewModel(
         }
     }
 
+    fun applyMergeToExistingProfile(): TreeProfile? {
+        val target = uiState.value.mergeTargetProfile ?: return null
+        val mergedCloud = internalState.value.mergeResult?.mergedCloud ?: return null
+        val updated = treeProfileStore.updateProfileCloud(target.id, mergedCloud) ?: return null
+        treeProfileStore.requestMergeForProfile(null)
+        internalState.update { it.copy(savedProfile = updated) }
+        return updated
+    }
+
     fun saveReconstructedProfile(name: String): TreeProfile? {
-        val recon = internalState.value.result ?: return null
-        val saved = treeProfileStore.saveProfile(name = name, cloud = recon.cloud)
+        val cloudToSave =
+            internalState.value.mergeResult?.mergedCloud
+                ?: internalState.value.result?.cloud
+                ?: return null
+        val saved = treeProfileStore.saveProfile(name = name, cloud = cloudToSave)
+        treeProfileStore.requestMergeForProfile(null)
         internalState.update { it.copy(savedProfile = saved) }
         return saved
     }

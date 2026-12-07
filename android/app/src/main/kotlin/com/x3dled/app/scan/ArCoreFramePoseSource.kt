@@ -14,12 +14,16 @@ import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
+import com.google.ar.core.Plane
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.model.RoomPlane
+import com.x3dled.core.model.SurfaceKind
+import com.x3dled.core.model.Vec3
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -144,6 +148,11 @@ class ArCoreFramePoseSource(
     private var glDispatcher: ExecutorCoroutineDispatcher? = null
     private var captureJob: Job? = null
 
+    @Volatile
+    private var latestPlanes: List<RoomPlane> = emptyList()
+
+    override fun snapshotRoomPlanes(): List<RoomPlane> = latestPlanes
+
     suspend fun awaitAvailability(): Boolean {
         repeat(10) {
             val avail = runCatching {
@@ -200,7 +209,9 @@ class ArCoreFramePoseSource(
                 Config(arSession).apply {
                     focusMode = Config.FocusMode.FIXED
                     updateMode = Config.UpdateMode.BLOCKING
+                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 }
+            latestPlanes = emptyList()
             arSession.configure(config)
             arSession.setCameraTextureName(egl.oesTextureId)
             arSession.setDisplayGeometry(0, selectedSize.width, selectedSize.height)
@@ -317,6 +328,9 @@ class ArCoreFramePoseSource(
                         }
                         val frameMonoNs = frame.timestamp + (detectedBootToMonoOffsetNs ?: 0L)
                         val tsMs = (frameMonoNs - sessionStartMonoNsProvider()) / 1_000_000.0
+                        if (frameIndex % 20 == 0) {
+                            latestPlanes = extractPlanes(arSession)
+                        }
 
                         _frames.emit(
                             CapturedFrame(
@@ -344,9 +358,10 @@ class ArCoreFramePoseSource(
         if (dispatcher != null) {
             runCatching {
                 withContext(dispatcher) {
-                    session?.let {
-                        runCatching { it.pause() }
-                        runCatching { it.close() }
+                    session?.let { s ->
+                        runCatching { latestPlanes = extractPlanes(s) }
+                        runCatching { s.pause() }
+                        runCatching { s.close() }
                     }
                     session = null
                     eglContext?.release()
@@ -362,6 +377,44 @@ class ArCoreFramePoseSource(
             }
             session = null
         }
+    }
+
+    private fun extractPlanes(arSession: Session): List<RoomPlane> {
+        val result = ArrayList<RoomPlane>()
+        val worldTmp = FloatArray(3)
+        val localTmp = FloatArray(3)
+        for (plane in arSession.getAllTrackables(Plane::class.java)) {
+            if (plane.subsumedBy != null || plane.trackingState != TrackingState.TRACKING) continue
+            val area = plane.extentX * plane.extentZ
+            if (area < 0.12f) continue
+            val kind =
+                when (plane.type) {
+                    Plane.Type.HORIZONTAL_UPWARD_FACING -> SurfaceKind.FLOOR
+                    Plane.Type.VERTICAL -> SurfaceKind.WALL
+                    else -> continue
+                }
+            val poly = plane.polygon ?: continue
+            poly.rewind()
+            val numVerts = poly.remaining() / 2
+            if (numVerts < 3) continue
+            val centerPose = plane.centerPose
+            val verts = ArrayList<Vec3>(numVerts)
+            for (v in 0 until numVerts) {
+                localTmp[0] = poly.get()
+                localTmp[1] = 0f
+                localTmp[2] = poly.get()
+                centerPose.transformPoint(localTmp, 0, worldTmp, 0)
+                verts.add(
+                    ArCorePoseConverter.convertPoint(
+                        worldTmp[0].toDouble(),
+                        worldTmp[1].toDouble(),
+                        worldTmp[2].toDouble()
+                    )
+                )
+            }
+            result.add(RoomPlane(kind = kind, polygon = verts))
+        }
+        return result
     }
 
     companion object {

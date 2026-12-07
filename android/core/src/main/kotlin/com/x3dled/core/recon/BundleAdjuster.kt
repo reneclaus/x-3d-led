@@ -48,11 +48,12 @@ object BundleAdjuster {
         val frameIdxToPos = HashMap<Int, Int>(numFrames)
         for (p in frameOrder.indices) frameIdxToPos[frameOrder[p]] = p
 
+        val effectiveStride = kotlin.math.max(keyframeStride, (numFrames + 48) / 49)
         val ctrlPositions = ArrayList<Int>()
         var p = 0
         while (p < numFrames - 1) {
             ctrlPositions.add(p)
-            p += keyframeStride
+            p += effectiveStride
         }
         ctrlPositions.add(numFrames - 1)
         val numCtrl = ctrlPositions.size

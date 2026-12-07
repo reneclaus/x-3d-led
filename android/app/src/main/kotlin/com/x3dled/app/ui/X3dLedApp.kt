@@ -124,9 +124,16 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
             composable(AppTab.Trees.route) {
                 val vm: TreesViewModel =
                     viewModel(key = "trees") {
-                        TreesViewModel(store = container.treeProfileStore)
+                        TreesViewModel(
+                            store = container.treeProfileStore,
+                            wledRepository = container.wledRepository,
+                            playbackController = container.playbackController
+                        )
                     }
-                TreesScreen(viewModel = vm)
+                TreesScreen(
+                    viewModel = vm,
+                    onRescanProfile = { navigateToTab(AppTab.Scan) }
+                )
             }
         }
     }

@@ -7,6 +7,7 @@ import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CodecConfig
 import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.model.RoomPlane
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanPhase
 import com.x3dled.core.model.ScanSession
@@ -165,15 +166,37 @@ class ScanOrchestrator(
     suspend fun stopAndReconstruct(
         onProgress: (ReconstructionStage, Float) -> Unit
     ): Result<ReconstructionResult> {
+        val capturedPlanes = activeSource?.snapshotRoomPlanes().orEmpty()
         stopCaptureOnly()
         val session =
-            buildCurrentSession()
+            buildCurrentSession(roomPlanes = capturedPlanes)
                 ?: return Result.failure(IllegalStateException("No scan frames captured"))
 
-        recorder?.writeSession(session)
+        val useDemoMap = isDemoSession
         val intr = session.intrinsics
         val cacheDirSnapshot = liveCacheDir
-        val useDemoMap = isDemoSession
+
+        recorder?.let { rec ->
+            if (!useDemoMap && cacheDirSnapshot != null) {
+                val exportedFrames =
+                    session.frames.map { meta ->
+                        val rawFile = File(cacheDirSnapshot, meta.imagePath)
+                        if (rawFile.exists()) {
+                            val bytes = rawFile.readBytes()
+                            if (bytes.size == intr.width * intr.height) {
+                                rec.saveFrame(meta, GrayscaleFrame(intr.width, intr.height, bytes))
+                            } else {
+                                meta
+                            }
+                        } else {
+                            meta
+                        }
+                    }
+                rec.writeSession(session.copy(frames = exportedFrames))
+            } else {
+                rec.writeSession(session)
+            }
+        }
         Log.i(
             TAG,
             "Starting reconstruction: ${session.frames.size} frames, " +
@@ -290,9 +313,6 @@ class ScanOrchestrator(
                             imagePath = path,
                             meanLuma = lumaAvg
                         )
-                    recorder?.let { rec ->
-                        meta = rec.saveFrame(meta, frame.image)
-                    }
                     if (isDemoSession) {
                         demoFramesByPath[meta.imagePath] = frame.image
                     } else {
@@ -425,7 +445,7 @@ class ScanOrchestrator(
         wledRepository.currentClient()?.releaseLiveOverride()
     }
 
-    private fun buildCurrentSession(): ScanSession? {
+    private fun buildCurrentSession(roomPlanes: List<RoomPlane> = emptyList()): ScanSession? {
         val intrinsics = capturedIntrinsics ?: return null
         val framesSnapshot = synchronized(capturedFrames) { capturedFrames.toList() }
         if (framesSnapshot.isEmpty()) return null
@@ -437,7 +457,8 @@ class ScanOrchestrator(
             intrinsics = intrinsics,
             codec = codec,
             wledEvents = eventsSnapshot,
-            frames = framesSnapshot
+            frames = framesSnapshot,
+            roomPlanes = roomPlanes
         )
     }
 

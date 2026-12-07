@@ -12,15 +12,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,10 +31,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.RoomPlane
+import com.x3dled.core.model.SurfaceKind
+import com.x3dled.core.model.Vec3
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -51,7 +60,8 @@ private data class ProjectedLed(
 
 /**
  * Interactive depth-sorted 3D point cloud viewer built on Compose [Canvas].
- * Supports touch drag-to-orbit (`azimuth`, `elevation`), zoom controls, confidence status colors,
+ * Supports touch drag-to-orbit (`azimuth`, `elevation`), zoom controls, toggleable room
+ * floor/wall framing (`cloud.roomPlanes` + subtle default floor grid), high-contrast status colors,
  * and live per-LED RGB animation colors.
  */
 @Composable
@@ -65,6 +75,7 @@ fun Tree3DPreviewCanvas(
     var azimuthRad by remember { mutableFloatStateOf(0.55f) }
     var elevationRad by remember { mutableFloatStateOf(0.28f) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
+    var showRoom by remember { mutableStateOf(true) }
 
     val zMid =
         remember(cloud) {
@@ -98,24 +109,99 @@ fun Tree3DPreviewCanvas(
             val cx = size.width * 0.5f
             val cy = size.height * 0.52f
 
-            val projected = ArrayList<ProjectedLed>(leds.size)
-            for (led in leds) {
-                if (led.status == LedStatus.UNSEEN && colorMode == TreePreviewColorMode.LIVE_RGB) {
-                    continue
-                }
-                val x = led.x
-                val y = led.y
-                val z = led.z - zMid
-
-                // Yaw around Z, then pitch around right axis
-                val x1 = x * cosAz - y * sinAz
-                val y1 = x * sinAz + y * cosAz
+            fun projectPoint(wx: Double, wy: Double, wz: Double): Triple<Float, Float, Double>? {
+                val z = wz - zMid
+                val x1 = wx * cosAz - wy * sinAz
+                val y1 = wx * sinAz + wy * cosAz
                 val yCam = -(z * cosEl - y1 * sinEl)
                 val zCam = z * sinEl + y1 * cosEl + camDist
-                if (zCam <= 0.25) continue
-
+                if (zCam <= 0.25) return null
                 val u = cx + (x1 / zCam).toFloat() * focalPx
                 val v = cy + (yCam / zCam).toFloat() * focalPx
+                return Triple(u, v, zCam)
+            }
+
+            // 1. Draw floor and wall reference framing behind the LEDs
+            if (showRoom) {
+                val hasFloor = cloud.roomPlanes.any { it.kind == SurfaceKind.FLOOR }
+                val planesToDraw =
+                    if (hasFloor) {
+                        cloud.roomPlanes
+                    } else {
+                        listOf(DEFAULT_FLOOR_PLANE) + cloud.roomPlanes
+                    }
+
+                // Draw floor planes before walls so walls cleanly border the floor
+                val sortedPlanes = planesToDraw.sortedBy {
+                    if (it.kind ==
+                        SurfaceKind.FLOOR
+                    ) {
+                        0
+                    } else {
+                        1
+                    }
+                }
+                for (plane in sortedPlanes) {
+                    val projectedVerts =
+                        plane.polygon.mapNotNull { v -> projectPoint(v.x, v.y, v.z) }
+                    if (projectedVerts.size < 3) continue
+                    val path =
+                        Path().apply {
+                            moveTo(projectedVerts[0].first, projectedVerts[0].second)
+                            for (k in 1 until projectedVerts.size) {
+                                lineTo(projectedVerts[k].first, projectedVerts[k].second)
+                            }
+                            close()
+                        }
+                    val fillColor =
+                        when (plane.kind) {
+                            SurfaceKind.FLOOR -> Color(0xFF1E293B).copy(alpha = 0.45f)
+                            SurfaceKind.WALL -> Color(0xFF38BDF8).copy(alpha = 0.11f)
+                        }
+                    val strokeColor =
+                        when (plane.kind) {
+                            SurfaceKind.FLOOR -> Color(0xFF64748B).copy(alpha = 0.55f)
+                            SurfaceKind.WALL -> Color(0xFF38BDF8).copy(alpha = 0.42f)
+                        }
+                    drawPath(path = path, color = fillColor, style = Fill)
+                    drawPath(path = path, color = strokeColor, style = Stroke(width = 1.6f))
+                }
+
+                // Subtle reference floor grid lines at z = 0
+                val gridExtent = 1.0
+                val gridStep = 0.5
+                var g = -gridExtent
+                while (g <= gridExtent + 1e-6) {
+                    val a1 = projectPoint(g, -gridExtent, 0.0)
+                    val a2 = projectPoint(g, gridExtent, 0.0)
+                    if (a1 != null && a2 != null) {
+                        drawLine(
+                            color = Color(0xFF475569).copy(alpha = 0.32f),
+                            start = Offset(a1.first, a1.second),
+                            end = Offset(a2.first, a2.second),
+                            strokeWidth = 1f
+                        )
+                    }
+                    val b1 = projectPoint(-gridExtent, g, 0.0)
+                    val b2 = projectPoint(gridExtent, g, 0.0)
+                    if (b1 != null && b2 != null) {
+                        drawLine(
+                            color = Color(0xFF475569).copy(alpha = 0.32f),
+                            start = Offset(b1.first, b1.second),
+                            end = Offset(b2.first, b2.second),
+                            strokeWidth = 1f
+                        )
+                    }
+                    g += gridStep
+                }
+            }
+
+            // 2. Project and depth-sort LEDs
+            val projected = ArrayList<ProjectedLed>(leds.size)
+            for (led in leds) {
+                if (led.status == LedStatus.UNSEEN) continue
+                val p = projectPoint(led.x, led.y, led.z) ?: continue
+                val zCam = p.third
                 val baseRadius =
                     when (colorMode) {
                         TreePreviewColorMode.LIVE_RGB -> (7.5f / zCam.toFloat()).coerceIn(2.5f, 9f)
@@ -127,9 +213,9 @@ fun Tree3DPreviewCanvas(
                     when (colorMode) {
                         TreePreviewColorMode.CONFIDENCE_STATUS ->
                             when (led.status) {
-                                LedStatus.MEASURED -> Color(0xFF4ADE80)
-                                LedStatus.INTERPOLATED -> Color(0xFFFBBF24)
-                                LedStatus.UNSEEN -> Color(0xFFF87171)
+                                LedStatus.MEASURED -> Color(0xFF22C55E)
+                                LedStatus.INTERPOLATED -> Color(0xFFE879F9)
+                                LedStatus.UNSEEN -> Color(0xFFEF4444)
                             }
                         TreePreviewColorMode.LIVE_RGB -> {
                             val rgbOffset = led.index * 3
@@ -144,7 +230,7 @@ fun Tree3DPreviewCanvas(
                         }
                     }
 
-                projected.add(ProjectedLed(u, v, zCam, baseRadius, dotColor))
+                projected.add(ProjectedLed(p.first, p.second, zCam, baseRadius, dotColor))
             }
 
             // Back-to-front painter's sort
@@ -186,6 +272,20 @@ fun Tree3DPreviewCanvas(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 FilledTonalIconButton(
+                    onClick = { showRoom = !showRoom },
+                    colors =
+                    if (showRoom) {
+                        IconButtonDefaults.filledTonalIconButtonColors()
+                    } else {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color.Black.copy(alpha = 0.5f)
+                        )
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Filled.GridOn, contentDescription = "Toggle floor and walls")
+                }
+                FilledTonalIconButton(
                     onClick = { zoom = (zoom * 1.2f).coerceAtMost(2.5f) },
                     modifier = Modifier.size(34.dp)
                 ) {
@@ -211,3 +311,15 @@ fun Tree3DPreviewCanvas(
         }
     }
 }
+
+private val DEFAULT_FLOOR_PLANE =
+    RoomPlane(
+        kind = SurfaceKind.FLOOR,
+        polygon =
+        listOf(
+            Vec3(-1.0, -1.0, 0.0),
+            Vec3(1.0, -1.0, 0.0),
+            Vec3(1.0, 1.0, 0.0),
+            Vec3(-1.0, 1.0, 0.0)
+        )
+    )

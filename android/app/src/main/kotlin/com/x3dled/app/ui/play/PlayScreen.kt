@@ -178,6 +178,13 @@ fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
                     valueRange = 0.3f..3.0f,
                     onValueChange = viewModel::setScale
                 )
+                ParameterSlider(
+                    label = "Density",
+                    valueText = "${(playback.params.density * 100).toInt()}%",
+                    value = playback.params.density,
+                    valueRange = 0.05f..1.0f,
+                    onValueChange = viewModel::setDensity
+                )
 
                 Text(
                     text = "Color Palette",

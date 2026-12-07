@@ -9,11 +9,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.ui.theme.X3dLedTheme
+import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,9 +31,19 @@ class TreesScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun displaysDemoAndSavedTreesAndSwitchesActiveProfile() {
+    fun displaysDemoAndSavedTreesSwitchesActiveAndTogglesStatusOnTree() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        runBlocking { repo.connectDemo(500) }
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
         val saved =
             store.saveProfile(
                 "Balcony Cedar",
@@ -43,7 +58,7 @@ class TreesScreenTest {
                 )
             )
         store.setActive(TreeProfileStore.DEMO_TREE_ID)
-        val vm = TreesViewModel(store)
+        val vm = TreesViewModel(store, repo, controller)
 
         composeRule.setContent {
             X3dLedTheme {
@@ -52,6 +67,14 @@ class TreesScreenTest {
         }
 
         composeRule.onNodeWithText("Tree Profiles").assertIsDisplayed()
+        composeRule.onNodeWithTag("led_strip_status_bar").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.isShowingStatusOnTree)
+        composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(vm.uiState.value.isShowingStatusOnTree)
+
         composeRule.onNodeWithText("Demo Tree (500 LEDs)").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Balcony Cedar").performScrollTo().assertIsDisplayed()
 

@@ -161,7 +161,12 @@ object ReconstructionPipeline {
         val strandPoints = workingStrand
 
         onProgress(ReconstructionStage.NORMALIZATION, 0.96f)
-        val cloud = TreeNormalizer.normalize(treeId = treeId, points = strandPoints)
+        val cloud =
+            TreeNormalizer.normalize(
+                treeId = treeId,
+                points = strandPoints,
+                roomPlanes = session.roomPlanes
+            )
 
         val measuredErrors =
             cloud.leds.filter {

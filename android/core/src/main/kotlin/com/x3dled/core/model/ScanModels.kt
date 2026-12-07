@@ -28,12 +28,22 @@ data class LedPoint(
 }
 
 @Serializable
+enum class SurfaceKind {
+    FLOOR,
+    WALL
+}
+
+@Serializable
+data class RoomPlane(val kind: SurfaceKind, val polygon: List<Vec3>)
+
+@Serializable
 data class LedCloud(
     val schemaVersion: Int = 1,
     val treeId: String,
     val ledCount: Int,
     val coordinateFrame: String = "NORMALIZED_TREE_METERS",
-    val leds: List<LedPoint>
+    val leds: List<LedPoint>,
+    val roomPlanes: List<RoomPlane> = emptyList()
 ) {
     val measuredCount: Int
         get() = leds.count { it.status == LedStatus.MEASURED }
@@ -95,7 +105,8 @@ data class ScanSession(
     val intrinsics: CameraIntrinsics,
     val codec: CodecConfig = CodecConfig(),
     val wledEvents: List<WledEvent> = emptyList(),
-    val frames: List<ScanFrameMeta> = emptyList()
+    val frames: List<ScanFrameMeta> = emptyList(),
+    val roomPlanes: List<RoomPlane> = emptyList()
 ) {
     companion object {
         val jsonFormat: Json = LedCloud.jsonFormat

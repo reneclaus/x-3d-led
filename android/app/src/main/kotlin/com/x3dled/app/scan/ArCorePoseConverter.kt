@@ -22,6 +22,8 @@ object ArCorePoseConverter {
     // Rx(180 deg): maps (x, y, z)_cvCam -> (x, -y, -z)_arCam
     private val qCvCamToArCam = Quaternion(1.0, 0.0, 0.0, 0.0)
 
+    fun convertPoint(arX: Double, arY: Double, arZ: Double): Vec3 = Vec3(arX, -arZ, arY)
+
     fun convert(
         arTx: Double,
         arTy: Double,

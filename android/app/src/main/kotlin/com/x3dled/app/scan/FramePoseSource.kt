@@ -3,6 +3,7 @@ package com.x3dled.app.scan
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.model.RoomPlane
 import kotlinx.coroutines.flow.Flow
 
 enum class TrackingHealth(val label: String) {
@@ -32,4 +33,6 @@ interface FramePoseSource {
     suspend fun start()
 
     suspend fun stop()
+
+    fun snapshotRoomPlanes(): List<RoomPlane> = emptyList()
 }

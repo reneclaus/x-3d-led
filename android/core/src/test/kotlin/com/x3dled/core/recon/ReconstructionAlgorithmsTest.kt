@@ -2,7 +2,12 @@ package com.x3dled.core.recon
 
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CameraPose
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.Quaternion
+import com.x3dled.core.model.RoomPlane
+import com.x3dled.core.model.SurfaceKind
 import com.x3dled.core.model.Vec3
 import com.x3dled.core.scan.LedObservation
 import kotlin.math.PI
@@ -127,6 +132,101 @@ class ReconstructionAlgorithmsTest {
         assertTrue(
             refinedReproj < initReproj * 0.7,
             "Expected BA to cut reprojection error ($initReproj -> $refinedReproj)"
+        )
+    }
+
+    @Test
+    fun `strand prior caps endpoint extrapolation past 16 steps and shifts room planes`() {
+        val measured = HashMap<Int, TriangulatedLed>()
+        for (i in 20..39) {
+            val th = i * 0.25
+            measured[i] =
+                TriangulatedLed(
+                    ledIndex = i,
+                    position = Vec3(0.4 * cos(th), 0.4 * sin(th), 0.5 + i * 0.05),
+                    observationCount = 8,
+                    inlierCount = 8,
+                    maxParallaxDeg = 20.0,
+                    reprojectionErrorPx = 0.6,
+                    confidence = 0.9
+                )
+        }
+        val pts = StrandPriorProcessor.process(70, measured)
+        // Indices 0..3 are > 16 before first anchor (20); 56..69 are > 16 after last anchor (39)
+        assertEquals(LedStatus.UNSEEN, pts[0].status)
+        assertEquals(LedStatus.UNSEEN, pts[3].status)
+        assertEquals(LedStatus.INTERPOLATED, pts[4].status)
+        assertEquals(LedStatus.INTERPOLATED, pts[55].status)
+        assertEquals(LedStatus.UNSEEN, pts[56].status)
+        assertEquals(LedStatus.UNSEEN, pts[69].status)
+
+        val floor =
+            RoomPlane(
+                kind = SurfaceKind.FLOOR,
+                polygon = listOf(Vec3(-1.0, -1.0, 0.2), Vec3(1.0, -1.0, 0.2), Vec3(0.0, 1.0, 0.2))
+            )
+        val cloud = TreeNormalizer.normalize("plane-tree", pts, listOf(floor))
+        assertEquals(1, cloud.roomPlanes.size)
+        val shiftedFloorZ = cloud.roomPlanes.first().polygon.first().z
+        val shiftZ = cloud.leds[20].z - pts[20].z
+        assertEquals(0.2 + shiftZ, shiftedFloorZ, 1e-6)
+    }
+
+    @Test
+    fun `cloud merger aligns rotated supplement scan and fills missed LEDs`() {
+        val fullTruth =
+            (0 until 30).map { i ->
+                val th = i * 0.3
+                Vec3(0.45 * cos(th), 0.45 * sin(th), 0.3 + i * 0.05)
+            }
+        val baseRaw =
+            fullTruth.mapIndexed { i, p ->
+                if (i < 20) {
+                    LedPoint(
+                        index = i,
+                        x = p.x,
+                        y = p.y,
+                        z = p.z,
+                        status = LedStatus.MEASURED,
+                        confidence = 0.9,
+                        observationCount = 12,
+                        reprojectionErrorPx = 0.5
+                    )
+                } else {
+                    LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                }
+            }
+        val baseCloud = TreeNormalizer.normalize("base", baseRaw)
+
+        // Supplement scan rotated by 45 deg around Z and shifted by (+1.2, -0.5, +0.4)
+        val rotZ = Quaternion(0.0, 0.0, sin(PI / 8.0), cos(PI / 8.0))
+        val offset = Vec3(1.2, -0.5, 0.4)
+        val suppPts =
+            fullTruth.mapIndexed { i, p ->
+                if (i >= 10) {
+                    val tp = rotZ.rotate(p) + offset
+                    LedPoint(
+                        index = i,
+                        x = tp.x,
+                        y = tp.y,
+                        z = tp.z,
+                        status = LedStatus.MEASURED,
+                        confidence = 0.9,
+                        observationCount = 14,
+                        reprojectionErrorPx = 0.4
+                    )
+                } else {
+                    LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                }
+            }
+        val suppCloud = LedCloud(treeId = "supp", ledCount = 30, leds = suppPts)
+
+        val merged = CloudMerger.merge(baseCloud, suppCloud).getOrThrow()
+        assertEquals(30, merged.mergedCloud.measuredCount)
+        assertEquals(10, merged.newlyMeasuredCount)
+        assertTrue(
+            merged.alignmentRmsCm < 0.5,
+            "Expected tight alignment RMS, got ${merged.alignmentRmsCm} cm"
         )
     }
 

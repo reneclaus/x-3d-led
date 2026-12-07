@@ -122,3 +122,18 @@ This document records architectural and minor design decisions made during imple
 ### 6.2 Disk-Backed Live Scan Frame Cache & Single-Cycle Streaming Decoding
 - **Finding on Pixel 8a**: Holding all captured `640x480` frames in Java heap + retaining every cycle's images inside `CycleData` exhausted the Android heap (`OutOfMemoryError` at ~240 MB) during multi-minute tree scans.
 - **Decision**: Stream live frames to raw binary files under `cacheDir/scan_cache/` during capture (`android:largeHeap="true"` enabled) and decode/recover one cycle at a time with cycle-by-cycle UI progress and `view.keepScreenOn` enabled while scanning or reconstructing.
+
+### 6.3 Real-Tree Strand Spacing, Deferred PNG Recording & Sparse Snow/Fire
+- **Finding on Real 600-LED Tree (`scan_1796625908536`)**: The user's real tree had `10.7 cm` median / `17.9 cm` P90 spacing between consecutive measured LEDs (so `StrandPriorProcessor`'s `0.145 m` clamp rejected ~200 valid LEDs), and inline PNG compression during capture slowed ARCore frame rate to ~15 FPS and mismatched recorded `session.json` paths.
+- **Decisions**:
+  1. Scaled `StrandPriorProcessor`'s upper spacing clamp dynamically with `globalP50` (`maxScaleCap = (0.145 + (globalP50 - 0.090).coerceAtLeast(0.0) * 4.0).coerceIn(0.145, 0.26)`) using clean neighbor pairs (`< 0.30 m`) so compact simulated trees keep `0.145 m` while sparser real trees (`p50 ~ 10.7 cm`) scale up smoothly, and capped `BundleAdjuster` spline knots at `<= 50`.
+  2. Deferred `SessionRecorder` PNG compression to `stopAndReconstruct()` so live capture runs unblocked at full speed and `session.json` references valid `frames/frame_XXXX.png` files.
+  3. Added a `Density` control (`5%..100%`, default `35%`) to `AnimationParams`/`PlayScreen`, removed the constant floor from `SnowfallTwinkleAnimation` via deterministic hash gating, and gave `VolumetricFireAnimation` a height-tapered black cutoff + ember sparks.
+
+### 6.4 ARCore Room Framing, Tail Extrapolation Cap, Tree Verification & Rescan Merge
+- **Options Considered**: Keeping pure black void around 3D previews vs capturing ARCore detected `FLOOR`/`WALL` polygons (`RoomPlane`); extrapolating all trailing unmeasured indices indefinitely vs capping endpoint extrapolation (`MAX_ENDPOINT_EXTRAP_GAP = 16 -> UNSEEN`); always rescanning from scratch vs rigid similarity alignment + merge (`CloudMerger`).
+- **Decisions**:
+  1. Added `RoomPlane(SurfaceKind.FLOOR/WALL, polygon)` captured from ARCore `HORIZONTAL_AND_VERTICAL` plane tracking, shifted cleanly alongside LEDs in `TreeNormalizer`, and rendered behind LEDs in `Tree3DPreviewCanvas` (with a toggleable default reference floor grid for legacy/demo trees).
+  2. Changed `INTERPOLATED` status color from amber to high-contrast **Magenta** (`#E879F9`), added the 1D `LedStripStatusBar` visualizer, and added **"Show Status on Tree"** in `TreesScreen` to push Green/Magenta/Red status frames directly to WLED.
+  3. Capped `StrandPriorProcessor` head/tail extrapolation at `16` indices (`> 16 -> UNSEEN`) so configured excess WLED channels past the end of a strand aren't extrapolated into space.
+  4. Added `CloudMerger` (Horn's 4x4 quaternion eigensolver + robust inlier refit) and **"Rescan Missing"** workflow to merge new scan angles into an existing saved tree profile.

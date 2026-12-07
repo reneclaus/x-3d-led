@@ -66,6 +66,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x3dled.app.scan.ScanLiveDiagnostics
 import com.x3dled.app.scan.TrackingHealth
+import com.x3dled.app.ui.components.LedStripStatusBar
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.core.model.GrayscaleFrame
@@ -111,6 +112,39 @@ fun ScanScreen(
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )
+
+        uiState.mergeTargetProfile?.let { target ->
+            Card(
+                colors =
+                CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("scan_merge_banner")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Rescanning: ${target.name}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text =
+                            "New measured LEDs will merge into \"${target.name}\" " +
+                                "(${target.cloud.measuredCount}/${target.cloud.ledCount} measured).",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    TextButton(onClick = viewModel::clearMergeTarget) {
+                        Text("New Scan")
+                    }
+                }
+            }
+        }
 
         // Live / Replay Camera Viewport + 360° Coverage Ring
         ScanPreviewCard(diagnostics = uiState.diagnostics)
@@ -253,19 +287,25 @@ fun ScanScreen(
 
         // Post-scan preview & save
         uiState.result?.let { recon ->
+            val displayCloud = uiState.mergeResult?.mergedCloud ?: recon.cloud
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Reconstruction Complete",
+                        text =
+                        if (uiState.mergeResult != null) {
+                            "Rescan Merged"
+                        } else {
+                            "Reconstruction Complete"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
 
                     Tree3DPreviewCanvas(
-                        cloud = recon.cloud,
+                        cloud = displayCloud,
                         colorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
                         modifier =
                         Modifier
@@ -273,17 +313,36 @@ fun ScanScreen(
                             .height(260.dp)
                     )
 
+                    LedStripStatusBar(cloud = displayCloud)
+
+                    uiState.mergeResult?.let { mr ->
+                        Text(
+                            text =
+                            "Merged +${mr.newlyMeasuredCount} newly measured LEDs " +
+                                "(${mr.commonAnchorCount} shared anchors, " +
+                                "align RMS ${String.format(
+                                    Locale.US,
+                                    "%.1f",
+                                    mr.alignmentRmsCm
+                                )} cm)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    uiState.mergeError?.let { mErr ->
+                        Text(
+                            text = "Could not merge with target profile: $mErr",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
                     Text(
                         text =
-                        "Measured: ${recon.stats.measuredCount}/${recon.cloud.ledCount} LEDs " +
-                            "• Interpolated: ${recon.stats.interpolatedCount} " +
-                            "• Reproj error: ${
-                                String.format(
-                                    Locale.US,
-                                    "%.2f",
-                                    recon.stats.meanReprojectionErrorPx
-                                )
-                            } px " +
+                        "Measured: ${displayCloud.measuredCount}/${displayCloud.ledCount} LEDs " +
+                            "• Interpolated: ${displayCloud.interpolatedCount} " +
+                            "• Unseen: ${displayCloud.unseenCount} " +
                             "• Sync delay: ${
                                 String.format(Locale.US, "%.0f", recon.stats.syncDelayMs)
                             } ms",
@@ -308,16 +367,43 @@ fun ScanScreen(
                             )
                         }
                     } else {
-                        Button(
-                            onClick = { showSaveDialog = true },
-                            modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("scan_save_profile_button")
-                        ) {
-                            Icon(Icons.Filled.Save, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Save Tree Profile")
+                        val target = uiState.mergeTargetProfile
+                        if (target != null && uiState.mergeResult != null) {
+                            Button(
+                                onClick = {
+                                    viewModel.applyMergeToExistingProfile()
+                                    onTreeSaved()
+                                },
+                                modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scan_update_merged_profile_button")
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Update \"${target.name}\" Profile")
+                            }
+                            OutlinedButton(
+                                onClick = { showSaveDialog = true },
+                                modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scan_save_profile_button")
+                            ) {
+                                Text("Save as New Profile")
+                            }
+                        } else {
+                            Button(
+                                onClick = { showSaveDialog = true },
+                                modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scan_save_profile_button")
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Save Tree Profile")
+                            }
                         }
                     }
                 }
@@ -493,8 +579,8 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
                 }
             }
             Text(
-                text = "Partial scans (e.g. tree against a wall) work fine — walk around all " +
-                    "accessible sides, then tap Stop & Reconstruct.",
+                text = "Stand ~1.5-2 m back and walk smoothly for 15-30 s around accessible " +
+                    "sides (partial wall scans work fine), then tap Stop & Reconstruct.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

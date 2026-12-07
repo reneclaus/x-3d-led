@@ -75,6 +75,10 @@ class PlayViewModel(
         playbackController.updateParams { it.copy(scale = scale.coerceIn(0.3f, 3.0f)) }
     }
 
+    fun setDensity(density: Float) {
+        playbackController.updateParams { it.copy(density = density.coerceIn(0.05f, 1.0f)) }
+    }
+
     fun togglePlayPause() {
         playbackController.togglePlayPause()
     }

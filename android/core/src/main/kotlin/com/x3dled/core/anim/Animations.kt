@@ -90,6 +90,8 @@ object HelixSpiralAnimation : LedAnimation {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
         val palette = ColorPalette.byId(params.paletteId)
         val scale = params.scale.toDouble().coerceIn(0.25, 4.0)
+        val density = params.density.toDouble().coerceIn(0.05, 1.0)
+        val ribbonExp = (2.6 - 1.5 * density).coerceIn(0.8, 3.0)
         val tPhase = timeSec * params.speed * 1.4
 
         for (i in 0 until n) {
@@ -99,7 +101,7 @@ object HelixSpiralAnimation : LedAnimation {
                 continue
             }
             val waveArg = 2.0 * led.theta + led.zNorm * (6.0 * PI * scale) - tPhase * 2.0
-            val band = (0.5 + 0.5 * sin(waveArg)).pow(1.6)
+            val band = (0.5 + 0.5 * sin(waveArg)).pow(ribbonExp)
             val colorT = led.zNorm * 0.7 + timeSec * params.speed * 0.15
             val c = palette.sample(colorT, cyclic = true)
             writeScaledRgb(outBuffer, i, c.r, c.g, c.b, params.brightness, intensity = band)
@@ -189,6 +191,9 @@ object SnowfallTwinkleAnimation : LedAnimation {
         val palette = ColorPalette.byId(params.paletteId)
         val speed = params.speed.toDouble().coerceIn(0.1, 4.0)
         val scale = params.scale.toDouble().coerceIn(0.25, 4.0)
+        val density = params.density.toDouble().coerceIn(0.05, 1.0)
+        val snowChance = density * 0.70
+        val twinkleChance = density * 0.30
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -196,19 +201,44 @@ object SnowfallTwinkleAnimation : LedAnimation {
                 outBuffer.setLed(i, 0, 0, 0)
                 continue
             }
-            // Deterministic hash per spatial voxel for falling flakes
+            // Deterministic hash per LED & cycle for sparse falling snowflakes + twinkles
             val hSeed = ((led.index * 2654435761L) ushr 16 and 0xFFFFL) / 65535.0
-            val fall = (led.zNorm * 1.4 * scale + timeSec * speed * 0.55 + hSeed * 0.25)
-            val flakePhase = fall - floor(fall)
-            val flake = exp(-((flakePhase - 0.15) * 14.0).pow(2))
-            val twinkle = 0.5 + 0.5 * sin(timeSec * speed * (2.2 + hSeed * 3.0) + hSeed * 6.28)
-            val twinkleBoost = twinkle.pow(4.0) * 0.75
-            val intensity = (0.14 + 0.86 * max(flake, twinkleBoost)).coerceIn(0.0, 1.0)
-            val c =
-                if (flake > twinkleBoost) {
-                    RgbColor(228, 244, 255)
+            val fall = led.zNorm * 1.3 * scale + timeSec * speed * 0.50 + hSeed * 0.85
+            val fallCycle = floor(fall).toInt()
+            val fallFrac = fall - fallCycle
+            val hSnowRaw = ((led.index * 2246822519L + fallCycle * 3266489917L) ushr 16) and 0xFFFFL
+            val hSnow = hSnowRaw / 65535.0
+
+            val snowPulse =
+                if (hSnow < snowChance) {
+                    val d = (fallFrac - 0.5) * 18.0
+                    exp(-d * d)
                 } else {
-                    palette.sample(hSeed + timeSec * 0.05, cyclic = true)
+                    0.0
+                }
+
+            val twRate = timeSec * speed * (0.45 + 0.35 * hSeed) + hSeed * 7.0
+            val twCycle = floor(twRate).toInt()
+            val twFrac = twRate - twCycle
+            val hTwRaw = ((led.index * 374761393L + twCycle * 668265263L) ushr 16) and 0xFFFFL
+            val hTw = hTwRaw / 65535.0
+            val twinklePulse =
+                if (hTw < twinkleChance) {
+                    sin(PI * twFrac).pow(3.0) * 0.80
+                } else {
+                    0.0
+                }
+
+            val intensity = max(snowPulse, twinklePulse)
+            if (intensity < 0.04) {
+                outBuffer.setLed(i, 0, 0, 0)
+                continue
+            }
+            val c =
+                if (snowPulse >= twinklePulse) {
+                    RgbColor(230, 246, 255)
+                } else {
+                    palette.sample(hSeed + twCycle * 0.19, cyclic = true)
                 }
             writeScaledRgb(outBuffer, i, c.r, c.g, c.b, params.brightness, intensity = intensity)
         }
@@ -229,6 +259,8 @@ object VolumetricFireAnimation : LedAnimation {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
         val freq = 2.6 * params.scale.toDouble().coerceIn(0.25, 4.0)
         val rise = timeSec * params.speed * 1.35
+        val density = params.density.toDouble().coerceIn(0.05, 1.0)
+        val flameHeight = (0.28 + 0.58 * density).coerceIn(0.24, 0.90)
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -244,10 +276,40 @@ object VolumetricFireAnimation : LedAnimation {
                         led.y * freq,
                         led.zNorm * freq - rise
                     )
-            val heat = ((1.0 - led.zNorm * 0.85) * 0.65 + turb * 0.55 - led.r * 0.18).coerceIn(
-                0.0,
-                1.0
-            )
+            val flameRaw = (1.0 - led.zNorm / flameHeight) + turb * 0.45 - led.r * 0.30
+            if (flameRaw <= 0.06) {
+                // Rare rising ember spark above the flame tongues
+                val spark =
+                    if (led.zNorm <= flameHeight + 0.25) {
+                        val spNoise =
+                            0.5 +
+                                0.5 *
+                                SimplexNoise3D.noise(
+                                    led.x * freq * 2.1,
+                                    led.y * freq * 2.1,
+                                    led.zNorm * freq * 2.1 - rise * 1.7
+                                )
+                        if (spNoise > 0.82) (spNoise - 0.82) * 3.5 else 0.0
+                    } else {
+                        0.0
+                    }
+                if (spark <= 0.05) {
+                    outBuffer.setLed(i, 0, 0, 0)
+                } else {
+                    val sc = ColorPalette.FIRE.sample(0.65, cyclic = false)
+                    writeScaledRgb(
+                        outBuffer,
+                        i,
+                        sc.r,
+                        sc.g,
+                        sc.b,
+                        params.brightness,
+                        intensity = spark.coerceIn(0.0, 0.75)
+                    )
+                }
+                continue
+            }
+            val heat = flameRaw.coerceIn(0.0, 1.0)
             val c = ColorPalette.FIRE.sample(heat, cyclic = false)
             writeScaledRgb(
                 outBuffer,
@@ -311,6 +373,8 @@ object Fireworks3DAnimation : LedAnimation {
         val palette = ColorPalette.byId(params.paletteId)
         val rate = params.speed.toDouble().coerceIn(0.15, 4.0) * 0.65
         val scale = params.scale.toDouble().coerceIn(0.3, 3.0)
+        val density = params.density.toDouble().coerceIn(0.05, 1.0)
+        val shellWidthFactor = (15.5 - 7.5 * density).coerceIn(7.0, 16.0)
 
         val cycle0 = floor(timeSec * rate).toInt()
         val age0 = timeSec * rate - cycle0
@@ -357,8 +421,8 @@ object Fireworks3DAnimation : LedAnimation {
                         (led.y - c1.second).pow(2) +
                         (led.zNorm - c1.third).pow(2)
                 )
-            val w0 = exp(-((d0 - r0) * 10.5).pow(2)) * fade0
-            val w1 = exp(-((d1 - r1) * 10.5).pow(2)) * fade1
+            val w0 = exp(-((d0 - r0) * shellWidthFactor).pow(2)) * fade0
+            val w1 = exp(-((d1 - r1) * shellWidthFactor).pow(2)) * fade1
 
             val r = (col0.r * w0 + col1.r * w1).roundToInt().coerceIn(0, 255)
             val g = (col0.g * w0 + col1.g * w1).roundToInt().coerceIn(0, 255)

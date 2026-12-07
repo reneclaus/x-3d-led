@@ -24,16 +24,19 @@ object StrandPriorProcessor {
             val b = working[i + 1] ?: continue
             neighborDists.add((a.position - b.position).norm())
         }
+        val cleanDists = neighborDists.filter { it < 0.30 }.ifEmpty { neighborDists }
         val globalP50 =
-            if (neighborDists.size >= 10) {
-                val sorted = neighborDists.sorted()
+            if (cleanDists.size >= 10) {
+                val sorted = cleanDists.sorted()
                 sorted[sorted.size / 2]
             } else {
                 0.12 / 1.90
             }
+        val maxScaleCap =
+            (0.145 + (globalP50 - 0.090).coerceAtLeast(0.0) * 4.0).coerceIn(0.145, 0.26)
         val sMax =
-            if (neighborDists.size >= 10) {
-                (globalP50 * 1.90).coerceIn(0.07, 0.145)
+            if (cleanDists.size >= 10) {
+                (globalP50 * 1.90).coerceIn(0.07, maxScaleCap)
             } else {
                 0.12
             }
@@ -53,7 +56,7 @@ object StrandPriorProcessor {
                 } else {
                     globalP50
                 }
-            return ((0.5 * localP50 + 0.5 * globalP50) * 1.90).coerceIn(0.065, 0.145)
+            return ((0.5 * localP50 + 0.5 * globalP50) * 1.90).coerceIn(0.065, maxScaleCap)
         }
 
         // 2. Local strand-window spatial median filter (only for bracketed interior points)
@@ -240,8 +243,15 @@ object StrandPriorProcessor {
             // Find bracketing measured anchors a < i < b
             val insertPos = anchors.binarySearch(i).let { if (it >= 0) it else -it - 1 }
             if (insertPos == 0) {
-                // Extrapolate smoothly before first anchor using first two anchors
+                // Extrapolate smoothly up to 8 steps before first anchor; beyond that mark UNSEEN
                 val a0 = anchors[0]
+                val gap = a0 - i
+                if (gap > MAX_ENDPOINT_EXTRAP_GAP) {
+                    points.add(
+                        LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                    )
+                    continue
+                }
                 val p0 = working[a0]!!.position
                 val stepVec =
                     if (anchors.size >= 2) {
@@ -250,7 +260,6 @@ object StrandPriorProcessor {
                     } else {
                         Vec3.ZERO
                     }
-                val gap = a0 - i
                 val p = p0 - stepVec * gap.toDouble()
                 points.add(
                     LedPoint(
@@ -263,8 +272,16 @@ object StrandPriorProcessor {
                     )
                 )
             } else if (insertPos >= anchors.size) {
-                // Extrapolate smoothly after last anchor
+                // Extrapolate smoothly up to 8 steps after last anchor; beyond that mark UNSEEN
+                // (handles WLED ledCount configured higher than physical LEDs)
                 val aLast = anchors.last()
+                val gap = i - aLast
+                if (gap > MAX_ENDPOINT_EXTRAP_GAP) {
+                    points.add(
+                        LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                    )
+                    continue
+                }
                 val pLast = working[aLast]!!.position
                 val stepVec =
                     if (anchors.size >= 2) {
@@ -273,7 +290,6 @@ object StrandPriorProcessor {
                     } else {
                         Vec3.ZERO
                     }
-                val gap = i - aLast
                 val p = pLast + stepVec * gap.toDouble()
                 points.add(
                     LedPoint(
@@ -320,6 +336,8 @@ object StrandPriorProcessor {
         }
         return points
     }
+
+    private const val MAX_ENDPOINT_EXTRAP_GAP = 16
 
     private fun componentMedian(pts: List<Vec3>): Vec3 {
         val mx = pts.map { it.x }.sorted()[pts.size / 2]
