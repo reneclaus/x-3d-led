@@ -9,7 +9,9 @@ import com.x3dled.core.model.Vec3
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -121,8 +123,10 @@ object CloudMerger {
             }
         val rmsCm = sqrt(residualsSq.average()) * 100.0
 
+        val baseMeasuredIndices =
+            base.leds.filter { it.status == LedStatus.MEASURED }.mapTo(HashSet()) { it.index }
+        val sortedBaseMeasured = baseMeasuredIndices.sorted()
         val mergedMeasured = HashMap<Int, TriangulatedLed>(count)
-        var newlyMeasured = 0
 
         for (idx in 0 until count) {
             val bPt = baseByIdx[idx]
@@ -163,13 +167,32 @@ object CloudMerger {
                 bMeas -> mergedMeasured[idx] = toTriangulated(bPt!!)
                 sMeas -> {
                     val transformed = transform.transform(sPt!!.position())
-                    mergedMeasured[idx] = toTriangulated(sPt, posOverride = transformed)
-                    newlyMeasured++
+                    val validNew =
+                        if (bPt?.status == LedStatus.INTERPOLATED) {
+                            (transformed - bPt.position()).norm() <= 0.45
+                        } else {
+                            isPlausibleNearBaseAnchor(
+                                idx = idx,
+                                pos = transformed,
+                                sortedBaseMeasured = sortedBaseMeasured,
+                                baseByIdx = baseByIdx
+                            )
+                        }
+                    if (validNew) {
+                        mergedMeasured[idx] = toTriangulated(sPt, posOverride = transformed)
+                    }
                 }
             }
         }
 
-        val processed = StrandPriorProcessor.process(count, mergedMeasured)
+        val processed =
+            StrandPriorProcessor.process(
+                ledCount = count,
+                measured = mergedMeasured,
+                protectedIndices = baseMeasuredIndices
+            )
+        val actualNewlyMeasured =
+            processed.count { it.status == LedStatus.MEASURED && it.index !in baseMeasuredIndices }
         val combinedPlanes = ArrayList<RoomPlane>(12)
         combinedPlanes.addAll(base.roomPlanes.take(8))
         for (sp in supplement.roomPlanes) {
@@ -186,11 +209,29 @@ object CloudMerger {
         return Result.success(
             MergeResult(
                 mergedCloud = normalized,
-                newlyMeasuredCount = newlyMeasured,
+                newlyMeasuredCount = actualNewlyMeasured,
                 commonAnchorCount = finalInliers.size,
                 alignmentRmsCm = rmsCm
             )
         )
+    }
+
+    private fun isPlausibleNearBaseAnchor(
+        idx: Int,
+        pos: Vec3,
+        sortedBaseMeasured: List<Int>,
+        baseByIdx: Map<Int, LedPoint>
+    ): Boolean {
+        if (sortedBaseMeasured.isEmpty()) return true
+        val ins = sortedBaseMeasured.binarySearch(idx).let { if (it >= 0) it else -it - 1 }
+        val neighbors = ArrayList<Int>(2)
+        if (ins > 0) neighbors.add(sortedBaseMeasured[ins - 1])
+        if (ins < sortedBaseMeasured.size) neighbors.add(sortedBaseMeasured[ins])
+        return neighbors.any { anchorIdx ->
+            val gap = abs(idx - anchorIdx).coerceAtLeast(1)
+            val anchorPos = baseByIdx[anchorIdx]!!.position()
+            (pos - anchorPos).norm() <= max(0.35, 0.25 * gap.toDouble().pow(0.8))
+        }
     }
 
     private fun ransacRigidInit(

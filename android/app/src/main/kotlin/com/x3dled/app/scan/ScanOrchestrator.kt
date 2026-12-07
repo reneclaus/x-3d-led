@@ -83,6 +83,7 @@ class ScanOrchestrator(
     private var recorder: SessionRecorder? = null
 
     private var isDemoSession = false
+    private var isRescanSession = false
     private var demoBundle: DemoScanBundle? = null
     private var liveCacheDir: File? = null
     private var capturedIntrinsics: CameraIntrinsics? = null
@@ -253,6 +254,7 @@ class ScanOrchestrator(
                         }
                     },
                     blobExtractor = if (useDemoMap) null else glBlobExtractor,
+                    sparseRescanMode = isRescanSession,
                     onProgress = onProgress
                 )
             }.onSuccess { res ->
@@ -302,6 +304,7 @@ class ScanOrchestrator(
         completedCyclesChannel?.close()
         completedCyclesChannel = null
         isDemoSession = isReplay
+        isRescanSession = !isReplay && rescanBaseCloud != null && rescanBaseCloud.measuredCount > 0
         if (!isReplay) demoBundle = null
         glBlobExtractor?.close()
         glBlobExtractor = null

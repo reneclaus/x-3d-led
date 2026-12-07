@@ -13,7 +13,12 @@ import kotlin.math.pow
  * 3. Interpolates occluded / missing LEDs along the strand using Catmull-Rom / chord interpolation.
  */
 object StrandPriorProcessor {
-    fun process(ledCount: Int, measured: Map<Int, TriangulatedLed>): List<LedPoint> {
+    fun process(
+        ledCount: Int,
+        measured: Map<Int, TriangulatedLed>,
+        protectedIndices: Set<Int> = emptySet(),
+        sparseMode: Boolean = false
+    ): List<LedPoint> {
         if (ledCount <= 0) return emptyList()
         val working = HashMap(measured)
 
@@ -25,10 +30,13 @@ object StrandPriorProcessor {
             neighborDists.add((a.position - b.position).norm())
         }
         val cleanDists = neighborDists.filter { it < 0.30 }.ifEmpty { neighborDists }
+        val isSparseRescan = sparseMode && cleanDists.size < 10
         val globalP50 =
             if (cleanDists.size >= 10) {
                 val sorted = cleanDists.sorted()
                 sorted[sorted.size / 2]
+            } else if (isSparseRescan) {
+                0.12
             } else {
                 0.12 / 1.90
             }
@@ -37,6 +45,8 @@ object StrandPriorProcessor {
         val sMax =
             if (cleanDists.size >= 10) {
                 (globalP50 * 1.90).coerceIn(0.07, maxScaleCap)
+            } else if (isSparseRescan) {
+                0.24
             } else {
                 0.12
             }
@@ -59,157 +69,187 @@ object StrandPriorProcessor {
             return ((0.5 * localP50 + 0.5 * globalP50) * 1.90).coerceIn(0.065, maxScaleCap)
         }
 
-        // 2. Local strand-window spatial median filter (only for bracketed interior points)
-        val medianCheckIndices = working.keys.sorted()
-        if (medianCheckIndices.size >= 9) {
-            val toDrop = ArrayList<Int>()
-            for (pos in medianCheckIndices.indices) {
-                val idx = medianCheckIndices[pos]
-                val cur = working[idx]!!.position
-                val winStart = kotlin.math.max(0, pos - 4)
-                val winEnd = kotlin.math.min(medianCheckIndices.lastIndex, pos + 4)
-                val neighbors = ArrayList<Vec3>(8)
-                var leftCount = 0
-                var rightCount = 0
-                for (k in winStart..winEnd) {
-                    if (k == pos) continue
-                    val nIdx = medianCheckIndices[k]
-                    if (kotlin.math.abs(nIdx - idx) <= 4) {
-                        neighbors.add(working[nIdx]!!.position)
-                        if (nIdx < idx) leftCount++ else rightCount++
-                    }
-                }
-                if (leftCount >= 2 && rightCount >= 2) {
-                    val mx = neighbors.map { it.x }.sorted()[neighbors.size / 2]
-                    val my = neighbors.map { it.y }.sorted()[neighbors.size / 2]
-                    val mz = neighbors.map { it.z }.sorted()[neighbors.size / 2]
-                    val distToMedian = (cur - Vec3(mx, my, mz)).norm()
-                    if (distToMedian > max(0.21, 2.2 * sMax)) {
-                        toDrop.add(idx)
-                    }
-                }
-            }
-            for (rm in toDrop) working.remove(rm)
-        }
-
-        // 2b. Endpoint chaining sanity check (walks outward from reliable interior anchors)
-        val postMed = working.keys.sorted()
-        if (postMed.size >= 20) {
-            val headInterior = postMed.firstOrNull { it >= 8 }
-            if (headInterior != null) {
-                var anchorIdx: Int = headInterior
-                var anchorPos = working[anchorIdx]!!.position
-                for (idx in postMed.filter { it < headInterior }.reversed()) {
-                    val gap = anchorIdx - idx
-                    val pos = working[idx]!!.position
-                    val ls = localSMax(idx)
-                    if ((pos - anchorPos).norm() >
-                        max(0.22, 1.45 * ls * gap.toDouble().pow(0.75))
-                    ) {
-                        working.remove(idx)
-                    } else {
-                        anchorIdx = idx
-                        anchorPos = pos
-                    }
-                }
-            }
-            val tailEdge = ledCount - 9
-            val tailInterior = postMed.lastOrNull { it <= tailEdge }
-            if (tailInterior != null) {
-                var anchorIdx: Int = tailInterior
-                var anchorPos = working[anchorIdx]!!.position
-                for (idx in postMed.filter { it > tailInterior }) {
-                    val gap = idx - anchorIdx
-                    val pos = working[idx]!!.position
-                    val ls = localSMax(idx)
-                    if ((pos - anchorPos).norm() >
-                        max(0.22, 1.45 * ls * gap.toDouble().pow(0.75))
-                    ) {
-                        working.remove(idx)
-                    } else {
-                        anchorIdx = idx
-                        anchorPos = pos
-                    }
-                }
-            }
-        }
-
-        // 3. Three-pass strand-continuity + chord-midpoint outlier rejection
-        repeat(3) {
+        if (isSparseRescan) {
+            // In sparse rescan mode with few consecutive pairs, retain valid scattered LEDs
+            // and only drop extreme jumps (> 0.60 m from both bracketing neighbors).
             val validIndices = working.keys.sorted()
-            if (validIndices.size >= 5) {
-                val toRemove = ArrayList<Int>()
-                for (pos in validIndices.indices) {
+            if (validIndices.size >= 3) {
+                val extremeDrops = ArrayList<Int>()
+                for (pos in 1 until validIndices.lastIndex) {
                     val idx = validIndices[pos]
-                    val ls = localSMax(idx)
+                    if (idx in protectedIndices) continue
                     val cur = working[idx]!!.position
-                    val prevIdx = if (pos > 0) validIndices[pos - 1] else null
-                    val nextIdx = if (pos < validIndices.lastIndex) validIndices[pos + 1] else null
-
-                    if (prevIdx != null && nextIdx != null) {
-                        val gapPrev = idx - prevIdx
-                        val gapNext = nextIdx - idx
-                        val pPrev = working[prevIdx]!!.position
-                        val pNext = working[nextIdx]!!.position
-                        val dPrev = (cur - pPrev).norm()
-                        val dNext = (cur - pNext).norm()
-                        val dSpan = (pNext - pPrev).norm()
-
-                        val frac = gapPrev.toDouble() / (gapPrev + gapNext).toDouble()
-                        val chordPt = pPrev * (1.0 - frac) + pNext * frac
-                        val dChord = (cur - chordPt).norm()
-
-                        val boundSpan =
-                            max(0.28, 2.3 * ls * (gapPrev + gapNext).toDouble().pow(0.75))
-                        val boundChord =
-                            max(0.14, 1.38 * ls * (gapPrev + gapNext - 1).toDouble().pow(0.38))
-
-                        val hardJump = max(0.24, 2.3 * ls)
-                        val oneStepPrevJump =
-                            gapPrev == 1 &&
-                                dPrev > max(0.28, 2.4 * ls) &&
-                                pos >= 2 &&
-                                (
-                                    working[prevIdx]!!.position -
-                                        working[validIndices[pos - 2]]!!.position
-                                    )
-                                    .norm() <= max(0.24, 2.2 * ls)
-                        val oneStepNextJump =
-                            gapNext == 1 &&
-                                dNext > max(0.28, 2.4 * ls) &&
-                                pos + 2 < validIndices.size &&
-                                (
-                                    working[nextIdx]!!.position -
-                                        working[validIndices[pos + 2]]!!.position
-                                    )
-                                    .norm() <= max(0.24, 2.2 * ls)
-                        if (oneStepPrevJump ||
-                            oneStepNextJump ||
-                            (dPrev > hardJump && dNext > hardJump) ||
-                            (
-                                dSpan <= boundSpan &&
-                                    dChord > boundChord &&
-                                    dPrev > 0.65 * boundChord &&
-                                    dNext > 0.65 * boundChord
-                                )
-                        ) {
-                            toRemove.add(idx)
+                    val dPrev = (cur - working[validIndices[pos - 1]]!!.position).norm()
+                    val dNext = (cur - working[validIndices[pos + 1]]!!.position).norm()
+                    if (dPrev > 0.60 && dNext > 0.60) {
+                        extremeDrops.add(idx)
+                    }
+                }
+                for (rm in extremeDrops) working.remove(rm)
+            }
+        } else {
+            // 2. Local strand-window spatial median filter (only for bracketed interior points)
+            val medianCheckIndices = working.keys.sorted()
+            if (medianCheckIndices.size >= 9) {
+                val toDrop = ArrayList<Int>()
+                for (pos in medianCheckIndices.indices) {
+                    val idx = medianCheckIndices[pos]
+                    if (idx in protectedIndices) continue
+                    val cur = working[idx]!!.position
+                    val winStart = kotlin.math.max(0, pos - 4)
+                    val winEnd = kotlin.math.min(medianCheckIndices.lastIndex, pos + 4)
+                    val neighbors = ArrayList<Vec3>(8)
+                    var leftCount = 0
+                    var rightCount = 0
+                    for (k in winStart..winEnd) {
+                        if (k == pos) continue
+                        val nIdx = medianCheckIndices[k]
+                        if (kotlin.math.abs(nIdx - idx) <= 4) {
+                            neighbors.add(working[nIdx]!!.position)
+                            if (nIdx < idx) leftCount++ else rightCount++
                         }
-                    } else if (prevIdx != null) {
-                        val gap = idx - prevIdx
-                        val dPrev = (cur - working[prevIdx]!!.position).norm()
-                        if (dPrev > max(0.22, 2.2 * ls * gap.toDouble().pow(0.8))) {
-                            toRemove.add(idx)
-                        }
-                    } else if (nextIdx != null) {
-                        val gap = nextIdx - idx
-                        val dNext = (cur - working[nextIdx]!!.position).norm()
-                        if (dNext > max(0.22, 2.2 * ls * gap.toDouble().pow(0.8))) {
-                            toRemove.add(idx)
+                    }
+                    if (leftCount >= 2 && rightCount >= 2) {
+                        val mx = neighbors.map { it.x }.sorted()[neighbors.size / 2]
+                        val my = neighbors.map { it.y }.sorted()[neighbors.size / 2]
+                        val mz = neighbors.map { it.z }.sorted()[neighbors.size / 2]
+                        val distToMedian = (cur - Vec3(mx, my, mz)).norm()
+                        if (distToMedian > max(0.21, 2.2 * sMax)) {
+                            toDrop.add(idx)
                         }
                     }
                 }
-                for (rm in toRemove) working.remove(rm)
+                for (rm in toDrop) working.remove(rm)
+            }
+
+            // 2b. Endpoint chaining sanity check (walks outward from reliable interior anchors)
+            val postMed = working.keys.sorted()
+            if (postMed.size >= 20) {
+                val headInterior = postMed.firstOrNull { it >= 8 }
+                if (headInterior != null) {
+                    var anchorIdx: Int = headInterior
+                    var anchorPos = working[anchorIdx]!!.position
+                    for (idx in postMed.filter { it < headInterior }.reversed()) {
+                        val gap = anchorIdx - idx
+                        val pos = working[idx]!!.position
+                        val ls = localSMax(idx)
+                        if (idx !in protectedIndices &&
+                            (pos - anchorPos).norm() >
+                            max(0.22, 1.45 * ls * gap.toDouble().pow(0.75))
+                        ) {
+                            working.remove(idx)
+                        } else {
+                            anchorIdx = idx
+                            anchorPos = pos
+                        }
+                    }
+                }
+                val tailEdge = ledCount - 9
+                val tailInterior = postMed.lastOrNull { it <= tailEdge }
+                if (tailInterior != null) {
+                    var anchorIdx: Int = tailInterior
+                    var anchorPos = working[anchorIdx]!!.position
+                    for (idx in postMed.filter { it > tailInterior }) {
+                        val gap = idx - anchorIdx
+                        val pos = working[idx]!!.position
+                        val ls = localSMax(idx)
+                        if (idx !in protectedIndices &&
+                            (pos - anchorPos).norm() >
+                            max(0.22, 1.45 * ls * gap.toDouble().pow(0.75))
+                        ) {
+                            working.remove(idx)
+                        } else {
+                            anchorIdx = idx
+                            anchorPos = pos
+                        }
+                    }
+                }
+            }
+
+            // 3. Three-pass strand-continuity + chord-midpoint outlier rejection
+            repeat(3) {
+                val validIndices = working.keys.sorted()
+                if (validIndices.size >= 5) {
+                    val toRemove = ArrayList<Int>()
+                    for (pos in validIndices.indices) {
+                        val idx = validIndices[pos]
+                        if (idx in protectedIndices) continue
+                        val ls = localSMax(idx)
+                        val cur = working[idx]!!.position
+                        val prevIdx = if (pos > 0) validIndices[pos - 1] else null
+                        val nextIdx = if (pos <
+                            validIndices.lastIndex
+                        ) {
+                            validIndices[pos + 1]
+                        } else {
+                            null
+                        }
+
+                        if (prevIdx != null && nextIdx != null) {
+                            val gapPrev = idx - prevIdx
+                            val gapNext = nextIdx - idx
+                            val pPrev = working[prevIdx]!!.position
+                            val pNext = working[nextIdx]!!.position
+                            val dPrev = (cur - pPrev).norm()
+                            val dNext = (cur - pNext).norm()
+                            val dSpan = (pNext - pPrev).norm()
+
+                            val frac = gapPrev.toDouble() / (gapPrev + gapNext).toDouble()
+                            val chordPt = pPrev * (1.0 - frac) + pNext * frac
+                            val dChord = (cur - chordPt).norm()
+
+                            val boundSpan =
+                                max(0.28, 2.3 * ls * (gapPrev + gapNext).toDouble().pow(0.75))
+                            val boundChord =
+                                max(0.14, 1.38 * ls * (gapPrev + gapNext - 1).toDouble().pow(0.38))
+
+                            val hardJump = max(0.24, 2.3 * ls)
+                            val oneStepPrevJump =
+                                gapPrev == 1 &&
+                                    dPrev > max(0.28, 2.4 * ls) &&
+                                    pos >= 2 &&
+                                    (
+                                        working[prevIdx]!!.position -
+                                            working[validIndices[pos - 2]]!!.position
+                                        )
+                                        .norm() <= max(0.24, 2.2 * ls)
+                            val oneStepNextJump =
+                                gapNext == 1 &&
+                                    dNext > max(0.28, 2.4 * ls) &&
+                                    pos + 2 < validIndices.size &&
+                                    (
+                                        working[nextIdx]!!.position -
+                                            working[validIndices[pos + 2]]!!.position
+                                        )
+                                        .norm() <= max(0.24, 2.2 * ls)
+                            if (oneStepPrevJump ||
+                                oneStepNextJump ||
+                                (dPrev > hardJump && dNext > hardJump) ||
+                                (
+                                    dSpan <= boundSpan &&
+                                        dChord > boundChord &&
+                                        dPrev > 0.65 * boundChord &&
+                                        dNext > 0.65 * boundChord
+                                    )
+                            ) {
+                                toRemove.add(idx)
+                            }
+                        } else if (prevIdx != null) {
+                            val gap = idx - prevIdx
+                            val dPrev = (cur - working[prevIdx]!!.position).norm()
+                            if (dPrev > max(0.22, 2.2 * ls * gap.toDouble().pow(0.8))) {
+                                toRemove.add(idx)
+                            }
+                        } else if (nextIdx != null) {
+                            val gap = nextIdx - idx
+                            val dNext = (cur - working[nextIdx]!!.position).norm()
+                            if (dNext > max(0.22, 2.2 * ls * gap.toDouble().pow(0.8))) {
+                                toRemove.add(idx)
+                            }
+                        }
+                    }
+                    for (rm in toRemove) working.remove(rm)
+                }
             }
         }
 

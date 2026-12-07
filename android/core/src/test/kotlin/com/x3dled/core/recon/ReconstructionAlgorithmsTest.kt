@@ -288,5 +288,117 @@ class ReconstructionAlgorithmsTest {
         )
     }
 
+    @Test
+    fun rescanMergeNeverDropsBaseMeasuredLedsOrInflatesInterpolatedCount() {
+        // Construct a realistic 60-LED cloud including 34cm branch folds (which previously got
+        // pruned if re-checked) and 18 INTERPOLATED LEDs.
+        val truth =
+            (0 until 60).map { i ->
+                val baseVec = Vec3(0.42 * cos(i * 0.24), 0.42 * sin(i * 0.24), 0.2 + i * 0.025)
+                if (i in 20..22) baseVec + Vec3(0.28, -0.18, 0.05) else baseVec
+            }
+        val missingSet = (10..17).toSet() + (45..54).toSet() // 18 INTERPOLATED -> 42 MEASURED
+        val rawBase =
+            truth.mapIndexed { i, p ->
+                val isMeas = i !in missingSet
+                LedPoint(
+                    index = i,
+                    x = p.x,
+                    y = p.y,
+                    z = p.z,
+                    status = if (isMeas) LedStatus.MEASURED else LedStatus.INTERPOLATED,
+                    confidence = if (isMeas) 0.9 else 0.3,
+                    observationCount = if (isMeas) 12 else 0,
+                    reprojectionErrorPx = 0.4
+                )
+            }
+        val baseCloud = LedCloud(treeId = "base-tree", ledCount = 60, leds = rawBase)
+
+        // Supplement measures 15 overlapping anchors + 10 of the missing LEDs (with 9 real
+        // within ~4cm and 1 wild 1.2m outlier that CloudMerger must filter out).
+        val overlapAnchors = (0 until 40 step 2).filter { it !in missingSet }.take(15).toSet()
+        val rescanTargets = (10..17).toSet() + setOf(46, 48) // 10 missing
+        val wildOutlierIdx = 48
+        val rotZ = Quaternion(0.0, 0.0, sin(PI / 10.0), cos(PI / 10.0))
+        val shift = Vec3(0.6, 0.3, -0.2)
+
+        val suppPts =
+            truth.mapIndexed { i, p ->
+                when (i) {
+                    in overlapAnchors -> {
+                        val tp = rotZ.rotate(p) + shift
+                        LedPoint(
+                            index = i,
+                            x = tp.x,
+                            y = tp.y,
+                            z = tp.z,
+                            status = LedStatus.MEASURED,
+                            confidence = 0.9,
+                            observationCount = 8,
+                            reprojectionErrorPx = 0.5
+                        )
+                    }
+                    in rescanTargets -> {
+                        val delta =
+                            if (i == wildOutlierIdx) {
+                                Vec3(1.2, 0.0, 0.0)
+                            } else {
+                                Vec3(0.02, -0.02, 0.03)
+                            }
+                        val tp = rotZ.rotate(p + delta) + shift
+                        LedPoint(
+                            index = i,
+                            x = tp.x,
+                            y = tp.y,
+                            z = tp.z,
+                            status = LedStatus.MEASURED,
+                            confidence = 0.85,
+                            observationCount = 6,
+                            reprojectionErrorPx = 0.6
+                        )
+                    }
+                    else ->
+                        LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                }
+            }
+        val suppCloud = LedCloud(treeId = "supp-rescan", ledCount = 60, leds = suppPts)
+
+        val merged = CloudMerger.merge(baseCloud, suppCloud).getOrThrow()
+        for (i in 0 until 60) {
+            if (i !in missingSet) {
+                assertEquals(
+                    LedStatus.MEASURED,
+                    merged.mergedCloud.leds[i].status,
+                    "Base MEASURED LED $i was dropped during merge"
+                )
+            }
+        }
+        assertEquals(51, merged.mergedCloud.measuredCount)
+        assertEquals(9, merged.mergedCloud.interpolatedCount)
+        assertEquals(9, merged.newlyMeasuredCount)
+    }
+
+    @Test
+    fun sparseRescanStrandPriorRetainsScatteredMeasuredAnchorsAndTargets() {
+        // 30 scattered measured LEDs across 200 indices (< 10 consecutive pairs, 16-24cm spacing).
+        val measured = HashMap<Int, TriangulatedLed>()
+        for (k in 0 until 30) {
+            val idx = k * 6 + (k % 2) // 0, 7, 12, 19... (< 10 consecutive pairs)
+            measured[idx] =
+                TriangulatedLed(
+                    ledIndex = idx,
+                    position = Vec3(0.4 * cos(k * 0.4), 0.4 * sin(k * 0.4), k * 0.06),
+                    observationCount = 6,
+                    inlierCount = 6,
+                    maxParallaxDeg = 12.0,
+                    reprojectionErrorPx = 0.5,
+                    confidence = 0.85
+                )
+        }
+        val processed = StrandPriorProcessor.process(200, measured, sparseMode = true)
+        val retainedCount = processed.count { it.status == LedStatus.MEASURED }
+        assertEquals(30, retainedCount)
+    }
+
     private fun absSum(vals: List<Double>): Double = kotlin.math.abs(vals.sum() / vals.size)
 }

@@ -47,6 +47,7 @@ object ReconstructionPipeline {
         baIterations: Int = 6,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         blobExtractor: FrameBlobExtractor? = null,
+        sparseRescanMode: Boolean = false,
         onProgress: (ReconstructionStage, Float) -> Unit = { _, _ -> }
     ): ReconstructionResult {
         onProgress(ReconstructionStage.SYNC_CALIBRATION, 0.05f)
@@ -99,7 +100,12 @@ object ReconstructionPipeline {
             )
 
         onProgress(ReconstructionStage.STRAND_PRIOR, 0.85f)
-        val pass1Strand = StrandPriorProcessor.process(session.ledCount, baResult.refinedPoints)
+        val pass1Strand =
+            StrandPriorProcessor.process(
+                session.ledCount,
+                baResult.refinedPoints,
+                sparseMode = sparseRescanMode
+            )
         val pass1CleanMap =
             baResult.refinedPoints.filterKeys { idx ->
                 pass1Strand.getOrNull(idx)?.status == com.x3dled.core.model.LedStatus.MEASURED
@@ -128,7 +134,12 @@ object ReconstructionPipeline {
                 workingMeasured[ledIdx] = retri
             }
         }
-        var workingStrand = StrandPriorProcessor.process(session.ledCount, workingMeasured)
+        var workingStrand =
+            StrandPriorProcessor.process(
+                session.ledCount,
+                workingMeasured,
+                sparseMode = sparseRescanMode
+            )
         var workingCleanMap =
             HashMap(
                 workingMeasured.filterKeys { idx ->
@@ -152,7 +163,12 @@ object ReconstructionPipeline {
                 )
             if (guidedRecovered.isEmpty()) return@repeat
             workingCleanMap.putAll(guidedRecovered)
-            workingStrand = StrandPriorProcessor.process(session.ledCount, workingCleanMap)
+            workingStrand =
+                StrandPriorProcessor.process(
+                    session.ledCount,
+                    workingCleanMap,
+                    sparseMode = sparseRescanMode
+                )
             workingCleanMap =
                 HashMap(
                     workingCleanMap.filterKeys { idx ->
