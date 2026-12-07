@@ -1,0 +1,31 @@
+[project]
+name = "x-3d-led-sim"
+version = "0.1.0"
+description = "Synthetic 3D Christmas tree LED recording simulator, mock WLED server, and algorithm evaluation toolkit for x-3d-led"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.10",
+    "matplotlib>=3.9",
+    "numpy>=2.1",
+    "opencv-python-headless>=4.10",
+    "pillow>=10.4",
+    "scipy>=1.14",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["sim/tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

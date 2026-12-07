@@ -221,3 +221,28 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ==============================================================================
+# Android / Gradle / Kotlin
+# ==============================================================================
+*.iml
+.gradle/
+**/build/
+local.properties
+.cxx/
+captures/
+.externalNativeBuild/
+.navigation/
+output.json
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+android/local.properties
+
+# Simulator generated datasets & artifacts
+sim/output/
+sim/datasets/
