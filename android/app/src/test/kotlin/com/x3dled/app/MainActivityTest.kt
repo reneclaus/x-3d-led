@@ -30,7 +30,7 @@ class MainActivityTest {
         composeRule.onNodeWithText("3D Tree Scan").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_play").performClick()
-        composeRule.onNodeWithText("Play Screen").assertIsDisplayed()
+        composeRule.onNodeWithText("3D Animations").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_trees").performClick()
         composeRule.onNodeWithText("Tree Profiles").assertIsDisplayed()

@@ -2,6 +2,7 @@ package com.x3dled.app.di
 
 import android.content.Context
 import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.wled.NsdWledDiscovery
 import com.x3dled.app.wled.WledDiscoveryService
 import com.x3dled.app.wled.WledRepository
@@ -13,4 +14,11 @@ open class AppContainer(val appContext: Context) {
     open val wledRepository: WledRepository by lazy { WledRepository() }
     open val wledDiscoveryService: WledDiscoveryService by lazy { NsdWledDiscovery(appContext) }
     open val treeProfileStore: TreeProfileStore by lazy { TreeProfileStore(appContext) }
+    open val playbackController: PlaybackController by lazy {
+        PlaybackController(
+            appContext = appContext,
+            treeProfileStore = treeProfileStore,
+            wledRepository = wledRepository
+        )
+    }
 }

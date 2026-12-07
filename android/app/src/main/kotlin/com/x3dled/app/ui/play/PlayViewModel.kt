@@ -1,0 +1,85 @@
+package com.x3dled.app.ui.play
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.x3dled.app.data.TreeProfile
+import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.playback.PlaybackController
+import com.x3dled.app.playback.PlaybackState
+import com.x3dled.app.wled.ConnectionState
+import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.anim.ColorPalette
+import com.x3dled.core.anim.LedAnimation
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+
+data class PlayUiState(
+    val activeProfile: TreeProfile,
+    val connectionState: ConnectionState,
+    val playback: PlaybackState,
+    val animations: List<LedAnimation> = AnimationRegistry.all,
+    val palettes: List<ColorPalette> = ColorPalette.ALL
+)
+
+/**
+ * ViewModel exposing live 3D animation preview, parameter sliders, palette selection, and
+ * Play/Pause/Stop streaming controls.
+ */
+class PlayViewModel(
+    treeProfileStore: TreeProfileStore,
+    wledRepository: WledRepository,
+    private val playbackController: PlaybackController
+) : ViewModel() {
+    val uiState: StateFlow<PlayUiState> =
+        combine(
+            treeProfileStore.activeProfile,
+            wledRepository.connectionState,
+            playbackController.state
+        ) { profile, conn, pb ->
+            PlayUiState(
+                activeProfile = profile,
+                connectionState = conn,
+                playback = pb
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue =
+            PlayUiState(
+                activeProfile = treeProfileStore.activeProfile.value,
+                connectionState = wledRepository.connectionState.value,
+                playback = playbackController.state.value
+            )
+        )
+
+    fun selectAnimation(animationId: String) {
+        playbackController.selectAnimation(animationId)
+    }
+
+    fun selectPalette(paletteId: String) {
+        playbackController.updateParams { it.copy(paletteId = paletteId) }
+    }
+
+    fun setBrightness(brightness: Float) {
+        playbackController.updateParams { it.copy(brightness = brightness.coerceIn(0f, 1f)) }
+    }
+
+    fun setSpeed(speed: Float) {
+        playbackController.updateParams { it.copy(speed = speed.coerceIn(0.1f, 3.0f)) }
+    }
+
+    fun setScale(scale: Float) {
+        playbackController.updateParams { it.copy(scale = scale.coerceIn(0.3f, 3.0f)) }
+    }
+
+    fun togglePlayPause() {
+        playbackController.togglePlayPause()
+    }
+
+    fun stop() {
+        playbackController.stop()
+    }
+}

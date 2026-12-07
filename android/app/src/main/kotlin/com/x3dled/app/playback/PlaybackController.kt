@@ -1,0 +1,197 @@
+package com.x3dled.app.playback
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.wled.ConnectionState
+import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.anim.AnimationParams
+import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.model.RgbBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PlaybackState(
+    val isPlaying: Boolean = false,
+    val selectedAnimationId: String = AnimationRegistry.all.first().id,
+    val params: AnimationParams = AnimationParams(),
+    val measuredFps: Double = 0.0,
+    val isStreamingToWled: Boolean = false,
+    val wledTargetName: String? = null,
+    val latestRgb: ByteArray? = null,
+    val frameSequence: Long = 0L
+)
+
+/**
+ * Coordinates 60 FPS 3D animation evaluation, live UI preview updates, optional WLED DDP
+ * transmission, and [AnimationPlaybackService] foreground persistence.
+ */
+class PlaybackController(
+    private val appContext: Context,
+    private val treeProfileStore: TreeProfileStore,
+    private val wledRepository: WledRepository,
+    private val startServiceHook: (Context, Intent) -> Unit = { ctx, intent ->
+        runCatching { ContextCompat.startForegroundService(ctx, intent) }
+    },
+    private val stopServiceHook: (Context, Intent) -> Unit = { ctx, intent ->
+        runCatching { ctx.stopService(intent) }
+    },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+) {
+    private val _state = MutableStateFlow(PlaybackState())
+    val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private var renderJob: Job? = null
+    private var simTimeSec: Double = 0.0
+
+    init {
+        renderSingleFrame()
+    }
+
+    fun selectAnimation(animationId: String) {
+        _state.update { it.copy(selectedAnimationId = animationId) }
+        renderSingleFrame()
+    }
+
+    fun updateParams(transform: (AnimationParams) -> AnimationParams) {
+        _state.update { it.copy(params = transform(it.params)) }
+        if (!_state.value.isPlaying) {
+            renderSingleFrame()
+        }
+    }
+
+    fun togglePlayPause() {
+        if (_state.value.isPlaying) pause() else play()
+    }
+
+    fun play() {
+        if (_state.value.isPlaying && renderJob?.isActive == true) return
+        val conn = wledRepository.connectionState.value as? ConnectionState.Connected
+        if (conn != null) {
+            startServiceHook(appContext, AnimationPlaybackService.startIntent(appContext))
+        }
+        startRenderLoop()
+    }
+
+    fun pause() {
+        renderJob?.cancel()
+        renderJob = null
+        val conn = wledRepository.connectionState.value as? ConnectionState.Connected
+        if (conn != null) {
+            startServiceHook(appContext, AnimationPlaybackService.pauseIntent(appContext))
+        }
+        _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
+    }
+
+    fun stop() {
+        renderJob?.cancel()
+        renderJob = null
+        simTimeSec = 0.0
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                measuredFps = 0.0,
+                isStreamingToWled = false,
+                wledTargetName = null
+            )
+        }
+        renderSingleFrame()
+        scope.launch(Dispatchers.IO) {
+            wledRepository.currentClient()?.releaseLiveOverride()
+        }
+        stopServiceHook(appContext, AnimationPlaybackService.stopIntent(appContext))
+    }
+
+    /**
+     * Releases WLED live override (`lor=0`) cleanly when the foreground service is torn down.
+     */
+    fun releaseWledSync() {
+        scope.launch(Dispatchers.IO) {
+            wledRepository.currentClient()?.releaseLiveOverride()
+        }
+    }
+
+    fun renderSingleFrame() {
+        val cloud = treeProfileStore.activeProfile.value.cloud
+        val anim = AnimationRegistry.byId(_state.value.selectedAnimationId)
+        val params = _state.value.params
+        val buf = RgbBuffer(cloud.ledCount)
+        anim.render(cloud, simTimeSec, params, buf)
+        _state.update { prev ->
+            prev.copy(
+                latestRgb = buf.bytes.copyOf(),
+                frameSequence = prev.frameSequence + 1L
+            )
+        }
+    }
+
+    private fun startRenderLoop() {
+        renderJob?.cancel()
+        renderJob =
+            scope.launch(Dispatchers.Default) {
+                val connState = wledRepository.connectionState.value
+                val client = wledRepository.currentClient()
+                if (client != null && connState is ConnectionState.Connected) {
+                    client.setState(on = true, liveOverride = 1)
+                }
+
+                var rgbBuffer = RgbBuffer(treeProfileStore.activeProfile.value.cloud.ledCount)
+                var lastTickNs = System.nanoTime()
+                var emaFps = 60.0
+
+                _state.update {
+                    it.copy(
+                        isPlaying = true,
+                        isStreamingToWled = client != null,
+                        wledTargetName = (connState as? ConnectionState.Connected)?.device?.name
+                    )
+                }
+
+                while (isActive) {
+                    val nowNs = System.nanoTime()
+                    val dtSec = ((nowNs - lastTickNs) / 1_000_000_000.0).coerceIn(0.001, 0.1)
+                    lastTickNs = nowNs
+                    simTimeSec += dtSec
+                    val instFps = 1.0 / dtSec
+                    emaFps = 0.9 * emaFps + 0.1 * instFps
+
+                    val cloud = treeProfileStore.activeProfile.value.cloud
+                    if (rgbBuffer.ledCount != cloud.ledCount) {
+                        rgbBuffer = RgbBuffer(cloud.ledCount)
+                    }
+                    val curState = _state.value
+                    val anim = AnimationRegistry.byId(curState.selectedAnimationId)
+                    anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
+
+                    val liveClient = wledRepository.currentClient()
+                    val liveConn =
+                        wledRepository.connectionState.value as? ConnectionState.Connected
+                    if (liveClient != null) {
+                        liveClient.sendFrame(rgbBuffer)
+                    }
+
+                    _state.update { prev ->
+                        prev.copy(
+                            isPlaying = true,
+                            measuredFps = emaFps,
+                            isStreamingToWled = liveClient != null,
+                            wledTargetName = liveConn?.device?.name,
+                            latestRgb = rgbBuffer.bytes.copyOf(),
+                            frameSequence = prev.frameSequence + 1L
+                        )
+                    }
+                    delay(16L)
+                }
+            }
+    }
+}

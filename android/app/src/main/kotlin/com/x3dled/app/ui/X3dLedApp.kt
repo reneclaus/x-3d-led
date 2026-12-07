@@ -1,7 +1,5 @@
 package com.x3dled.app.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -9,14 +7,12 @@ import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +28,8 @@ import com.x3dled.app.X3dLedApplication
 import com.x3dled.app.di.AppContainer
 import com.x3dled.app.ui.connect.ConnectScreen
 import com.x3dled.app.ui.connect.ConnectViewModel
+import com.x3dled.app.ui.play.PlayScreen
+import com.x3dled.app.ui.play.PlayViewModel
 import com.x3dled.app.ui.scan.ScanScreen
 import com.x3dled.app.ui.scan.ScanViewModel
 import com.x3dled.app.ui.trees.TreesScreen
@@ -113,7 +111,15 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                 )
             }
             composable(AppTab.Play.route) {
-                PlaceholderScreen(title = "Play Screen")
+                val vm: PlayViewModel =
+                    viewModel(key = "play") {
+                        PlayViewModel(
+                            treeProfileStore = container.treeProfileStore,
+                            wledRepository = container.wledRepository,
+                            playbackController = container.playbackController
+                        )
+                    }
+                PlayScreen(viewModel = vm)
             }
             composable(AppTab.Trees.route) {
                 val vm: TreesViewModel =
@@ -123,18 +129,5 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                 TreesScreen(viewModel = vm)
             }
         }
-    }
-}
-
-@Composable
-private fun PlaceholderScreen(title: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall
-        )
     }
 }

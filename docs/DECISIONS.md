@@ -96,3 +96,17 @@ This document records architectural and minor design decisions made during imple
 - **Options Considered**: Room SQLite database vs per-profile JSON files in `filesDir/trees/` (`TreeProfileStore`), and fixed compass UI vs centroid-relative 24-bin azimuth ring.
 - **Decision**: Per-profile JSON persistence in `filesDir/trees/` (plus immutable built-in 500-LED Demo Tree) and centroid-relative 24-bin 360° coverage ring in `ScanOrchestrator` / `ScanPreviewCard`.
 - **Rationale**: Human-readable JSON aligns directly with export/debugging workflows, and running centroid azimuth bins work from any starting walking angle around the tree.
+
+---
+
+## 5. 3D Animation Engine & Foreground Playback Decisions (Phase 6 Minor Decisions)
+
+### 5.1 Deterministic Spatial Animation Interface & Preallocated `RgbBuffer`
+- **Options Considered**: Stateful particle arrays mutated per delta-time vs pure functional `render(cloud, timeSec, params, outBuffer)` evaluation + preallocated `RgbBuffer` (`sim/fps` agnostic).
+- **Decision**: Stateless deterministic `render(cloud, timeSec, params, outBuffer)` across all 8 spatial effects (`RainbowPlane`, `HelixSpiral`, `ExpandingSpheres`, `VolumetricPlasma`, `SnowfallTwinkle`, `VolumetricFire`, `RadarSweep`, `Fireworks3D`) with allocation-free 3D Perlin/simplex noise (`SimplexNoise3D`) and 7 curated palettes (`ColorPalette`).
+- **Rationale**: Scrubbing or pausing/resuming at any `timeSec` produces identical bit-for-bit output across `:core` JVM tests and Android playback, while avoiding heap allocations keeps 500-LED frame evaluation well under 2 ms.
+
+### 5.2 Shared `PlaybackController` + API 35 `specialUse` Foreground Service
+- **Options Considered**: Putting the render loop exclusively inside `AnimationPlaybackService` (requiring service binding even for disconnected Demo Tree previews) vs owning the render loop in a shared `PlaybackController` bridged to `AnimationPlaybackService` when WLED streaming is active.
+- **Decision**: `PlaybackController` owns `StateFlow<PlaybackState>` and the 60 FPS render loop; `AnimationPlaybackService` (`foregroundServiceType="specialUse"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`) keeps the process alive with a persistent Play/Pause/Stop notification while streaming to WLED and releases WLED live override (`lor=0`) on Stop/Destroy.
+- **Rationale**: Disconnected preview works instantaneously without foreground notification clutter, while real WLED Wi-Fi streaming survives screen lock cleanly on Android 14/15.

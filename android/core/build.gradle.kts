@@ -33,3 +33,9 @@ tasks.register<JavaExec>("runReconstruct") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.x3dled.core.cli.ReconstructMain")
 }
+
+tasks.register<JavaExec>("runAnimSmoke") {
+    group = "application"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.x3dled.core.cli.AnimSmokeMain")
+}
