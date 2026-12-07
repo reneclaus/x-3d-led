@@ -1,6 +1,7 @@
 package com.x3dled.app.scan
 
 import android.content.Context
+import android.util.Log
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CodecConfig
@@ -19,6 +20,7 @@ import com.x3dled.core.scan.SparseEccCodec
 import java.util.Collections
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,6 +80,13 @@ class ScanOrchestrator(
     private var centerAccumX = 0.0
     private var centerAccumY = 0.0
 
+    @Volatile
+    private var sessionStartMonoNs: Long = System.nanoTime()
+
+    private var firstFrameReady = CompletableDeferred<Unit>()
+
+    val sessionStartMonoNsProvider: () -> Long = { sessionStartMonoNs }
+
     fun startLiveScan(source: FramePoseSource, recordRawSession: Boolean) {
         resetSession(
             isReplay = false,
@@ -89,13 +98,16 @@ class ScanOrchestrator(
             it.copy(
                 isScanning = true,
                 isReplayMode = false,
-                statusMessage = "Sending calibration preamble & waiting for frames…"
+                statusMessage = "Starting ARCore camera…"
             )
         }
+        Log.i(TAG, "Starting live ARCore scan (ledCount=$configuredLedCount)")
         launchCaptureLoop(source)
         launchWledPatternLoop(configuredLedCount)
         scope.launch {
             runCatching { source.start() }.onFailure { err ->
+                Log.e(TAG, "Camera source failed to start: ${err.message}", err)
+                firstFrameReady.cancel()
                 _diagnostics.update {
                     it.copy(
                         isScanning = false,
@@ -185,6 +197,8 @@ class ScanOrchestrator(
         isDemoSession = isReplay
         if (!isReplay) demoBundle = null
         configuredLedCount = ledCount.coerceIn(1, 1024)
+        sessionStartMonoNs = System.nanoTime()
+        firstFrameReady = CompletableDeferred()
         capturedIntrinsics = null
         capturedFrames.clear()
         framesByPath.clear()
@@ -211,6 +225,13 @@ class ScanOrchestrator(
                 var lastTsMs = -1.0
                 var emaFps = 0.0
                 source.frames.collect { frame ->
+                    if (!firstFrameReady.isCompleted) {
+                        firstFrameReady.complete(Unit)
+                        Log.i(
+                            TAG,
+                            "First frame received: ${frame.image.width}x${frame.image.height}"
+                        )
+                    }
                     if (capturedIntrinsics == null) {
                         capturedIntrinsics = frame.intrinsics
                     }
@@ -259,6 +280,10 @@ class ScanOrchestrator(
                     )
 
                     _diagnostics.update { prev ->
+                        val updatePreviewFrame =
+                            prev.latestFrame == null ||
+                                frame.image.width < 480 ||
+                                n % 2 == 0
                         prev.copy(
                             isScanning = true,
                             frameCount = n,
@@ -267,7 +292,7 @@ class ScanOrchestrator(
                             coverageFraction = covFrac,
                             coverageBins = visitedBins.toList(),
                             trackingHealth = frame.trackingHealth,
-                            latestFrame = frame.image,
+                            latestFrame = if (updatePreviewFrame) frame.image else prev.latestFrame,
                             latestBlobs = blobs,
                             statusMessage =
                             "${frame.trackingHealth.label} • ${(covFrac * 100).toInt()}% 360°"
@@ -285,14 +310,15 @@ class ScanOrchestrator(
         wledDriverJob =
             scope.launch(Dispatchers.IO) {
                 val client = wledRepository.currentClient() ?: return@launch
+                runCatching { firstFrameReady.await() }.getOrElse { return@launch }
+                Log.i(TAG, "Starting WLED calibration preamble ($ledCount LEDs)")
                 val rgbBuffer = RgbBuffer(ledCount)
                 val codec = CodecConfig()
-                val tStartNs = System.nanoTime()
 
                 // 1. Calibration preamble
                 for (slot in 0 until codec.calibrationSlotCount) {
                     if (!isActive) return@launch
-                    val tMs = (System.nanoTime() - tStartNs) / 1_000_000.0
+                    val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
                     SparseEccCodec.renderCalibrationPattern(slotIndex = slot, outBuffer = rgbBuffer)
                     client.sendFrame(rgbBuffer)
                     emittedEvents.add(
@@ -313,7 +339,7 @@ class ScanOrchestrator(
                     val groupIdx = cycleIdx % codec.groupCount
                     for (slotInCycle in 0 until codec.codeLength) {
                         if (!isActive) return@launch
-                        val tMs = (System.nanoTime() - tStartNs) / 1_000_000.0
+                        val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
                         SparseEccCodec.renderEncodingPattern(
                             slotInCycle = slotInCycle,
                             activeGroup = groupIdx,
@@ -363,5 +389,9 @@ class ScanOrchestrator(
         var sum = 0L
         for (b in frame.luma) sum += (b.toInt() and 0xFF)
         return sum.toDouble() / frame.luma.size.coerceAtLeast(1)
+    }
+
+    companion object {
+        private const val TAG: String = "ScanOrchestrator"
     }
 }

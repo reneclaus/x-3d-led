@@ -73,7 +73,13 @@ class ScanViewModel(
                 isReconstructing = false
             )
         }
-        val source = sourceOverride ?: ArCoreFramePoseSource(appContext, viewModelScope)
+        val source =
+            sourceOverride
+                ?: ArCoreFramePoseSource(
+                    context = appContext,
+                    scope = viewModelScope,
+                    sessionStartMonoNsProvider = orchestrator.sessionStartMonoNsProvider
+                )
         orchestrator.startLiveScan(
             source = source,
             recordRawSession = internalState.value.recordRawSession
