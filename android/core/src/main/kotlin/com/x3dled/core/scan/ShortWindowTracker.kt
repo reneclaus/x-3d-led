@@ -64,7 +64,8 @@ object ShortWindowTracker {
         val groupIndex: Int,
         val orderedFrames: List<SlotFrame>,
         val blobsByFrame: Map<Int, List<DetectedBlob>>,
-        val blankFrame: ScanFrameMeta?
+        val blankFrame: ScanFrameMeta?,
+        val cycleLeds: IntArray? = null
     )
 
     data class ExtractionResult(val observations: List<LedObservation>, val cycles: List<CycleData>)
@@ -74,13 +75,15 @@ object ShortWindowTracker {
         syncDelayMs: Double,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         approxTreeDepthMeters: Double = 2.15,
-        fastLiveMode: Boolean = false
+        fastLiveMode: Boolean = false,
+        blobExtractor: FrameBlobExtractor? = null
     ): List<LedObservation> = extractWithCache(
         session = session,
         syncDelayMs = syncDelayMs,
         frameLoader = frameLoader,
         approxTreeDepthMeters = approxTreeDepthMeters,
-        fastLiveMode = fastLiveMode
+        fastLiveMode = fastLiveMode,
+        blobExtractor = blobExtractor
     ).observations
 
     fun extractWithCache(
@@ -89,7 +92,8 @@ object ShortWindowTracker {
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         approxTreeDepthMeters: Double = 2.15,
         onCycleProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
-        fastLiveMode: Boolean = false
+        fastLiveMode: Boolean = false,
+        blobExtractor: FrameBlobExtractor? = null
     ): ExtractionResult {
         val encodingEvents =
             session.wledEvents
@@ -129,9 +133,14 @@ object ShortWindowTracker {
         var completedCycles = 0
         val allObservations = ArrayList<LedObservation>()
         val cycles = ArrayList<CycleData>(totalCycles)
+        val nPixels = session.intrinsics.width * session.intrinsics.height
+        val scratchBg = if (blobExtractor == null) FloatArray(nPixels) else null
+        val scratchFg = if (blobExtractor == null) FloatArray(nPixels) else null
+        val scratchSmooth = if (blobExtractor == null) FloatArray(nPixels) else null
 
         for ((cycleIdx, cycleFrames) in byCycle) {
             val groupIdx = cycleFrames.first().groupIndex
+            val cycleLeds = session.cycleLedMap[cycleIdx]?.takeIf { it.isNotEmpty() }?.toIntArray()
             val framesBySlot = cycleFrames.groupBy { it.slotInCycle }
 
             val selectedBySlot = HashMap<Int, List<SlotFrame>>()
@@ -161,20 +170,40 @@ object ShortWindowTracker {
                 val img = frameLoader(sf.frameMeta) ?: continue
                 loadedImages[sf.frameMeta.frameIndex] = img
                 if (sf.slotInCycle != 0) {
-                    val warpedBg =
-                        if (blankImage != null && blankSlotFrame != null) {
-                            warpBackground(
-                                blankImage = blankImage,
-                                blankPose = blankSlotFrame.frameMeta.pose,
-                                targetPose = sf.frameMeta.pose,
+                    blobsByFrame[sf.frameMeta.frameIndex] =
+                        if (blobExtractor != null) {
+                            blobExtractor.detect(
+                                frame = img,
+                                pose = sf.frameMeta.pose,
+                                blankFrame = blankImage,
+                                blankPose = blankSlotFrame?.frameMeta?.pose,
                                 intrinsics = session.intrinsics,
-                                depthMeters = approxTreeDepthMeters
+                                depthMeters = approxTreeDepthMeters,
+                                minPeakAboveBg = 20.0,
+                                maxBlobs = 280
                             )
                         } else {
-                            null
+                            val warpedBg =
+                                if (blankImage != null && blankSlotFrame != null) {
+                                    warpBackground(
+                                        blankImage = blankImage,
+                                        blankPose = blankSlotFrame.frameMeta.pose,
+                                        targetPose = sf.frameMeta.pose,
+                                        intrinsics = session.intrinsics,
+                                        depthMeters = approxTreeDepthMeters,
+                                        outBuf = scratchBg
+                                    )
+                                } else {
+                                    null
+                                }
+                            BlobDetector.detect(
+                                frame = img,
+                                background = warpedBg,
+                                minPeakAboveBg = 20.0,
+                                fgBuf = scratchFg,
+                                smoothBuf = scratchSmooth
+                            )
                         }
-                    blobsByFrame[sf.frameMeta.frameIndex] =
-                        BlobDetector.detect(img, background = warpedBg, minPeakAboveBg = 20.0)
                 }
             }
 
@@ -184,7 +213,8 @@ object ShortWindowTracker {
                     groupIndex = groupIdx,
                     orderedFrames = orderedFrames,
                     blobsByFrame = blobsByFrame,
-                    blankFrame = blankSlotFrame?.frameMeta
+                    blankFrame = blankSlotFrame?.frameMeta,
+                    cycleLeds = cycleLeds
                 )
             )
 
@@ -201,7 +231,8 @@ object ShortWindowTracker {
                     groupCount = groupCount,
                     codeLength = codeLength,
                     approxDepthMeters = approxTreeDepthMeters,
-                    fastLiveMode = fastLiveMode
+                    fastLiveMode = fastLiveMode,
+                    cycleLeds = cycleLeds
                 )
             allObservations.addAll(cycleObs)
             completedCycles++
@@ -223,7 +254,8 @@ object ShortWindowTracker {
         groupCount: Int,
         codeLength: Int,
         approxDepthMeters: Double,
-        fastLiveMode: Boolean = false
+        fastLiveMode: Boolean = false,
+        cycleLeds: IntArray? = null
     ): List<LedObservation> {
         val decodedObs = ArrayList<LedObservation>()
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
@@ -281,7 +313,8 @@ object ShortWindowTracker {
                         groupIndex = groupIndex,
                         groupCount = groupCount,
                         codeLength = codeLength,
-                        approxDepthMeters = approxDepthMeters
+                        approxDepthMeters = approxDepthMeters,
+                        cycleLeds = cycleLeds
                     )
                 if (cand != null) {
                     for (obs in cand.observations) {
@@ -329,7 +362,8 @@ object ShortWindowTracker {
                         groupIndex = groupIndex,
                         groupCount = groupCount,
                         codeLength = codeLength,
-                        approxDepthMeters = approxDepthMeters
+                        approxDepthMeters = approxDepthMeters,
+                        cycleLeds = cycleLeds
                     )
                 if (cand != null) {
                     for (obs in cand.observations) {
@@ -386,7 +420,8 @@ object ShortWindowTracker {
                             groupCount = groupCount,
                             codeLength = codeLength,
                             approxDepthMeters = approxDepthMeters,
-                            minSlotDelta = 4
+                            minSlotDelta = 4,
+                            cycleLeds = cycleLeds
                         )
                     if (cand != null) {
                         for (obs in cand.observations) {
@@ -432,7 +467,8 @@ object ShortWindowTracker {
         groupCount: Int,
         codeLength: Int,
         approxDepthMeters: Double,
-        minSlotDelta: Int = 6
+        minSlotDelta: Int = 6,
+        cycleLeds: IntArray? = null
     ): CandidateDecode? {
         val seedRay = seedFrame.frameMeta.pose.backProjectRay(seedBlob.u, seedBlob.v, intrinsics)
         val hypotheses = ArrayList<Vec3>()
@@ -482,7 +518,8 @@ object ShortWindowTracker {
                     groupCount = groupCount,
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
-                    matchRadiusPx = 6.0
+                    matchRadiusPx = 6.0,
+                    cycleLeds = cycleLeds
                 )
             if (dec != null && isBetterCandidate(dec, best)) {
                 best = dec
@@ -511,7 +548,8 @@ object ShortWindowTracker {
                     groupCount = groupCount,
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
-                    matchRadiusPx = 5.5
+                    matchRadiusPx = 5.5,
+                    cycleLeds = cycleLeds
                 )
             if (dec != null &&
                 dec.hammingDist == 0 &&
@@ -552,7 +590,8 @@ object ShortWindowTracker {
         groupCount: Int,
         codeLength: Int,
         approxDepthMeters: Double,
-        matchRadiusPx: Double
+        matchRadiusPx: Double,
+        cycleLeds: IntArray? = null
     ): CandidateDecode? {
         val samples = ArrayList<TrackSample>(orderedFrames.size)
         for (sf in orderedFrames) {
@@ -676,7 +715,12 @@ object ShortWindowTracker {
         if (erasureCount > 2) return null
         val dec = SparseEccCodec.decode13x8(receivedWord, erasureMask)
         val localIdx = dec.localIndex ?: return null
-        val ledIndex = localIdx * groupCount + groupIndex
+        val ledIndex =
+            if (cycleLeds != null) {
+                if (localIdx in cycleLeds.indices) cycleLeds[localIdx] else return null
+            } else {
+                localIdx * groupCount + groupIndex
+            }
         if (ledIndex !in 0 until ledCount) return null
 
         val meanOn = if (onCount > 0) onSum / onCount else anchorPeak
@@ -693,12 +737,16 @@ object ShortWindowTracker {
         for (sample in samples) {
             if (sample.slotInCycle == 0) continue
             val expectedOn =
-                SparseEccCodec.ledSlotState(
-                    ledIndex,
-                    sample.slotInCycle,
-                    groupIndex,
-                    groupCount
-                )
+                if (cycleLeds != null) {
+                    SparseEccCodec.localSlotState(localIdx, sample.slotInCycle)
+                } else {
+                    SparseEccCodec.ledSlotState(
+                        ledIndex,
+                        sample.slotInCycle,
+                        groupIndex,
+                        groupCount
+                    )
+                }
             if (!expectedOn) {
                 val offBlob = sample.matchedBlob
                 if (offBlob != null &&
@@ -868,11 +916,13 @@ object ShortWindowTracker {
         blankPose: CameraPose,
         targetPose: CameraPose,
         intrinsics: CameraIntrinsics,
-        depthMeters: Double
+        depthMeters: Double,
+        outBuf: FloatArray? = null
     ): FloatArray {
         val w = intrinsics.width
         val h = intrinsics.height
-        val out = FloatArray(w * h)
+        val out = if (outBuf != null && outBuf.size >= w * h) outBuf else FloatArray(w * h)
+        if (outBuf != null) out.fill(0f, 0, w * h)
         val rTarget = targetPose.orientation().toRotationMatrix()
         val rBlank = blankPose.orientation().toRotationMatrix()
         val r00 = rBlank[0] * rTarget[0] + rBlank[3] * rTarget[3] + rBlank[6] * rTarget[6]

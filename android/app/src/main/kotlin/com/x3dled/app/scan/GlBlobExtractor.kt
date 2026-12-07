@@ -1,0 +1,648 @@
+package com.x3dled.app.scan
+
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES20
+import android.opengl.GLES30
+import android.opengl.GLES31
+import android.util.Log
+import com.x3dled.core.model.CameraIntrinsics
+import com.x3dled.core.model.CameraPose
+import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.scan.DetectedBlob
+import com.x3dled.core.scan.FrameBlobExtractor
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * Pure-Kotlin OpenGL ES 3.1 compute-shader implementation of [FrameBlobExtractor].
+ * Runs background warping/subtraction, 3x3 smoothing, 3x3 NMS, and 5x5 centroiding on GPU,
+ * reading back only the compact (~2 KB) detected blob SSBO list.
+ */
+class GlBlobExtractor private constructor(
+    private val executor: ExecutorService,
+    private val display: EGLDisplay,
+    private val context: EGLContext,
+    private val surface: EGLSurface,
+    private val warpProgram: Int,
+    private val nmsProgram: Int,
+    private val currTexId: Int,
+    private val blankTexId: Int,
+    private val fgTexId: Int,
+    private val ssboId: Int
+) : FrameBlobExtractor,
+    AutoCloseable {
+    private var texWidth = 0
+    private var texHeight = 0
+    private var lastBlankRef: ByteArray? = null
+    private var pixelUploadBuf: ByteBuffer? = null
+    private val zeroCountBuf =
+        ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
+            putInt(0)
+            rewind()
+        }
+
+    @Volatile
+    private var closed = false
+
+    override fun detect(
+        frame: GrayscaleFrame,
+        pose: CameraPose,
+        blankFrame: GrayscaleFrame?,
+        blankPose: CameraPose?,
+        intrinsics: CameraIntrinsics,
+        depthMeters: Double,
+        minPeakAboveBg: Double,
+        maxBlobs: Int
+    ): List<DetectedBlob> {
+        if (closed || frame.width < 8 || frame.height < 8) return emptyList()
+        return executor.submit(
+            Callable {
+                detectOnGlThread(
+                    frame = frame,
+                    pose = pose,
+                    blankFrame = blankFrame,
+                    blankPose = blankPose,
+                    intrinsics = intrinsics,
+                    depthMeters = depthMeters,
+                    minPeakAboveBg = minPeakAboveBg,
+                    maxBlobs = maxBlobs
+                )
+            }
+        ).get()
+    }
+
+    private fun detectOnGlThread(
+        frame: GrayscaleFrame,
+        pose: CameraPose,
+        blankFrame: GrayscaleFrame?,
+        blankPose: CameraPose?,
+        intrinsics: CameraIntrinsics,
+        depthMeters: Double,
+        minPeakAboveBg: Double,
+        maxBlobs: Int
+    ): List<DetectedBlob> {
+        if (closed) return emptyList()
+        val w = frame.width
+        val h = frame.height
+        ensureTexturesAllocated(w, h)
+
+        val uploadBuf = ensureUploadBuffer(w * h)
+        GLES31.glPixelStorei(GLES31.GL_UNPACK_ALIGNMENT, 1)
+
+        uploadBuf.clear()
+        uploadBuf.put(frame.luma, 0, w * h)
+        uploadBuf.flip()
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, currTexId)
+        GLES31.glTexSubImage2D(
+            GLES31.GL_TEXTURE_2D,
+            0,
+            0,
+            0,
+            w,
+            h,
+            GLES30.GL_RED,
+            GLES31.GL_UNSIGNED_BYTE,
+            uploadBuf
+        )
+
+        val hasBlank = blankFrame != null &&
+            blankPose != null &&
+            blankFrame.width == w &&
+            blankFrame.height == h
+        if (hasBlank && lastBlankRef !== blankFrame!!.luma) {
+            uploadBuf.clear()
+            uploadBuf.put(blankFrame.luma, 0, w * h)
+            uploadBuf.flip()
+            GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, blankTexId)
+            GLES31.glTexSubImage2D(
+                GLES31.GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                w,
+                h,
+                GLES30.GL_RED,
+                GLES31.GL_UNSIGNED_BYTE,
+                uploadBuf
+            )
+            lastBlankRef = blankFrame.luma
+        }
+
+        // Pass 1: warpBlank + subtraction -> fgTexId (R32F)
+        GLES31.glUseProgram(warpProgram)
+        GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, currTexId)
+        GLES31.glUniform1i(GLES31.glGetUniformLocation(warpProgram, "uCurrTex"), 0)
+        GLES31.glActiveTexture(GLES31.GL_TEXTURE1)
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, blankTexId)
+        GLES31.glUniform1i(GLES31.glGetUniformLocation(warpProgram, "uBlankTex"), 1)
+        GLES31.glBindImageTexture(0, fgTexId, 0, false, 0, GLES31.GL_WRITE_ONLY, GLES30.GL_R32F)
+
+        GLES31.glUniform2i(GLES31.glGetUniformLocation(warpProgram, "uSize"), w, h)
+        GLES31.glUniform1i(
+            GLES31.glGetUniformLocation(warpProgram, "uHasBlank"),
+            if (hasBlank) 1 else 0
+        )
+        GLES31.glUniform4f(
+            GLES31.glGetUniformLocation(warpProgram, "uIntr"),
+            intrinsics.fx.toFloat(),
+            intrinsics.fy.toFloat(),
+            intrinsics.cx.toFloat(),
+            intrinsics.cy.toFloat()
+        )
+        GLES31.glUniform2f(
+            GLES31.glGetUniformLocation(warpProgram, "uInvF"),
+            (1.0 / intrinsics.fx).toFloat(),
+            (1.0 / intrinsics.fy).toFloat()
+        )
+        if (hasBlank) {
+            val rTarget = pose.orientation().toRotationMatrix()
+            val rBlank = blankPose!!.orientation().toRotationMatrix()
+            val r00 = (rBlank[0] * rTarget[0] + rBlank[3] * rTarget[3] + rBlank[6] * rTarget[6])
+                .toFloat()
+            val r01 = (rBlank[0] * rTarget[1] + rBlank[3] * rTarget[4] + rBlank[6] * rTarget[7])
+                .toFloat()
+            val r02 = (rBlank[0] * rTarget[2] + rBlank[3] * rTarget[5] + rBlank[6] * rTarget[8])
+                .toFloat()
+            val r10 = (rBlank[1] * rTarget[0] + rBlank[4] * rTarget[3] + rBlank[7] * rTarget[6])
+                .toFloat()
+            val r11 = (rBlank[1] * rTarget[1] + rBlank[4] * rTarget[4] + rBlank[7] * rTarget[7])
+                .toFloat()
+            val r12 = (rBlank[1] * rTarget[2] + rBlank[4] * rTarget[5] + rBlank[7] * rTarget[8])
+                .toFloat()
+            val r20 = (rBlank[2] * rTarget[0] + rBlank[5] * rTarget[3] + rBlank[8] * rTarget[6])
+                .toFloat()
+            val r21 = (rBlank[2] * rTarget[1] + rBlank[5] * rTarget[4] + rBlank[8] * rTarget[7])
+                .toFloat()
+            val r22 = (rBlank[2] * rTarget[2] + rBlank[5] * rTarget[5] + rBlank[8] * rTarget[8])
+                .toFloat()
+            // Column-major order for GLSL mat3
+            val colMat = floatArrayOf(r00, r10, r20, r01, r11, r21, r02, r12, r22)
+            GLES31.glUniformMatrix3fv(
+                GLES31.glGetUniformLocation(warpProgram, "uRelMat"),
+                1,
+                false,
+                colMat,
+                0
+            )
+            val dt = pose.position() - blankPose.position()
+            val tx = ((rBlank[0] * dt.x + rBlank[3] * dt.y + rBlank[6] * dt.z) / depthMeters)
+                .toFloat()
+            val ty = ((rBlank[1] * dt.x + rBlank[4] * dt.y + rBlank[7] * dt.z) / depthMeters)
+                .toFloat()
+            val tz = ((rBlank[2] * dt.x + rBlank[5] * dt.y + rBlank[8] * dt.z) / depthMeters)
+                .toFloat()
+            GLES31.glUniform3f(GLES31.glGetUniformLocation(warpProgram, "uRelTrans"), tx, ty, tz)
+        }
+
+        val groupsX = (w + 15) / 16
+        val groupsY = (h + 15) / 16
+        GLES31.glDispatchCompute(groupsX, groupsY, 1)
+        GLES31.glMemoryBarrier(
+            GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or GLES31.GL_TEXTURE_FETCH_BARRIER_BIT
+        )
+
+        // Pass 2: smooth + 3x3 NMS + 5x5 centroid -> SSBO
+        GLES31.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, ssboId)
+        zeroCountBuf.rewind()
+        GLES31.glBufferSubData(GLES31.GL_SHADER_STORAGE_BUFFER, 0, 4, zeroCountBuf)
+
+        GLES31.glUseProgram(nmsProgram)
+        GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, fgTexId)
+        GLES31.glUniform1i(GLES31.glGetUniformLocation(nmsProgram, "uFgTex"), 0)
+        GLES31.glUniform2i(GLES31.glGetUniformLocation(nmsProgram, "uSize"), w, h)
+        GLES31.glUniform1f(
+            GLES31.glGetUniformLocation(nmsProgram, "uMinPeak"),
+            minPeakAboveBg.toFloat()
+        )
+        GLES31.glDispatchCompute(groupsX, groupsY, 1)
+        GLES31.glMemoryBarrier(GLES31.GL_BUFFER_UPDATE_BARRIER_BIT)
+
+        val mapped =
+            GLES31.glMapBufferRange(
+                GLES31.GL_SHADER_STORAGE_BUFFER,
+                0,
+                SSBO_BYTES,
+                GLES30.GL_MAP_READ_BIT
+            ) as? ByteBuffer
+                ?: return emptyList()
+
+        val blobs =
+            try {
+                mapped.order(ByteOrder.nativeOrder())
+                val count = mapped.getInt(0).coerceIn(0, MAX_GPU_BLOBS)
+                val out = ArrayList<DetectedBlob>(count)
+                var offset = 16
+                for (i in 0 until count) {
+                    val u = mapped.getFloat(offset).toDouble()
+                    val v = mapped.getFloat(offset + 4).toDouble()
+                    val peak = mapped.getFloat(offset + 8).toDouble()
+                    val mass = mapped.getFloat(offset + 12).toDouble()
+                    offset += 16
+                    out.add(DetectedBlob(u = u, v = v, peakIntensity = peak, mass = mass))
+                }
+                out
+            } finally {
+                GLES30.glUnmapBuffer(GLES31.GL_SHADER_STORAGE_BUFFER)
+            }
+
+        if (blobs.size <= maxBlobs) return blobs
+        blobs.sortByDescending { it.peakIntensity }
+        return blobs.subList(0, maxBlobs)
+    }
+
+    private fun ensureTexturesAllocated(w: Int, h: Int) {
+        if (w == texWidth && h == texHeight) return
+        texWidth = w
+        texHeight = h
+        lastBlankRef = null
+
+        GLES31.glPixelStorei(GLES31.GL_UNPACK_ALIGNMENT, 1)
+        for (tid in intArrayOf(currTexId, blankTexId)) {
+            GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, tid)
+            GLES31.glTexImage2D(
+                GLES31.GL_TEXTURE_2D,
+                0,
+                GLES30.GL_R8,
+                w,
+                h,
+                0,
+                GLES30.GL_RED,
+                GLES31.GL_UNSIGNED_BYTE,
+                null
+            )
+        }
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, fgTexId)
+        GLES31.glTexImage2D(
+            GLES31.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_R32F,
+            w,
+            h,
+            0,
+            GLES30.GL_RED,
+            GLES31.GL_FLOAT,
+            null
+        )
+    }
+
+    private fun ensureUploadBuffer(size: Int): ByteBuffer {
+        val cur = pixelUploadBuf
+        if (cur != null && cur.capacity() >= size) return cur
+        val allocated = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+        pixelUploadBuf = allocated
+        return allocated
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching {
+            executor.submit {
+                GLES31.glDeleteProgram(warpProgram)
+                GLES31.glDeleteProgram(nmsProgram)
+                GLES31.glDeleteTextures(3, intArrayOf(currTexId, blankTexId, fgTexId), 0)
+                GLES31.glDeleteBuffers(1, intArrayOf(ssboId), 0)
+                EGL14.eglMakeCurrent(
+                    display,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT
+                )
+                EGL14.eglDestroySurface(display, surface)
+                EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+            }.get()
+        }
+        executor.shutdown()
+    }
+
+    companion object {
+        private const val TAG = "GlBlobExtractor"
+        private const val MAX_GPU_BLOBS = 512
+        private const val SSBO_BYTES = 16 + MAX_GPU_BLOBS * 16
+
+        fun tryCreate(): GlBlobExtractor? {
+            val exec = Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "GL-Blob-Compute")
+            }
+            return try {
+                exec.submit(Callable { initOnGlThread(exec) }).get()
+            } catch (t: Throwable) {
+                Log.w(TAG, "GLES 3.1 compute unavailable, falling back to CPU: ${t.message}")
+                exec.shutdown()
+                null
+            }
+        }
+
+        private fun initOnGlThread(executor: ExecutorService): GlBlobExtractor? {
+            val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (display == EGL14.EGL_NO_DISPLAY) return null
+            val ver = IntArray(2)
+            if (!EGL14.eglInitialize(display, ver, 0, ver, 1)) return null
+
+            val cfgAttribs =
+                intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE,
+                    EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_SURFACE_TYPE,
+                    EGL14.EGL_PBUFFER_BIT,
+                    EGL14.EGL_RED_SIZE,
+                    8,
+                    EGL14.EGL_GREEN_SIZE,
+                    8,
+                    EGL14.EGL_BLUE_SIZE,
+                    8,
+                    EGL14.EGL_ALPHA_SIZE,
+                    8,
+                    EGL14.EGL_NONE
+                )
+            val cfgs = arrayOfNulls<EGLConfig>(1)
+            val nCfgs = IntArray(1)
+            if (!EGL14.eglChooseConfig(display, cfgAttribs, 0, cfgs, 0, 1, nCfgs, 0) ||
+                cfgs[0] == null
+            ) {
+                EGL14.eglTerminate(display)
+                return null
+            }
+            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+            val context =
+                EGL14.eglCreateContext(display, cfgs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            if (context == EGL14.EGL_NO_CONTEXT) {
+                EGL14.eglTerminate(display)
+                return null
+            }
+            val surfAttribs =
+                intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
+            val surface = EGL14.eglCreatePbufferSurface(display, cfgs[0], surfAttribs, 0)
+            if (surface == EGL14.EGL_NO_SURFACE ||
+                !EGL14.eglMakeCurrent(display, surface, surface, context)
+            ) {
+                if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+                EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+                return null
+            }
+
+            val maj = IntArray(1)
+            val min = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_MAJOR_VERSION, maj, 0)
+            GLES30.glGetIntegerv(GLES30.GL_MINOR_VERSION, min, 0)
+            if (maj[0] < 3 || (maj[0] == 3 && min[0] < 1)) {
+                cleanupInit(display, surface, context)
+                return null
+            }
+
+            val warpProg = compileComputeProgram(WARP_DIFF_SHADER)
+            val nmsProg = compileComputeProgram(NMS_CENTROID_SHADER)
+            if (warpProg == 0 || nmsProg == 0) {
+                if (warpProg != 0) GLES31.glDeleteProgram(warpProg)
+                if (nmsProg != 0) GLES31.glDeleteProgram(nmsProg)
+                cleanupInit(display, surface, context)
+                return null
+            }
+
+            val tex = IntArray(3)
+            GLES31.glGenTextures(3, tex, 0)
+            for (tid in tex) {
+                GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, tid)
+                GLES31.glTexParameteri(
+                    GLES31.GL_TEXTURE_2D,
+                    GLES31.GL_TEXTURE_MIN_FILTER,
+                    GLES31.GL_NEAREST
+                )
+                GLES31.glTexParameteri(
+                    GLES31.GL_TEXTURE_2D,
+                    GLES31.GL_TEXTURE_MAG_FILTER,
+                    GLES31.GL_NEAREST
+                )
+                GLES31.glTexParameteri(
+                    GLES31.GL_TEXTURE_2D,
+                    GLES31.GL_TEXTURE_WRAP_S,
+                    GLES31.GL_CLAMP_TO_EDGE
+                )
+                GLES31.glTexParameteri(
+                    GLES31.GL_TEXTURE_2D,
+                    GLES31.GL_TEXTURE_WRAP_T,
+                    GLES31.GL_CLAMP_TO_EDGE
+                )
+            }
+
+            val bufs = IntArray(1)
+            GLES31.glGenBuffers(1, bufs, 0)
+            GLES31.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, bufs[0])
+            GLES31.glBufferData(
+                GLES31.GL_SHADER_STORAGE_BUFFER,
+                SSBO_BYTES,
+                null,
+                GLES31.GL_DYNAMIC_READ
+            )
+
+            Log.i(TAG, "Initialized OpenGL ES ${maj[0]}.${min[0]} compute blob extractor")
+            return GlBlobExtractor(
+                executor = executor,
+                display = display,
+                context = context,
+                surface = surface,
+                warpProgram = warpProg,
+                nmsProgram = nmsProg,
+                currTexId = tex[0],
+                blankTexId = tex[1],
+                fgTexId = tex[2],
+                ssboId = bufs[0]
+            )
+        }
+
+        private fun cleanupInit(display: EGLDisplay, surface: EGLSurface, context: EGLContext) {
+            EGL14.eglMakeCurrent(
+                display,
+                EGL14.EGL_NO_SURFACE,
+                EGL14.EGL_NO_SURFACE,
+                EGL14.EGL_NO_CONTEXT
+            )
+            EGL14.eglDestroySurface(display, surface)
+            EGL14.eglDestroyContext(display, context)
+            EGL14.eglTerminate(display)
+        }
+
+        private fun compileComputeProgram(src: String): Int {
+            val shader = GLES31.glCreateShader(GLES31.GL_COMPUTE_SHADER)
+            if (shader == 0) return 0
+            GLES31.glShaderSource(shader, src)
+            GLES31.glCompileShader(shader)
+            val compiled = IntArray(1)
+            GLES31.glGetShaderiv(shader, GLES31.GL_COMPILE_STATUS, compiled, 0)
+            if (compiled[0] == 0) {
+                Log.w(TAG, "Compute shader compile failed: ${GLES31.glGetShaderInfoLog(shader)}")
+                GLES31.glDeleteShader(shader)
+                return 0
+            }
+            val prog = GLES31.glCreateProgram()
+            if (prog == 0) {
+                GLES31.glDeleteShader(shader)
+                return 0
+            }
+            GLES31.glAttachShader(prog, shader)
+            GLES31.glLinkProgram(prog)
+            val linked = IntArray(1)
+            GLES31.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linked, 0)
+            GLES31.glDeleteShader(shader)
+            if (linked[0] == 0) {
+                Log.w(TAG, "Compute program link failed: ${GLES31.glGetProgramInfoLog(prog)}")
+                GLES31.glDeleteProgram(prog)
+                return 0
+            }
+            return prog
+        }
+
+        private val WARP_DIFF_SHADER =
+            """
+            #version 310 es
+            layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+            layout(binding = 0) uniform highp sampler2D uCurrTex;
+            layout(binding = 1) uniform highp sampler2D uBlankTex;
+            layout(r32f, binding = 0) writeonly uniform highp image2D uFgOut;
+            uniform ivec2 uSize;
+            uniform int uHasBlank;
+            uniform vec4 uIntr;
+            uniform vec2 uInvF;
+            uniform mat3 uRelMat;
+            uniform vec3 uRelTrans;
+
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                if (p.x >= uSize.x || p.y >= uSize.y) return;
+                float raw = texelFetch(uCurrTex, p, 0).r * 255.0;
+                float bg = 0.0;
+                if (uHasBlank != 0) {
+                    float nx = (float(p.x) - uIntr.z) * uInvF.x;
+                    float ny = (float(p.y) - uIntr.w) * uInvF.y;
+                    vec3 b = uRelMat * vec3(nx, ny, 1.0) + uRelTrans;
+                    if (b.z > 0.1) {
+                        int bu = int(uIntr.x * (b.x / b.z) + uIntr.z + 0.5);
+                        int bv = int(uIntr.y * (b.y / b.z) + uIntr.w + 0.5);
+                        if (bu >= 0 && bu < uSize.x && bv >= 0 && bv < uSize.y) {
+                            bg = texelFetch(uBlankTex, ivec2(bu, bv), 0).r * 255.0;
+                        }
+                    }
+                } else {
+                    float minV = 255.0;
+                    for (int dy = -6; dy <= 6; dy += 2) {
+                        int yy = clamp(p.y + dy, 0, uSize.y - 1);
+                        for (int dx = -6; dx <= 6; dx += 2) {
+                            int xx = clamp(p.x + dx, 0, uSize.x - 1);
+                            float v = texelFetch(uCurrTex, ivec2(xx, yy), 0).r * 255.0;
+                            if (v < minV) minV = v;
+                        }
+                    }
+                    bg = minV;
+                }
+                float fg = max(0.0, raw - bg);
+                imageStore(uFgOut, p, vec4(fg, 0.0, 0.0, 0.0));
+            }
+            """.trimIndent()
+
+        private val NMS_CENTROID_SHADER =
+            """
+            #version 310 es
+            layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+            layout(binding = 0) uniform highp sampler2D uFgTex;
+            layout(std430, binding = 0) buffer BlobOut {
+                uint bCount;
+                uint _pad0;
+                uint _pad1;
+                uint _pad2;
+                vec4 bBlobs[512];
+            };
+            uniform ivec2 uSize;
+            uniform float uMinPeak;
+
+            shared float sFg[20][20];
+            shared float sSmooth[18][18];
+
+            void main() {
+                uint tid = gl_LocalInvocationIndex;
+                int baseX = int(gl_WorkGroupID.x) * 16;
+                int baseY = int(gl_WorkGroupID.y) * 16;
+
+                for (uint k = tid; k < 400u; k += 256u) {
+                    int ty = int(k / 20u);
+                    int tx = int(k % 20u);
+                    int gx = baseX + tx - 2;
+                    int gy = baseY + ty - 2;
+                    float v = 0.0;
+                    if (gx >= 0 && gx < uSize.x && gy >= 0 && gy < uSize.y) {
+                        v = texelFetch(uFgTex, ivec2(gx, gy), 0).r;
+                    }
+                    sFg[ty][tx] = v;
+                }
+                barrier();
+
+                for (uint k = tid; k < 324u; k += 256u) {
+                    int sy = int(k / 18u);
+                    int sx = int(k % 18u);
+                    float sm = (
+                        sFg[sy][sx] + 2.0 * sFg[sy][sx + 1] + sFg[sy][sx + 2] +
+                        2.0 * sFg[sy + 1][sx] + 4.0 * sFg[sy + 1][sx + 1] + 2.0 * sFg[sy + 1][sx + 2] +
+                        sFg[sy + 2][sx] + 2.0 * sFg[sy + 2][sx + 1] + sFg[sy + 2][sx + 2]
+                    ) * 0.0625;
+                    sSmooth[sy][sx] = sm;
+                }
+                barrier();
+
+                int lx = int(gl_LocalInvocationID.x);
+                int ly = int(gl_LocalInvocationID.y);
+                int gx = baseX + lx;
+                int gy = baseY + ly;
+                if (gx < 2 || gx >= uSize.x - 2 || gy < 2 || gy >= uSize.y - 2) return;
+
+                float c = sSmooth[ly + 1][lx + 1];
+                if (c < uMinPeak) return;
+
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dy == 0) continue;
+                        float nb = sSmooth[ly + 1 + dy][lx + 1 + dx];
+                        if (nb > c || (nb == c && (dy < 0 || (dy == 0 && dx < 0)))) return;
+                    }
+                }
+
+                float sumW = 0.0;
+                float sumX = 0.0;
+                float sumY = 0.0;
+                float peakRaw = 0.0;
+                float floorVal = c * 0.15;
+                for (int dy = -2; dy <= 2; dy++) {
+                    int fy = ly + 2 + dy;
+                    int py = gy + dy;
+                    for (int dx = -2; dx <= 2; dx++) {
+                        int fx = lx + 2 + dx;
+                        int px = gx + dx;
+                        float v = sFg[fy][fx];
+                        if (v > peakRaw) peakRaw = v;
+                        float wVal = max(0.0, v - floorVal);
+                        if (wVal > 0.0) {
+                            sumW += wVal;
+                            sumX += wVal * float(px);
+                            sumY += wVal * float(py);
+                        }
+                    }
+                }
+                if (sumW <= 1e-6) return;
+
+                uint slot = atomicAdd(bCount, 1u);
+                if (slot < 512u) {
+                    bBlobs[slot] = vec4(sumX / sumW, sumY / sumW, peakRaw, sumW);
+                }
+            }
+            """.trimIndent()
+    }
+}

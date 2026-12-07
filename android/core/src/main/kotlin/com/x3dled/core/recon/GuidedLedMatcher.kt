@@ -47,7 +47,23 @@ object GuidedLedMatcher {
         val guidedObsByLed = HashMap<Int, MutableList<LedObservation>>()
         for (cycle in cycles) {
             if (cycle.orderedFrames.size < 8) continue
-            val candidates = missingByGroup[cycle.groupIndex] ?: continue
+            val cycleLeds = cycle.cycleLeds
+            val candidates: List<Triple<Int, Vec3, Int?>> =
+                if (cycleLeds != null) {
+                    val list = ArrayList<Triple<Int, Vec3, Int?>>()
+                    for (localIdx in cycleLeds.indices) {
+                        val ledIdx = cycleLeds[localIdx]
+                        if (ledIdx in existingMeasured || ledIdx !in 0 until ledCount) continue
+                        val priorPt = strandPointsPass1.getOrNull(ledIdx) ?: continue
+                        if (priorPt.status == LedStatus.UNSEEN) continue
+                        list.add(Triple(ledIdx, priorPt.position(), localIdx))
+                    }
+                    list
+                } else {
+                    missingByGroup[cycle.groupIndex].orEmpty()
+                        .map { (ledIdx, pos) -> Triple(ledIdx, pos, null) }
+                }
+            if (candidates.isEmpty()) continue
             val loadedImages = HashMap<Int, GrayscaleFrame>(cycle.orderedFrames.size)
             for (sf in cycle.orderedFrames) {
                 val img = frameLoader(sf.frameMeta) ?: continue
@@ -58,12 +74,13 @@ object GuidedLedMatcher {
                 loadedImages[bf.frameIndex] ?: frameLoader(bf)
             }
 
-            for ((ledIdx, xPrior) in candidates) {
+            for ((ledIdx, xPrior, localIdxOverride) in candidates) {
                 val cycleObs =
                     matchInCycle(
                         ledIndex = ledIdx,
                         groupIndex = cycle.groupIndex,
                         groupCount = groupCount,
+                        localIdxOverride = localIdxOverride,
                         xPrior = xPrior,
                         cycle = cycle,
                         loadedImages = loadedImages,
@@ -101,10 +118,23 @@ object GuidedLedMatcher {
         return recovered
     }
 
+    private fun slotExpectedOn(
+        ledIndex: Int,
+        slotInCycle: Int,
+        groupIndex: Int,
+        groupCount: Int,
+        localIdxOverride: Int?
+    ): Boolean = if (localIdxOverride != null) {
+        SparseEccCodec.localSlotState(localIdxOverride, slotInCycle)
+    } else {
+        SparseEccCodec.ledSlotState(ledIndex, slotInCycle, groupIndex, groupCount)
+    }
+
     private fun matchInCycle(
         ledIndex: Int,
         groupIndex: Int,
         groupCount: Int,
+        localIdxOverride: Int?,
         xPrior: Vec3,
         cycle: ShortWindowTracker.CycleData,
         loadedImages: Map<Int, GrayscaleFrame>,
@@ -120,11 +150,12 @@ object GuidedLedMatcher {
         val candidateSpots = ArrayList<Pair<ShortWindowTracker.SlotFrame, DetectedBlob>>()
         for (sf in frames) {
             if (sf.slotInCycle == 0) continue
-            if (!SparseEccCodec.ledSlotState(
+            if (!slotExpectedOn(
                     ledIndex,
                     sf.slotInCycle,
                     groupIndex,
-                    groupCount
+                    groupCount,
+                    localIdxOverride
                 )
             ) {
                 continue
@@ -195,6 +226,7 @@ object GuidedLedMatcher {
                     ledIndex = ledIndex,
                     groupIndex = groupIndex,
                     groupCount = groupCount,
+                    localIdxOverride = localIdxOverride,
                     ptWorld = cand,
                     cycle = cycle,
                     loadedImages = loadedImages,
@@ -215,6 +247,7 @@ object GuidedLedMatcher {
         ledIndex: Int,
         groupIndex: Int,
         groupCount: Int,
+        localIdxOverride: Int?,
         ptWorld: Vec3,
         cycle: ShortWindowTracker.CycleData,
         loadedImages: Map<Int, GrayscaleFrame>,
@@ -261,12 +294,8 @@ object GuidedLedMatcher {
             signalsBySlot.getOrPut(sf.slotInCycle) { ArrayList() }.add(sig)
 
             if (sf.slotInCycle == 0) continue
-            val expectedOn = SparseEccCodec.ledSlotState(
-                ledIndex,
-                sf.slotInCycle,
-                groupIndex,
-                groupCount
-            )
+            val expectedOn =
+                slotExpectedOn(ledIndex, sf.slotInCycle, groupIndex, groupCount, localIdxOverride)
             if (expectedOn) {
                 expectedOnSlots.add(sf.slotInCycle)
                 if (match != null) {
@@ -300,7 +329,7 @@ object GuidedLedMatcher {
             val vals = signalsBySlot[s] ?: continue
             vals.sort()
             val med = vals[vals.size / 2]
-            val expOn = SparseEccCodec.ledSlotState(ledIndex, s, groupIndex, groupCount)
+            val expOn = slotExpectedOn(ledIndex, s, groupIndex, groupCount, localIdxOverride)
             slotMedians.add(med)
             expectedBits.add(if (expOn) 1.0 else 0.0)
             if (expOn) onVals.add(med) else offVals.add(med)

@@ -1,10 +1,25 @@
 package com.x3dled.core.scan
 
+import com.x3dled.core.model.CameraIntrinsics
+import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.GrayscaleFrame
 import kotlin.math.max
 import kotlin.math.min
 
 data class DetectedBlob(val u: Double, val v: Double, val peakIntensity: Double, val mass: Double)
+
+fun interface FrameBlobExtractor {
+    fun detect(
+        frame: GrayscaleFrame,
+        pose: CameraPose,
+        blankFrame: GrayscaleFrame?,
+        blankPose: CameraPose?,
+        intrinsics: CameraIntrinsics,
+        depthMeters: Double,
+        minPeakAboveBg: Double,
+        maxBlobs: Int
+    ): List<DetectedBlob>
+}
 
 /**
  * Extracts sub-pixel LED centroids from a [GrayscaleFrame] using background subtraction,
@@ -16,7 +31,9 @@ object BlobDetector {
         frame: GrayscaleFrame,
         background: FloatArray? = null,
         minPeakAboveBg: Double = 28.0,
-        maxBlobs: Int = 280
+        maxBlobs: Int = 280,
+        fgBuf: FloatArray? = null,
+        smoothBuf: FloatArray? = null
     ): List<DetectedBlob> {
         val w = frame.width
         val h = frame.height
@@ -24,8 +41,8 @@ object BlobDetector {
         val luma = frame.luma
 
         // 1. Subtract background (either warped BLANK frame or local 9x9-strided box floor)
-        val fg = FloatArray(n)
-        if (background != null && background.size == n) {
+        val fg = if (fgBuf != null && fgBuf.size >= n) fgBuf else FloatArray(n)
+        if (background != null && background.size >= n) {
             for (i in 0 until n) {
                 val raw = (luma[i].toInt() and 0xFF).toFloat()
                 val diff = raw - background[i]
@@ -40,14 +57,27 @@ object BlobDetector {
             }
         }
 
-        // 2. Smooth 3x3 for stable peak detection without merging distinct close LEDs
-        val smooth = FloatArray(n)
+        // 2. Smooth 3x3 for stable peak detection (zero-out skipped dark pixels so reused
+        //    scratch buffers never carry stale values across frames)
+        val smooth = if (smoothBuf != null && smoothBuf.size >= n) smoothBuf else FloatArray(n)
+        val thresh = minPeakAboveBg.toFloat()
+        val fastSkipThresh = thresh * 0.15f
         for (y in 1 until (h - 1)) {
             val row = y * w
             val prev = row - w
             val next = row + w
             for (x in 1 until (w - 1)) {
                 val idx = row + x
+                val fc = fg[idx]
+                if (fc < fastSkipThresh &&
+                    fg[idx - 1] < fastSkipThresh &&
+                    fg[idx + 1] < fastSkipThresh &&
+                    fg[prev + x] < fastSkipThresh &&
+                    fg[next + x] < fastSkipThresh
+                ) {
+                    smooth[idx] = 0f
+                    continue
+                }
                 smooth[idx] =
                     (
                         fg[prev + x - 1] + 2f * fg[prev + x] + fg[prev + x + 1] +
@@ -59,7 +89,6 @@ object BlobDetector {
 
         // 3. 3x3 NMS peak finding with strict >= tie-break (center >= neighbors, > left/top)
         val candidates = ArrayList<DetectedBlob>(180)
-        val thresh = minPeakAboveBg.toFloat()
         for (y in 2 until (h - 2)) {
             val row = y * w
             for (x in 2 until (w - 2)) {

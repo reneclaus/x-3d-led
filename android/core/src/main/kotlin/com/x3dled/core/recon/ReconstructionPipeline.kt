@@ -4,6 +4,7 @@ import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanSession
+import com.x3dled.core.scan.FrameBlobExtractor
 import com.x3dled.core.scan.ShortWindowTracker
 import com.x3dled.core.scan.SyncCalibrationResult
 import com.x3dled.core.scan.SyncLatencyCalibrator
@@ -45,6 +46,7 @@ object ReconstructionPipeline {
         treeId: String = "reconstructed-tree",
         baIterations: Int = 6,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
+        blobExtractor: FrameBlobExtractor? = null,
         onProgress: (ReconstructionStage, Float) -> Unit = { _, _ -> }
     ): ReconstructionResult {
         onProgress(ReconstructionStage.SYNC_CALIBRATION, 0.05f)
@@ -63,6 +65,7 @@ object ReconstructionPipeline {
                 syncDelayMs = syncResult.estimatedDelayMs,
                 frameLoader = frameLoader,
                 approxTreeDepthMeters = treeCenterEst,
+                blobExtractor = blobExtractor,
                 onCycleProgress = { done, total ->
                     val frac = 0.15f + 0.40f * (done.toFloat() / total.coerceAtLeast(1))
                     onProgress(ReconstructionStage.DECODING, frac)

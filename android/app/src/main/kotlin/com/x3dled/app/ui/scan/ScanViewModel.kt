@@ -205,12 +205,13 @@ class ScanViewModel(
     fun cancelScan() {
         viewModelScope.launch {
             orchestrator.stopCaptureOnly()
+            orchestrator.releaseResources()
             internalState.update { it.copy(isReconstructing = false) }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
-        // Orchestrator jobs live in viewModelScope and are cancelled automatically.
+        orchestrator.releaseResources()
     }
 }

@@ -2,16 +2,22 @@ package com.x3dled.core.scan
 
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CameraPose
+import com.x3dled.core.model.CodecConfig
+import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.model.ScanFrameMeta
+import com.x3dled.core.model.ScanPhase
+import com.x3dled.core.model.ScanSession
 import com.x3dled.core.model.Vec3
+import com.x3dled.core.model.WledEvent
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -270,5 +276,170 @@ class RescanGuidanceTest {
         // Active group unseen target 36 is dark on slot 0 and bright red on slot 1
         assertEquals(0, bufSlot0.getRed(36))
         assertEquals(0xFF, bufSlot1.getRed(36))
+    }
+
+    @Test
+    fun adaptiveGroupPackingCollapsesShufflesAndSeparatesNeighbors() {
+        // 1. Full 600-LED scan starts at 4 groups, reshuffles across rotations, collapses 4 -> 2 -> 1
+        val fullTracker = LiveScanProgressTracker(ledCount = 600, baseCloud = null)
+        val rot0 = fullTracker.buildNextRotationCycles(rotationIndex = 0, maxPerCycle = 180)
+        val rot1 = fullTracker.buildNextRotationCycles(rotationIndex = 1, maxPerCycle = 180)
+        assertEquals(4, rot0.size)
+        assertEquals(4, fullTracker.snapshot().activeGroupCount)
+        assertEquals(600, rot0.sumOf { it.size })
+        assertTrue(rot0.all { it.size <= 180 })
+        // Adjacent LEDs shouldn't always stay in the exact same ordering/pairing across rotations
+        assertNotEquals(rot0.first().toList(), rot1.first().toList())
+
+        // Saturate 320 LEDs using heuristic fallback (intrinsics = null) -> 280 remain -> 2 groups
+        val frames =
+            mapOf(
+                1 to makeFrame(1, 0.0, 0.0, 0.0),
+                2 to makeFrame(2, 0.3, 0.0, 0.0)
+            )
+        val satObs =
+            (0 until 320).flatMap { idx ->
+                listOf(
+                    LedObservation(idx, 1, 100.0, 100.0),
+                    LedObservation(idx, 1, 100.0, 100.0),
+                    LedObservation(idx, 2, 120.0, 100.0),
+                    LedObservation(idx, 2, 120.0, 100.0)
+                )
+            }
+        repeat(4) { c -> fullTracker.ingestCycle(c, satObs, frames) }
+        val rotCollapsed2 = fullTracker.buildNextRotationCycles(2, maxPerCycle = 180)
+        assertEquals(2, rotCollapsed2.size)
+        assertEquals(280, rotCollapsed2.sumOf { it.size })
+
+        // Saturate another 160 LEDs -> 120 remain <= 180 -> 1 group!
+        val satMore =
+            (320 until 480).flatMap { idx ->
+                listOf(
+                    LedObservation(idx, 1, 100.0, 100.0),
+                    LedObservation(idx, 1, 100.0, 100.0),
+                    LedObservation(idx, 2, 120.0, 100.0),
+                    LedObservation(idx, 2, 120.0, 100.0)
+                )
+            }
+        repeat(4) { c -> fullTracker.ingestCycle(c + 4, satMore, frames) }
+        val rotCollapsed1 = fullTracker.buildNextRotationCycles(3, maxPerCycle = 180)
+        assertEquals(1, rotCollapsed1.size)
+        assertEquals(120, rotCollapsed1.first().size)
+
+        // 2. Rescan greedy 3D spacing places neighboring missing LEDs in different groups
+        val pts =
+            (0 until 24).map { i ->
+                val isNeighborTarget = i == 5 || i == 6
+                val pos = if (isNeighborTarget) Vec3(0.1, 0.1, 0.5) else Vec3(i * 0.2, 0.0, 1.0)
+                LedPoint(
+                    index = i,
+                    x = pos.x,
+                    y = pos.y,
+                    z = pos.z,
+                    status = if (i < 16) LedStatus.INTERPOLATED else LedStatus.MEASURED,
+                    confidence = 0.8,
+                    observationCount = 8,
+                    reprojectionErrorPx = 0.5
+                )
+            }
+        val clusterCloud = LedCloud(treeId = "cluster", ledCount = 24, leds = pts)
+        val rescanTracker =
+            LiveScanProgressTracker(ledCount = 24, baseCloud = clusterCloud, maxAnchors = 8)
+        val rescanCycles = rescanTracker.buildNextRotationCycles(0, maxPerCycle = 16)
+        assertEquals(2, rescanCycles.size)
+        val groupOf5 = rescanCycles.indexOfFirst { 5 in it }
+        val groupOf6 = rescanCycles.indexOfFirst { 6 in it }
+        assertTrue(
+            "Expected neighbors 5 & 6 separated, got $groupOf5 & $groupOf6",
+            groupOf5 != groupOf6
+        )
+    }
+
+    @Test
+    fun dynamicCycleLedMapRoundTripDecodesAndBlobDetectorScratchMatchesFresh() {
+        val intr = CameraIntrinsics(320, 240, 300.0, 300.0, 160.0, 120.0)
+        val dynamicLeds = intArrayOf(47, 155)
+        val worldA = Vec3(-0.25, 0.0, 2.0)
+        val worldB = Vec3(0.25, 0.0, 2.0)
+        val activeColors = IntArray(200) { 0xFFFFFF }
+        val idleColors = IntArray(200) { 0 }
+        val steadyMask = BooleanArray(200)
+        val ledBuf = RgbBuffer(200)
+
+        val frames = ArrayList<ScanFrameMeta>()
+        val events = ArrayList<WledEvent>()
+        val imageMap = HashMap<String, GrayscaleFrame>()
+
+        for (slot in 0 until 16) {
+            SparseEccCodec.renderDynamicEncodingPattern(
+                slotInCycle = slot,
+                cycleLeds = dynamicLeds,
+                activeRgbColors = activeColors,
+                idleRgbColors = idleColors,
+                steadyAlwaysMask = steadyMask,
+                outBuffer = ledBuf
+            )
+            val pose = makePoseAt(-0.15 + slot * 0.02, 0.0, 0.0)
+            val luma = ByteArray(intr.width * intr.height) { 12.toByte() }
+            listOf(47 to worldA, 155 to worldB).forEach { (ledIdx, wPos) ->
+                if (ledBuf.getRed(ledIdx) > 128) {
+                    val px = pose.projectWorldPoint(wPos, intr)!!
+                    val cx = (px.u + 0.5).toInt()
+                    val cy = (px.v + 0.5).toInt()
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            val v = if (dx == 0 && dy == 0) 245 else 150
+                            luma[(cy + dy) * intr.width + (cx + dx)] = v.toByte()
+                        }
+                    }
+                }
+            }
+            val path = "dyn_$slot.gray"
+            imageMap[path] = GrayscaleFrame(intr.width, intr.height, luma)
+            events.add(
+                WledEvent(slot * 100.0, slot, ScanPhase.ENCODING, groupIndex = 0, cycleIndex = 0)
+            )
+            frames.add(ScanFrameMeta(slot, slot * 100.0 + 50.0, pose, path))
+        }
+
+        // Verify reused scratch buffers in BlobDetector match fresh detection
+        val testImg = imageMap["dyn_1.gray"]!!
+        val bgZero = FloatArray(intr.width * intr.height)
+        val blobsFresh = BlobDetector.detect(testImg, background = bgZero, minPeakAboveBg = 20.0)
+        val fgScratch = FloatArray(intr.width * intr.height) { 999f }
+        val smoothScratch = FloatArray(intr.width * intr.height) { 999f }
+        val blobsReused =
+            BlobDetector.detect(
+                testImg,
+                background = bgZero,
+                minPeakAboveBg = 20.0,
+                fgBuf = fgScratch,
+                smoothBuf = smoothScratch
+            )
+        assertEquals(blobsFresh.size, blobsReused.size)
+        for (k in blobsFresh.indices) {
+            assertEquals(blobsFresh[k].u, blobsReused[k].u, 1e-6)
+            assertEquals(blobsFresh[k].v, blobsReused[k].v, 1e-6)
+        }
+
+        val session =
+            ScanSession(
+                ledCount = 200,
+                intrinsics = intr,
+                codec = CodecConfig(slotDurationMs = 100),
+                wledEvents = events,
+                frames = frames,
+                cycleLedMap = mapOf(0 to dynamicLeds.toList())
+            )
+        val obs =
+            ShortWindowTracker.extractObservations(
+                session = session,
+                syncDelayMs = 0.0,
+                frameLoader = { imageMap[it.imagePath] },
+                fastLiveMode = true
+            )
+        val decodedIds = obs.map { it.ledIndex }.toSet()
+        assertTrue("Expected dynamic LED 47 decoded, got $decodedIds", 47 in decodedIds)
+        assertTrue("Expected dynamic LED 155 decoded, got $decodedIds", 155 in decodedIds)
     }
 }

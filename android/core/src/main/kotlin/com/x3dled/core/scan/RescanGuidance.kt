@@ -7,6 +7,7 @@ import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.Vec3
 import com.x3dled.core.recon.Triangulator
+import kotlin.math.ceil
 
 enum class RescanLedRole {
     TARGET,
@@ -55,7 +56,9 @@ data class LiveScanProgressSnapshot(
     val anchorsTotalCount: Int = 0,
     val anchorsLockedCount: Int = 0,
     val totalDecodedLeds: Int = 0,
-    val totalLockedLeds: Int = 0
+    val totalLockedLeds: Int = 0,
+    val activeGroupCount: Int = 4,
+    val usingGpuAcceleration: Boolean = false
 )
 
 /**
@@ -145,10 +148,13 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private val activeRgbColors: IntArray
     private val idleRgbColors: IntArray
     private val steadyAlwaysMask: BooleanArray
+    private val basePositions: Array<Vec3?>
 
     private var liveSyncLocked: Boolean = false
     private var syncDelayMs: Double? = null
     private var decodedCycles: Int = 0
+    private var activeGroupCount: Int = 4
+    private var usingGpuAcceleration: Boolean = false
 
     init {
         val anchorSet =
@@ -221,12 +227,118 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             BooleanArray(ledCount) { idx ->
                 isRescanMode && states[idx].steadyAlways
             }
+        basePositions =
+            Array(ledCount) { idx ->
+                byIdx[idx]?.takeIf { it.status != LedStatus.UNSEEN }?.position()
+            }
     }
 
     fun setSyncLocked(delayMs: Double): LiveScanProgressSnapshot = synchronized(this) {
         liveSyncLocked = true
         syncDelayMs = delayMs
         buildSnapshotLocked()
+    }
+
+    fun setGpuAcceleration(enabled: Boolean): LiveScanProgressSnapshot = synchronized(this) {
+        usingGpuAcceleration = enabled
+        buildSnapshotLocked()
+    }
+
+    fun setActiveGroupCount(groups: Int): LiveScanProgressSnapshot = synchronized(this) {
+        activeGroupCount = groups.coerceIn(1, 4)
+        buildSnapshotLocked()
+    }
+
+    /**
+     * Builds the dynamic per-cycle LED membership for the next rotation:
+     * - Drops already-saturated targets (and locked anchors once sufficient anchors are locked) so
+     *   remaining LEDs flash 2x-4x more frequently (`4 -> 2 -> 1` groups as pool shrinks).
+     * - Re-shuffles LED order across rotations and greedily separates spatially close missing
+     *   LEDs into distinct groups when 3D priors are available so blooming neighbors don't collide.
+     */
+    fun buildNextRotationCycles(rotationIndex: Int, maxPerCycle: Int = 180): List<IntArray> =
+        synchronized(this) {
+            if (ledCount <= 0) return emptyList()
+            val clampedMax = maxPerCycle.coerceIn(16, 256)
+            val active = ArrayList<Int>(ledCount)
+            for (idx in 0 until ledCount) {
+                when (roles[idx]) {
+                    RescanLedRole.IGNORED -> Unit
+                    RescanLedRole.ANCHOR ->
+                        if (states[idx] != LiveLedState.ANCHOR_LOCKED) active.add(idx)
+                    RescanLedRole.TARGET ->
+                        if (states[idx] != LiveLedState.TARGET_SATURATED) active.add(idx)
+                }
+            }
+            if (active.isEmpty()) {
+                for (idx in 0 until ledCount) {
+                    if (roles[idx] != RescanLedRole.IGNORED) active.add(idx)
+                }
+            }
+            if (active.isEmpty()) return emptyList()
+
+            val groupCount = ceil(active.size / clampedMax.toDouble()).toInt().coerceIn(1, 4)
+            activeGroupCount = groupCount
+            if (groupCount == 1) {
+                val sorted = active.sortedBy { mixHash(it, rotationIndex) }
+                return listOf(sorted.toIntArray())
+            }
+
+            val shuffled = active.sortedBy { mixHash(it, rotationIndex) }
+            val buckets = Array(groupCount) { ArrayList<Int>(clampedMax) }
+            val cap = ceil(shuffled.size / groupCount.toDouble()).toInt().coerceAtLeast(1)
+
+            if (isRescanMode) {
+                val bucketPos = Array(groupCount) { ArrayList<Vec3>(cap) }
+                for (ledIdx in shuffled) {
+                    val pos = basePositions[ledIdx]
+                    if (pos == null) {
+                        var bestG = 0
+                        for (g in 1 until groupCount) {
+                            if (buckets[g].size < buckets[bestG].size) bestG = g
+                        }
+                        buckets[bestG].add(ledIdx)
+                    } else {
+                        var bestG = -1
+                        var bestMinD2 = -1.0
+                        for (g in 0 until groupCount) {
+                            if (buckets[g].size >= cap) continue
+                            val pts = bucketPos[g]
+                            val minD2 =
+                                if (pts.isEmpty()) {
+                                    Double.POSITIVE_INFINITY
+                                } else {
+                                    var m = Double.POSITIVE_INFINITY
+                                    for (p in pts) {
+                                        val d2 = (p - pos).normSq()
+                                        if (d2 < m) m = d2
+                                    }
+                                    m
+                                }
+                            if (minD2 > bestMinD2) {
+                                bestMinD2 = minD2
+                                bestG = g
+                            }
+                        }
+                        if (bestG < 0) bestG = 0
+                        buckets[bestG].add(ledIdx)
+                        bucketPos[bestG].add(pos)
+                    }
+                }
+            } else {
+                for (k in shuffled.indices) {
+                    buckets[k % groupCount].add(shuffled[k])
+                }
+            }
+
+            return buckets.mapNotNull { list -> if (list.isEmpty()) null else list.toIntArray() }
+        }
+
+    private fun mixHash(ledIndex: Int, rotationIndex: Int): Int {
+        var h = ledIndex * 0x9E3779B9.toInt() xor (rotationIndex * 0x85EBCA6B.toInt())
+        h = (h xor (h ushr 16)) * 0x7FEB352D
+        h = (h xor (h ushr 15)) * 0x846CA68B.toInt()
+        return h xor (h ushr 16)
     }
 
     fun ingestCycle(
@@ -417,7 +529,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             anchorsTotalCount = anchorsTotal,
             anchorsLockedCount = anchorsLocked,
             totalDecodedLeds = totalDecoded,
-            totalLockedLeds = totalLocked
+            totalLockedLeds = totalLocked,
+            activeGroupCount = activeGroupCount,
+            usingGpuAcceleration = usingGpuAcceleration
         )
     }
 }

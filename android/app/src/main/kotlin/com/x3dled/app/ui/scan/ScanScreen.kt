@@ -598,30 +598,30 @@ private fun ScanPreviewCard(diagnostics: ScanLiveDiagnostics) {
 
                 if (diagnostics.isScanning && !diagnostics.isReplayMode) {
                     val lp = diagnostics.liveProgress
+                    val accel = if (lp.usingGpuAcceleration) "GPU" else "CPU"
                     val pillText =
                         when {
-                            lp.isRescanMode && !lp.liveSyncLocked -> "Calibrating sync…"
+                            lp.isRescanMode && !lp.liveSyncLocked -> "Calibrating sync… • $accel"
                             lp.isRescanMode ->
                                 "Sync ✓ • ${lp.missingLockedCount}/${lp.expectedMissingCount} " +
-                                    "missing • ${lp.missingPartialCount} partial"
+                                    "missing • ${lp.activeGroupCount}g • $accel"
                             lp.decodedCycles > 0 ->
-                                "Decoded: ${lp.totalDecodedLeds} • Locked: ${lp.totalLockedLeds}"
-                            else -> null
+                                "Decoded: ${lp.totalDecodedLeds} • Locked: ${lp.totalLockedLeds}" +
+                                    " • ${lp.activeGroupCount}g • $accel"
+                            else -> "$accel live ready"
                         }
-                    if (pillText != null) {
-                        Text(
-                            text = pillText,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier =
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    Text(
+                        text = pillText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
 
                 // HUD metrics bar at bottom

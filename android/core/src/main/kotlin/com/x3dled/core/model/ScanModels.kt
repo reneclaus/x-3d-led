@@ -106,7 +106,8 @@ data class ScanSession(
     val codec: CodecConfig = CodecConfig(),
     val wledEvents: List<WledEvent> = emptyList(),
     val frames: List<ScanFrameMeta> = emptyList(),
-    val roomPlanes: List<RoomPlane> = emptyList()
+    val roomPlanes: List<RoomPlane> = emptyList(),
+    val cycleLedMap: Map<Int, List<Int>> = emptyMap()
 ) {
     companion object {
         val jsonFormat: Json = LedCloud.jsonFormat

@@ -92,6 +92,17 @@ object SparseEccCodec {
         }
     }
 
+    fun localSlotState(localIndex: Int, slotInCycle: Int): Boolean {
+        require(slotInCycle in 0 until CODE_LENGTH) {
+            "slotInCycle must be 0..15, got $slotInCycle"
+        }
+        if (slotInCycle == 0) return false
+        if (localIndex !in 0..255) return false
+        if (slotInCycle == 1 || slotInCycle == 15) return true
+        val word = CODEBOOK_13_8[localIndex]
+        return ((word ushr (slotInCycle - 2)) and 1) != 0
+    }
+
     fun ledSlotState(
         ledIndex: Int,
         slotInCycle: Int,
@@ -103,11 +114,7 @@ object SparseEccCodec {
         }
         if (slotInCycle == 0) return false
         if (ledIndex % groupCount != activeGroup) return false
-        if (slotInCycle == 1 || slotInCycle == 15) return true
-        val localIndex = ledIndex / groupCount
-        if (localIndex !in 0..255) return false
-        val word = CODEBOOK_13_8[localIndex]
-        return ((word ushr (slotInCycle - 2)) and 1) != 0
+        return localSlotState(ledIndex / groupCount, slotInCycle)
     }
 
     fun renderCalibrationPattern(slotIndex: Int, onValue: Int = 255, outBuffer: RgbBuffer) {
@@ -188,6 +195,46 @@ object SparseEccCodec {
                 outBuffer.setLed(i, (rgb ushr 16) and 0xFF, (rgb ushr 8) and 0xFF, rgb and 0xFF)
             } else {
                 outBuffer.setLed(i, 0, 0, 0)
+            }
+        }
+    }
+
+    /**
+     * Renders a slot for dynamically packed cycle membership ([cycleLeds], where position
+     * `localIdx` determines the 13-bit codeword). All inactive LEDs retain [idleRgbColors] (if
+     * non-zero), while [steadyAlwaysMask] LEDs hold their solid color on every slot.
+     */
+    fun renderDynamicEncodingPattern(
+        slotInCycle: Int,
+        cycleLeds: IntArray,
+        activeRgbColors: IntArray,
+        idleRgbColors: IntArray,
+        steadyAlwaysMask: BooleanArray,
+        outBuffer: RgbBuffer
+    ) {
+        for (i in 0 until outBuffer.ledCount) {
+            val idle = if (i < idleRgbColors.size) idleRgbColors[i] else 0
+            if (idle != 0) {
+                outBuffer.setLed(i, (idle ushr 16) and 0xFF, (idle ushr 8) and 0xFF, idle and 0xFF)
+            } else {
+                outBuffer.setLed(i, 0, 0, 0)
+            }
+        }
+        val activeLimit = minOf(cycleLeds.size, 256)
+        for (localIdx in 0 until activeLimit) {
+            val ledIdx = cycleLeds[localIdx]
+            if (ledIdx !in 0 until outBuffer.ledCount) continue
+            if (ledIdx < steadyAlwaysMask.size && steadyAlwaysMask[ledIdx]) continue
+            val active = if (ledIdx < activeRgbColors.size) activeRgbColors[ledIdx] else 0xFFFFFF
+            if (active != 0 && localSlotState(localIdx, slotInCycle)) {
+                outBuffer.setLed(
+                    ledIdx,
+                    (active ushr 16) and 0xFF,
+                    (active ushr 8) and 0xFF,
+                    active and 0xFF
+                )
+            } else {
+                outBuffer.setLed(ledIdx, 0, 0, 0)
             }
         }
     }
