@@ -166,7 +166,7 @@ class RescanGuidanceTest {
         tracker.ingestCycle(5, obsFewAnchors, frames)
         assertEquals(LiveLedState.ANCHOR_NEEDED, tracker.stateOf(anchorIndices.first()))
 
-        // Locking 16+ anchors dims locked anchors to ANCHOR_LOCKED
+        // Locking 16+ anchors dims locked anchors to ANCHOR_LOCKED, but persistent anchors stay active
         val obsManyAnchors =
             anchorIndices.take(18).flatMap { idx ->
                 listOf(
@@ -177,6 +177,11 @@ class RescanGuidanceTest {
         tracker.ingestCycle(6, obsManyAnchors, frames)
         tracker.ingestCycle(7, obsManyAnchors, frames)
         assertEquals(LiveLedState.ANCHOR_LOCKED, tracker.stateOf(anchorIndices.first()))
+        val activeAfterLock = tracker.buildNextRotationCycles(0).flatMap { it.toList() }.toSet()
+        assertTrue(
+            "Expected persistent rescan anchors to stay active after locking",
+            anchorIndices.any { it in activeAfterLock }
+        )
     }
 
     @Test
@@ -292,7 +297,7 @@ class RescanGuidanceTest {
         assertEquals(0xFF55FF, freshTracker.snapshotRgbColors()[targetLed])
         freshTracker.ingestCycle(1, listOf(obsFor(f2), obsFor(f3)), frames, intrinsics = intr)
         assertEquals(LiveLedState.TARGET_LOCKED, freshTracker.stateOf(targetLed))
-        assertEquals(0x008000, freshTracker.snapshotRgbColors()[targetLed])
+        assertEquals(LiveLedState.TARGET_LOCKED.packedRgb, freshTracker.snapshotRgbColors()[targetLed])
     }
 
     @Test

@@ -400,5 +400,172 @@ class ReconstructionAlgorithmsTest {
         assertEquals(30, retainedCount)
     }
 
+    @Test
+    fun `long scan heavy drift with relocalization jump closes loop via bundle adjuster`() {
+        val intrinsics = CameraIntrinsics(640, 480, 520.0, 520.0, 320.0, 240.0)
+        val nFrames = 1800
+        val nLeds = 40
+        val truePoints =
+            (0 until nLeds).map { i ->
+                val a = 2.0 * PI * i / nLeds
+                Vec3(0.45 * cos(a), 0.45 * sin(a), 0.35 + 1.4 * i / nLeds)
+            }
+
+        val driftedPoses = HashMap<Int, CameraPose>(nFrames)
+        val timestamps = HashMap<Int, Double>(nFrames)
+        val obs = ArrayList<LedObservation>()
+
+        // Two revolutions around the tree, with 30cm + 10deg cumulative drift AND a 22cm jump at mid-scan
+        for (k in 0 until nFrames) {
+            val frac = k.toDouble() / (nFrames - 1)
+            val angle = 4.0 * PI * frac
+            val trueEye = Vec3(2.15 * cos(angle), 2.15 * sin(angle), 1.0)
+            val truePose = CameraPose.lookAt(trueEye, Vec3(0.0, 0.0, 1.0))
+
+            val jump = if (k >= nFrames / 2) Vec3(0.18, -0.11, 0.05) else Vec3.ZERO
+            val driftOffset = Vec3(0.22 * frac, -0.18 * frac, 0.08 * frac) + jump
+            val driftedEye = trueEye + driftOffset
+            val driftedPose =
+                CameraPose.lookAt(
+                    driftedEye,
+                    Vec3(0.18 * frac, -0.12 * frac, 1.0 + 0.10 * frac) + jump * 0.5
+                )
+            val fIdx = if (k >= nFrames / 2) k + 25 else k
+            driftedPoses[fIdx] = driftedPose
+            timestamps[fIdx] = if (k >= nFrames / 2) k * 33.3 + 600.0 else k * 33.3
+
+            if (k % 8 == 0) {
+                for (i in 0 until nLeds) {
+                    val px = truePose.projectWorldPoint(truePoints[i], intrinsics) ?: continue
+                    if (intrinsics.contains(px.u, px.v)) {
+                        obs.add(LedObservation(ledIndex = i, frameIndex = fIdx, u = px.u, v = px.v))
+                    }
+                }
+            }
+        }
+
+        val initTri =
+            Triangulator.triangulateAll(
+                ledCount = nLeds,
+                observations = obs,
+                posesByFrame = driftedPoses,
+                intrinsics = intrinsics,
+                minParallaxDeg = 4.0,
+                ransacThreshPx = 18.0,
+                maxReprojPx = 15.0
+            )
+        val ba =
+            BundleAdjuster.refine(
+                initialPoses = driftedPoses,
+                initialPoints = initTri,
+                observations = obs,
+                intrinsics = intrinsics,
+                outerIterations = 8,
+                frameTimestampsMs = timestamps
+            )
+        assertTrue(
+            ba.refinedPoints.size >= (nLeds * 0.95).toInt(),
+            "Expected >= 95% recovered after BA, got ${ba.refinedPoints.size}/$nLeds"
+        )
+        val refinedMedianErrCm =
+            ba.refinedPoints.entries
+                .map { (idx, tri) -> (tri.position - truePoints[idx]).norm() * 100.0 }
+                .sorted()[ba.refinedPoints.size / 2]
+        assertTrue(
+            refinedMedianErrCm < 2.5,
+            "Expected median 3D error < 2.5 cm after loop closure, got $refinedMedianErrCm cm"
+        )
+    }
+
+    @Test
+    fun `long rescan with heavy drift and no loop closure aligns via base anchors and merges`() {
+        val intrinsics = CameraIntrinsics(640, 480, 520.0, 520.0, 320.0, 240.0)
+        val nLeds = 80
+        val truePoints =
+            (0 until nLeds).map { i ->
+                val a = i * 0.35
+                val r = 0.48 * (1.0 - 0.55 * i / nLeds)
+                Vec3(r * cos(a), r * sin(a), 0.25 + 1.5 * i / nLeds)
+            }
+        // Base cloud has 50 measured LEDs (every 1..2 LEDs) and 30 missing LEDs (indices 50..79)
+        val baseMeasuredIds = (0 until 50).toSet()
+        val basePts =
+            truePoints.mapIndexed { i, p ->
+                LedPoint(
+                    index = i,
+                    x = p.x,
+                    y = p.y,
+                    z = p.z,
+                    status = if (i in baseMeasuredIds) LedStatus.MEASURED else LedStatus.INTERPOLATED,
+                    confidence = if (i in baseMeasuredIds) 0.9 else 0.2,
+                    observationCount = if (i in baseMeasuredIds) 10 else 0,
+                    reprojectionErrorPx = 0.5
+                )
+            }
+        val baseCloud = LedCloud(treeId = "base-rescan-drift", ledCount = nLeds, leds = basePts)
+        val anchorPriorPoints =
+            basePts.filter { it.status == LedStatus.MEASURED }.associate { it.index to it.position() }
+
+        // Single-pass walk (no loop closure) with 35cm cumulative drift across 600 frames
+        val nFrames = 600
+        val driftedPoses = HashMap<Int, CameraPose>(nFrames)
+        val obs = ArrayList<LedObservation>()
+        val activeRescanLeds = (0 until 50 step 2).toSet() + (50 until 80).toSet()
+        for (k in 0 until nFrames) {
+            val frac = k.toDouble() / (nFrames - 1)
+            val angle = -0.8 * PI + 1.6 * PI * frac
+            val trueEye = Vec3(2.1 * cos(angle), 2.1 * sin(angle), 1.0)
+            val truePose = CameraPose.lookAt(trueEye, Vec3(0.0, 0.0, 1.0))
+
+            val drift = Vec3(0.28 * frac, -0.21 * frac, 0.08 * frac)
+            val driftedPose =
+                CameraPose.lookAt(
+                    trueEye + drift,
+                    Vec3(0.12 * frac, -0.10 * frac, 1.0 + 0.06 * frac)
+                )
+            driftedPoses[k] = driftedPose
+            if (k % 4 == 0) {
+                for (i in activeRescanLeds) {
+                    val px = truePose.projectWorldPoint(truePoints[i], intrinsics) ?: continue
+                    if (intrinsics.contains(px.u, px.v)) {
+                        obs.add(LedObservation(ledIndex = i, frameIndex = k, u = px.u, v = px.v))
+                    }
+                }
+            }
+        }
+
+        val initTri =
+            Triangulator.triangulateAll(
+                ledCount = nLeds,
+                observations = obs,
+                posesByFrame = driftedPoses,
+                intrinsics = intrinsics,
+                minParallaxDeg = 4.0,
+                ransacThreshPx = 18.0,
+                maxReprojPx = 15.0
+            )
+        val ba =
+            BundleAdjuster.refine(
+                initialPoses = driftedPoses,
+                initialPoints = initTri,
+                observations = obs,
+                intrinsics = intrinsics,
+                outerIterations = 8,
+                anchorPriorPoints = anchorPriorPoints
+            )
+        val suppPts = StrandPriorProcessor.process(nLeds, ba.refinedPoints, sparseMode = true)
+        val suppCloud = LedCloud(treeId = "supp-drift", ledCount = nLeds, leds = suppPts)
+        val merged = CloudMerger.merge(baseCloud, suppCloud).getOrThrow()
+
+        assertTrue(
+            merged.newlyMeasuredCount >= 28,
+            "Expected >= 28/30 newly measured LEDs merged, got ${merged.newlyMeasuredCount}"
+        )
+        assertTrue(
+            merged.alignmentRmsCm < 2.5,
+            "Expected alignment RMS < 2.5 cm, got ${merged.alignmentRmsCm} cm"
+        )
+    }
+
     private fun absSum(vals: List<Double>): Double = kotlin.math.abs(vals.sum() / vals.size)
 }

@@ -84,6 +84,7 @@ class ScanOrchestrator(
 
     private var isDemoSession = false
     private var isRescanSession = false
+    private var activeRescanBaseCloud: LedCloud? = null
     private var demoBundle: DemoScanBundle? = null
     private var liveCacheDir: File? = null
     private var capturedIntrinsics: CameraIntrinsics? = null
@@ -270,13 +271,20 @@ class ScanOrchestrator(
                     },
                     blobExtractor = if (useDemoMap) null else glBlobExtractor,
                     sparseRescanMode = isRescanSession,
+                    rescanBaseCloud = if (isRescanSession) activeRescanBaseCloud else null,
                     onProgress = onProgress
                 )
             }.onSuccess { res ->
+                val validCount = session.frames.count { it.trackingValid }
                 Log.i(
                     TAG,
-                    "Reconstruction complete: measured=${res.stats.measuredCount}/" +
-                        "${res.cloud.ledCount}, syncDelay=${res.stats.syncDelayMs}ms"
+                    "Reconstruction complete: decoded=${res.stats.uniqueDecodedCount}, " +
+                        "tri0=${res.stats.initialTriangulatedCount}, " +
+                        "postBA=${res.stats.postBaTriangulatedCount}, " +
+                        "measured=${res.stats.measuredCount}/${res.cloud.ledCount}, " +
+                        "interpolated=${res.stats.interpolatedCount}, " +
+                        "syncDelay=${res.stats.syncDelayMs}ms (conf=${res.stats.syncConfidence}), " +
+                        "frames=$validCount/${session.frames.size}"
                 )
             }.onFailure { err ->
                 Log.e(TAG, "Reconstruction failed: ${err.message}", err)
@@ -320,6 +328,7 @@ class ScanOrchestrator(
         completedCyclesChannel = null
         isDemoSession = isReplay
         isRescanSession = !isReplay && rescanBaseCloud != null && rescanBaseCloud.measuredCount > 0
+        activeRescanBaseCloud = if (isRescanSession) rescanBaseCloud else null
         if (!isReplay) demoBundle = null
         glBlobExtractor?.close()
         glBlobExtractor = null
@@ -397,7 +406,8 @@ class ScanOrchestrator(
                             timestampMs = frame.timestampMs,
                             pose = frame.pose,
                             imagePath = path,
-                            meanLuma = lumaAvg
+                            meanLuma = lumaAvg,
+                            trackingValid = frame.trackingHealth == TrackingHealth.TRACKING
                         )
                     if (isDemoSession) {
                         demoFramesByPath[meta.imagePath] = frame.image
@@ -529,10 +539,10 @@ class ScanOrchestrator(
                     for (groupIdx in rotationCycles.indices) {
                         val cycleLeds = rotationCycles[groupIdx]
                         recordedCycleLedMap[cycleIdx] = cycleLeds.toList()
+                        val pal = tracker?.snapshotColorPalette()
                         for (slotInCycle in 0 until codec.codeLength) {
                             if (!isActive) return@launch
                             val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
-                            val pal = tracker?.snapshotColorPalette()
                             if (pal != null) {
                                 SparseEccCodec.renderDynamicEncodingPattern(
                                     slotInCycle = slotInCycle,
@@ -638,7 +648,7 @@ class ScanOrchestrator(
             val tMax = cycleEndMs + syncDelayMs + 150.0
             val cycleFrames =
                 synchronized(capturedFrames) {
-                    capturedFrames.filter { it.timestampMs in tMin..tMax }
+                    capturedFrames.filter { it.trackingValid && it.timestampMs in tMin..tMax }
                 }
             if (cycleFrames.size < 4) continue
 

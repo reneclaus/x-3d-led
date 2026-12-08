@@ -87,39 +87,60 @@ object Triangulator {
         if (maxParallaxDeg < minParallaxDeg) return null
 
         // Subsample diverse candidate indices for pairwise RANSAC
-        val step = maxOf(1, rays.size / 14)
-        val candIdx = (rays.indices step step).toList()
+        val isLongMultiPass = rays.size > 40
+        val maxCands = 28
+        val candIdx =
+            if (!isLongMultiPass) {
+                val step = maxOf(1, rays.size / 14)
+                (rays.indices step step).toList()
+            } else {
+                (0 until maxCands).map { k ->
+                    ((k.toLong() * rays.lastIndex) / (maxCands - 1)).toInt()
+                }.distinct()
+            }
 
         var bestInit: Vec3? = null
         var bestScore = Double.NEGATIVE_INFINITY
         val minAngleRad = Math.toRadians(minParallaxDeg)
 
+        fun evalPair(i: Int, j: Int, requireBaseline: Boolean) {
+            if (i >= j) return
+            val r1 = rays[i].second
+            val r2 = rays[j].second
+            if (requireBaseline && (r1.origin - r2.origin).norm() < 0.05) return
+            val dot = r1.direction.dot(r2.direction).coerceIn(-1.0, 1.0)
+            if (acos(dot) < minAngleRad) return
+
+            val mid =
+                closestMidpoint(r1.origin, r1.direction, r2.origin, r2.direction) ?: return
+            // Truncated quadratic RANSAC score
+            var score = 0.0
+            for ((obs, _) in rays) {
+                val pose = posesByFrame[obs.frameIndex]!!
+                val proj = pose.projectWorldPoint(mid, intrinsics) ?: continue
+                val err = hypot(proj.u - obs.u, proj.v - obs.v)
+                if (err < ransacThreshPx) {
+                    val ratio = err / ransacThreshPx
+                    score += obs.weight * (1.0 - ratio * ratio)
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestInit = mid
+            }
+        }
+
         for (ii in candIdx.indices) {
             val i = candIdx[ii]
-            val r1 = rays[i].second
             for (jj in ii + 1 until candIdx.size) {
-                val j = candIdx[jj]
-                val r2 = rays[j].second
-                val dot = r1.direction.dot(r2.direction).coerceIn(-1.0, 1.0)
-                if (acos(dot) < minAngleRad) continue
-
-                val mid =
-                    closestMidpoint(r1.origin, r1.direction, r2.origin, r2.direction) ?: continue
-                // Truncated quadratic RANSAC score
-                var score = 0.0
-                for ((obs, ray) in rays) {
-                    val pose = posesByFrame[obs.frameIndex]!!
-                    val proj = pose.projectWorldPoint(mid, intrinsics) ?: continue
-                    val err = hypot(proj.u - obs.u, proj.v - obs.v)
-                    if (err < ransacThreshPx) {
-                        val ratio = err / ransacThreshPx
-                        score += obs.weight * (1.0 - ratio * ratio)
-                    }
-                }
-                if (score > bestScore) {
-                    bestScore = score
-                    bestInit = mid
-                }
+                evalPair(i, candIdx[jj], requireBaseline = isLongMultiPass)
+            }
+        }
+        if (isLongMultiPass) {
+            val localStep = maxOf(4, rays.size / 30)
+            for (k in 0 until rays.lastIndex) {
+                val j = minOf(rays.lastIndex, k + localStep)
+                if (j > k) evalPair(k, j, requireBaseline = true)
             }
         }
 

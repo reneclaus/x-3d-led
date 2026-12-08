@@ -30,7 +30,7 @@ object StrandPriorProcessor {
             neighborDists.add((a.position - b.position).norm())
         }
         val cleanDists = neighborDists.filter { it < 0.30 }.ifEmpty { neighborDists }
-        val isSparseRescan = sparseMode && cleanDists.size < 10
+        val isSparseRescan = sparseMode
         val globalP50 =
             if (cleanDists.size >= 10) {
                 val sorted = cleanDists.sorted()

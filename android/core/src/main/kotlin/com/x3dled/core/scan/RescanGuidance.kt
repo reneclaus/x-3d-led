@@ -31,12 +31,12 @@ enum class LiveLedState(
     val steadyAlways: Boolean = false
 ) {
     IGNORED(activeRgb = 0x000000, idleRgb = 0x000000),
-    ANCHOR_NEEDED(activeRgb = 0x555555, idleRgb = 0x000000),
-    ANCHOR_LOCKED(activeRgb = 0x101218, idleRgb = 0x000000),
+    ANCHOR_NEEDED(activeRgb = 0x808080, idleRgb = 0x000000),
+    ANCHOR_LOCKED(activeRgb = 0x686868, idleRgb = 0x000000),
     TARGET_UNSEEN(activeRgb = 0xFF7018, idleRgb = 0x280000),
     TARGET_PARTIAL(activeRgb = 0xFF55FF, idleRgb = 0x240030),
-    TARGET_LOCKED(activeRgb = 0x008000, idleRgb = 0x000E00),
-    DRIFT_ANCHOR(activeRgb = 0x006000, idleRgb = 0x000000),
+    TARGET_LOCKED(activeRgb = 0x18B818, idleRgb = 0x000E00),
+    DRIFT_ANCHOR(activeRgb = 0x20B820, idleRgb = 0x000000),
     TARGET_SATURATED(activeRgb = 0x000000, idleRgb = 0x000000, steadyAlways = true);
 
     val packedRgb: Int get() = activeRgb
@@ -136,6 +136,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private val expectedMissingMask: BooleanArray = BooleanArray(ledCount)
     private val expectedMissingTotal: Int
     private val anchorsTotal: Int
+    private val persistentRescanAnchors: Set<Int>
 
     private val seenCycles: Array<MutableSet<Int>> = Array(ledCount) { HashSet(4) }
     private val obsCounts: IntArray = IntArray(ledCount)
@@ -166,6 +167,15 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
         val anchorSet =
             if (isRescanMode) {
                 RescanGuidance.selectAnchors(baseCloud!!, maxAnchors)
+            } else {
+                emptySet()
+            }
+        persistentRescanAnchors =
+            if (isRescanMode) {
+                RescanGuidance.selectAnchors(
+                    baseCloud!!,
+                    minOf(maxAnchors, MAX_RESCAN_PERSISTENT_ANCHORS)
+                )
             } else {
                 emptySet()
             }
@@ -264,7 +274,11 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                 when (roles[idx]) {
                     RescanLedRole.IGNORED -> Unit
                     RescanLedRole.ANCHOR ->
-                        if (states[idx] != LiveLedState.ANCHOR_LOCKED) active.add(idx)
+                        if (states[idx] != LiveLedState.ANCHOR_LOCKED ||
+                            idx in persistentRescanAnchors
+                        ) {
+                            active.add(idx)
+                        }
                     RescanLedRole.TARGET ->
                         if (states[idx] != LiveLedState.TARGET_SATURATED) active.add(idx)
                 }
@@ -566,7 +580,8 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     }
 
     companion object {
-        private const val MAX_FRESH_DRIFT_ANCHORS: Int = 24
-        private const val MIN_DRIFT_ANCHOR_SPACING_M: Double = 0.25
+        private const val MAX_FRESH_DRIFT_ANCHORS: Int = 48
+        private const val MIN_DRIFT_ANCHOR_SPACING_M: Double = 0.20
+        private const val MAX_RESCAN_PERSISTENT_ANCHORS: Int = 32
     }
 }

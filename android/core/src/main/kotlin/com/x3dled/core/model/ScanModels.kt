@@ -95,7 +95,8 @@ data class ScanFrameMeta(
     val timestampMs: Double,
     val pose: CameraPose,
     val imagePath: String,
-    val meanLuma: Double = 0.0
+    val meanLuma: Double = 0.0,
+    val trackingValid: Boolean = true
 )
 
 @Serializable

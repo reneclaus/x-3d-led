@@ -2,6 +2,7 @@ package com.x3dled.core.recon
 
 import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanSession
 import com.x3dled.core.scan.FrameBlobExtractor
@@ -45,10 +46,11 @@ object ReconstructionPipeline {
     fun run(
         session: ScanSession,
         treeId: String = "reconstructed-tree",
-        baIterations: Int = 6,
+        baIterations: Int = 8,
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         blobExtractor: FrameBlobExtractor? = null,
         sparseRescanMode: Boolean = false,
+        rescanBaseCloud: LedCloud? = null,
         onProgress: (ReconstructionStage, Float) -> Unit = { _, _ -> }
     ): ReconstructionResult {
         onProgress(ReconstructionStage.SYNC_CALIBRATION, 0.05f)
@@ -61,7 +63,8 @@ object ReconstructionPipeline {
             )
 
         onProgress(ReconstructionStage.DECODING, 0.15f)
-        val treeCenterEst = estimateOrbitCenterDistance(session.frames)
+        val validFrames = session.frames.filter { it.trackingValid }.ifEmpty { session.frames }
+        val treeCenterEst = estimateOrbitCenterDistance(validFrames)
         val extraction =
             ShortWindowTracker.extractWithCache(
                 session = session,
@@ -79,7 +82,7 @@ object ReconstructionPipeline {
         val uniqueDecoded = observations.map { it.ledIndex }.toSet().size
 
         onProgress(ReconstructionStage.TRIANGULATION, 0.55f)
-        val initialPoses = session.frames.associate { it.frameIndex to it.pose }
+        val initialPoses = validFrames.associate { it.frameIndex to it.pose }
         val initialTri =
             Triangulator.triangulateAll(
                 ledCount = session.ledCount,
@@ -92,13 +95,20 @@ object ReconstructionPipeline {
             )
 
         onProgress(ReconstructionStage.BUNDLE_ADJUSTMENT, 0.72f)
+        val anchorPriorPoints =
+            rescanBaseCloud?.leds
+                ?.filter { it.status == LedStatus.MEASURED }
+                ?.associate { it.index to it.position() }
+                .orEmpty()
         val baResult =
             BundleAdjuster.refine(
                 initialPoses = initialPoses,
                 initialPoints = initialTri,
                 observations = observations,
                 intrinsics = session.intrinsics,
-                outerIterations = baIterations
+                outerIterations = baIterations,
+                frameTimestampsMs = validFrames.associate { it.frameIndex to it.timestampMs },
+                anchorPriorPoints = anchorPriorPoints
             )
 
         onProgress(ReconstructionStage.STRAND_PRIOR, 0.85f)

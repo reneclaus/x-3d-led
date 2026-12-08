@@ -28,12 +28,54 @@ object CloudMerger {
         val alignmentRmsCm: Double
     )
 
-    private data class Similarity3(
+    internal data class Similarity3(
         val scale: Double,
         val rotation: Quaternion,
         val translation: Vec3
     ) {
         fun transform(p: Vec3): Vec3 = rotation.rotate(p) * scale + translation
+    }
+
+    /**
+     * Fits a robust 3D similarity transform (`dst ~= scale * R * src + t`, scale clamped
+     * `0.94..1.06`) using deterministic 3-point RANSAC rigid consensus followed by 4-iteration
+     * Huber IRLS refinement.
+     */
+    internal fun fitRobustSimilarity(src: List<Vec3>, dst: List<Vec3>): Similarity3 {
+        require(src.size == dst.size && src.isNotEmpty()) {
+            "Expected matching non-empty point lists, got ${src.size} vs ${dst.size}"
+        }
+        val m = src.size
+        var transform =
+            if (m >= 8) {
+                ransacRigidInit(src.toTypedArray(), dst.toTypedArray())
+            } else {
+                fitWeightedSimilarity(
+                    src = src,
+                    dst = dst,
+                    weights = DoubleArray(m) { 1.0 },
+                    allowScale = m >= 4
+                )
+            }
+        repeat(4) {
+            val weights =
+                DoubleArray(m) { k ->
+                    val err = (transform.transform(src[k]) - dst[k]).norm()
+                    when {
+                        err <= 0.025 -> 1.0
+                        err <= 0.055 -> 0.025 / err
+                        else -> 1e-4
+                    }
+                }
+            transform =
+                fitWeightedSimilarity(
+                    src = src,
+                    dst = dst,
+                    weights = weights,
+                    allowScale = m >= 4
+                )
+        }
+        return transform
     }
 
     fun merge(base: LedCloud, supplement: LedCloud): Result<MergeResult> {
@@ -59,18 +101,9 @@ object CloudMerger {
             )
         }
 
-        // 1. Deterministic 3-point RANSAC rigid consensus (handles branches shifted by ornaments)
-        var transform =
-            if (commonIndices.size >= 8) {
-                ransacRigidInit(commonIndices, suppByIdx, baseByIdx)
-            } else {
-                fitWeightedSimilarity(
-                    src = commonIndices.map { suppByIdx[it]!!.position() },
-                    dst = commonIndices.map { baseByIdx[it]!!.position() },
-                    weights = DoubleArray(commonIndices.size) { 1.0 },
-                    allowScale = true
-                )
-            }
+        val srcAll = commonIndices.map { suppByIdx[it]!!.position() }
+        val dstAll = commonIndices.map { baseByIdx[it]!!.position() }
+        val transform = fitRobustSimilarity(srcAll, dstAll)
 
         var inliers =
             commonIndices.filter { idx ->
@@ -85,28 +118,6 @@ object CloudMerger {
                 }
         }
         if (inliers.size < 6) inliers = commonIndices
-
-        // 2. Huber IRLS refinement with tight scale bounds (0.94..1.06)
-        val srcAll = commonIndices.map { suppByIdx[it]!!.position() }
-        val dstAll = commonIndices.map { baseByIdx[it]!!.position() }
-        repeat(4) {
-            val weights =
-                DoubleArray(commonIndices.size) { k ->
-                    val err = (transform.transform(srcAll[k]) - dstAll[k]).norm()
-                    when {
-                        err <= 0.025 -> 1.0
-                        err <= 0.055 -> 0.025 / err
-                        else -> 1e-4
-                    }
-                }
-            transform =
-                fitWeightedSimilarity(
-                    src = srcAll,
-                    dst = dstAll,
-                    weights = weights,
-                    allowScale = true
-                )
-        }
 
         val consensus =
             commonIndices.filter { idx ->
@@ -234,14 +245,8 @@ object CloudMerger {
         }
     }
 
-    private fun ransacRigidInit(
-        commonIndices: List<Int>,
-        suppByIdx: Map<Int, LedPoint>,
-        baseByIdx: Map<Int, LedPoint>
-    ): Similarity3 {
-        val m = commonIndices.size
-        val srcPts = Array(m) { suppByIdx[commonIndices[it]]!!.position() }
-        val dstPts = Array(m) { baseByIdx[commonIndices[it]]!!.position() }
+    private fun ransacRigidInit(srcPts: Array<Vec3>, dstPts: Array<Vec3>): Similarity3 {
+        val m = srcPts.size
         val truncSq = 0.025 * 0.025
         var bestLoss = Double.POSITIVE_INFINITY
         var bestModel =

@@ -201,6 +201,7 @@ object ShortWindowTracker {
 
         val slotFrames = ArrayList<SlotFrame>(session.frames.size)
         for (frameMeta in session.frames) {
+            if (!frameMeta.trackingValid) continue
             val tLed = frameMeta.timestampMs - syncDelayMs
             val evIdx = findEventIndex(tLed, encodingEvents) ?: continue
             val ev = encodingEvents[evIdx]
@@ -353,8 +354,8 @@ object ShortWindowTracker {
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
         val claimedEndKeys = HashSet<Pair<Int, Int>>()
 
-        val minDepth = (approxDepthMeters - 0.95).coerceAtLeast(0.8)
-        val maxDepth = approxDepthMeters + 1.25
+        val minDepth = (approxDepthMeters - 0.95).coerceIn(0.8, 1.35)
+        val maxDepth = (approxDepthMeters + 1.25).coerceAtMost(5.0)
         val depthCount = if (fastLiveMode) 7 else 17
         val fallbackDepths =
             DoubleArray(depthCount) { i ->
