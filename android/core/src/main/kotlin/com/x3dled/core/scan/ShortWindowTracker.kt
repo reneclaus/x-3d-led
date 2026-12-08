@@ -512,6 +512,9 @@ object ShortWindowTracker {
         val decodedObs = ArrayList<LedObservation>()
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
         val claimedEndKeys = HashSet<Pair<Int, Int>>()
+        // Live guidance decodes are not covered by the sim retune; keep them first-come.
+        val resolve = tuning.bestTrackPerLed && !fastLiveMode
+        val pending = ArrayList<CandidateDecode>()
 
         val minDepth = (approxDepthMeters - 0.95).coerceIn(0.8, 1.35)
         val maxDepth = (approxDepthMeters + 1.25).coerceAtMost(5.0)
@@ -651,9 +654,10 @@ object ShortWindowTracker {
                         tuning = tuning
                     )
                 if (cand != null) {
+                    if (resolve) pending.add(cand)
                     for (obs in cand.observations) {
                         if (usedSamples.add(obs.ledIndex to obs.frameIndex)) {
-                            decodedObs.add(obs)
+                            if (!resolve) decodedObs.add(obs)
                             if (cand.hammingDist == 0 && cand.erasureCount == 0) {
                                 claimedEndKeys.add(obs.frameIndex to packCoord(obs.u, obs.v))
                             }
@@ -702,9 +706,10 @@ object ShortWindowTracker {
                         tuning = tuning
                     )
                 if (cand != null) {
+                    if (resolve) pending.add(cand)
                     for (obs in cand.observations) {
                         if (usedSamples.add(obs.ledIndex to obs.frameIndex)) {
-                            decodedObs.add(obs)
+                            if (!resolve) decodedObs.add(obs)
                             if (cand.hammingDist == 0 && cand.erasureCount == 0) {
                                 claimedEndKeys.add(obs.frameIndex to packCoord(obs.u, obs.v))
                             }
@@ -761,9 +766,10 @@ object ShortWindowTracker {
                             tuning = tuning
                         )
                     if (cand != null) {
+                        if (resolve) pending.add(cand)
                         for (obs in cand.observations) {
                             if (usedSamples.add(obs.ledIndex to obs.frameIndex)) {
-                                decodedObs.add(obs)
+                                if (!resolve) decodedObs.add(obs)
                                 if (cand.hammingDist == 0 && cand.erasureCount == 0) {
                                     claimedEndKeys.add(obs.frameIndex to packCoord(obs.u, obs.v))
                                 }
@@ -774,7 +780,70 @@ object ShortWindowTracker {
             }
         }
 
-        return decodedObs
+        return if (resolve) resolveClaims(pending, tuning) else decodedObs
+    }
+
+    /**
+     * Global per-cycle claim resolution ([DecoderTuning.bestTrackPerLed]): rank every candidate,
+     * keep the best track per LED and optionally make blobs exclusive to the best-ranked LED.
+     */
+    private fun resolveClaims(
+        pending: List<CandidateDecode>,
+        tuning: DecoderTuning
+    ): List<LedObservation> {
+        if (pending.isEmpty()) return emptyList()
+        val order =
+            pending.indices.sortedWith { a, b ->
+                val r = compareCandidateRank(pending[a], pending[b])
+                if (r != 0) r else a.compareTo(b)
+            }
+        val takenLeds = HashSet<Int>()
+        val takenBlobs = HashSet<Long>()
+        val kept = ArrayList<LedObservation>()
+        val accepted = ArrayList<Pair<Int, List<LedObservation>>>()
+        for (i in order) {
+            val cand = pending[i]
+            if (cand.ledIndex in takenLeds) continue
+            val obs =
+                if (tuning.exclusiveBlobs) {
+                    cand.observations.filter { o ->
+                        (o.frameIndex.toLong() shl 32 or
+                            (packCoord(o.u, o.v).toLong() and 0xFFFFFFFFL)) !in takenBlobs
+                    }
+                } else {
+                    cand.observations
+                }
+            if (obs.size < 4) continue
+            if (obs.size < tuning.exclusiveMinKeepRatio * cand.observations.size) continue
+            takenLeds.add(cand.ledIndex)
+            if (tuning.exclusiveBlobs) {
+                for (o in obs) {
+                    takenBlobs.add(
+                        o.frameIndex.toLong() shl 32 or (packCoord(o.u, o.v).toLong() and 0xFFFFFFFFL)
+                    )
+                }
+            }
+            accepted.add(i to obs)
+        }
+        accepted.sortBy { it.first }
+        for ((_, obs) in accepted) kept.addAll(obs)
+        return kept
+    }
+
+    /** Negative when [a] ranks better than [b]. */
+    private fun compareCandidateRank(a: CandidateDecode, b: CandidateDecode): Int {
+        if (a.hammingDist != b.hammingDist) return a.hammingDist.compareTo(b.hammingDist)
+        if (a.erasureCount != b.erasureCount) return a.erasureCount.compareTo(b.erasureCount)
+        if (a.matchedDistinctOnSlots != b.matchedDistinctOnSlots) {
+            return b.matchedDistinctOnSlots.compareTo(a.matchedDistinctOnSlots)
+        }
+        if (a.unexpectedOffSlots != b.unexpectedOffSlots) {
+            return a.unexpectedOffSlots.compareTo(b.unexpectedOffSlots)
+        }
+        if (a.matchedSlotRatio != b.matchedSlotRatio) {
+            return b.matchedSlotRatio.compareTo(a.matchedSlotRatio)
+        }
+        return b.contrastScore.compareTo(a.contrastScore)
     }
 
     private fun packCoord(u: Double, v: Double): Int =
@@ -949,18 +1018,20 @@ object ShortWindowTracker {
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
                     matchRadiusPx = tuning.epipolarMatchRadiusPx,
-                    cycleLeds = cycleLeds
+                    cycleLeds = cycleLeds,
+                    hammingOneWeight = tuning.hammingOneWeight
                 )
             if (dec != null &&
                 (
-                    !fastLiveMode ||
-                        (
-                            dec.hammingDist == 0 &&
-                                dec.erasureCount == 0 &&
-                                dec.unexpectedOffSlots == 0 &&
-                                dec.matchedDistinctOnSlots >= 5 &&
-                                dec.matchedSlotRatio >= 0.72
-                            )
+                    if (fastLiveMode) {
+                        dec.hammingDist == 0 &&
+                            dec.erasureCount == 0 &&
+                            dec.unexpectedOffSlots == 0 &&
+                            dec.matchedDistinctOnSlots >= 5 &&
+                            dec.matchedSlotRatio >= 0.72
+                    } else {
+                        fullModeAcceptsEpipolar(dec, tuning)
+                    }
                     ) &&
                 isBetterCandidate(dec, best)
             ) {
@@ -993,14 +1064,15 @@ object ShortWindowTracker {
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
                     matchRadiusPx = tuning.fallbackMatchRadiusPx,
-                    cycleLeds = cycleLeds
+                    cycleLeds = cycleLeds,
+                    hammingOneWeight = tuning.hammingOneWeight
                 )
             if (dec != null &&
                 dec.hammingDist == 0 &&
                 dec.erasureCount == 0 &&
                 dec.unexpectedOffSlots == 0 &&
-                dec.matchedDistinctOnSlots >= 5 &&
-                dec.matchedSlotRatio >= 0.78 &&
+                dec.matchedDistinctOnSlots >= tuning.fallbackMinMatchedSlots &&
+                dec.matchedSlotRatio >= tuning.fallbackMinSlotRatio &&
                 isBetterCandidate(dec, best)
             ) {
                 best = dec
@@ -1008,6 +1080,16 @@ object ShortWindowTracker {
         }
 
         return best
+    }
+
+    /** Full-reconstruction acceptance of an epipolar-hypothesis decode (no-op under LEGACY). */
+    private fun fullModeAcceptsEpipolar(dec: CandidateDecode, tuning: DecoderTuning): Boolean {
+        if (dec.erasureCount > tuning.maxErasuresFull) return false
+        if (dec.hammingDist == 0) return true
+        return tuning.allowHammingOneFull &&
+            dec.matchedDistinctOnSlots >= tuning.hammingOneMinMatchedSlots &&
+            dec.matchedSlotRatio >= tuning.hammingOneMinSlotRatio &&
+            dec.unexpectedOffSlots <= tuning.hammingOneMaxUnexpectedOff
     }
 
     private fun isBetterCandidate(cand: CandidateDecode, currentBest: CandidateDecode?): Boolean {
@@ -1035,7 +1117,8 @@ object ShortWindowTracker {
         codeLength: Int,
         approxDepthMeters: Double,
         matchRadiusPx: Double,
-        cycleLeds: IntArray? = null
+        cycleLeds: IntArray? = null,
+        hammingOneWeight: Double
     ): CandidateDecode? {
         scratch.slotCounts.fill(0)
         var sampleCount = 0
@@ -1230,7 +1313,7 @@ object ShortWindowTracker {
         val meanOff = if (offCount > 0) offSum / offCount else blankSignal
         if (meanOn < meanOff * 2.5 + 16.0) return null
 
-        val decodeQuality = if (dec.hammingDistance == 0) 1.0 else 0.72
+        val decodeQuality = if (dec.hammingDistance == 0) 1.0 else hammingOneWeight
         val obsList = ArrayList<LedObservation>(sampleCount)
         val claimedEnd = HashSet<Pair<Int, Int>>()
         var expectedOnMask = 0

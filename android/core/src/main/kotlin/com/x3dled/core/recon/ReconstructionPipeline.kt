@@ -5,7 +5,10 @@ import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanSession
+import com.x3dled.core.model.Vec3
+import com.x3dled.core.scan.DecoderTuning
 import com.x3dled.core.scan.FrameBlobExtractor
+import com.x3dled.core.scan.LedObservation
 import com.x3dled.core.scan.ShortWindowTracker
 import com.x3dled.core.scan.SyncCalibrationResult
 import com.x3dled.core.scan.SyncLatencyCalibrator
@@ -52,6 +55,9 @@ object ReconstructionPipeline {
         sparseRescanMode: Boolean = false,
         rescanBaseCloud: LedCloud? = null,
         decodeParallelism: Int = ShortWindowTracker.defaultParallelism(),
+        decoderTuning: DecoderTuning = DecoderTuning.DEFAULT,
+        debugStages: ((stage: String, points: Map<Int, Vec3>) -> Unit)? = null,
+        debugObservations: ((List<LedObservation>) -> Unit)? = null,
         onProgress: (ReconstructionStage, Float) -> Unit = { _, _ -> }
     ): ReconstructionResult {
         onProgress(ReconstructionStage.SYNC_CALIBRATION, 0.05f)
@@ -74,12 +80,14 @@ object ReconstructionPipeline {
                 approxTreeDepthMeters = treeCenterEst,
                 blobExtractor = blobExtractor,
                 parallelism = decodeParallelism,
+                tuning = decoderTuning,
                 onCycleProgress = { done, total ->
                     val frac = 0.15f + 0.40f * (done.toFloat() / total.coerceAtLeast(1))
                     onProgress(ReconstructionStage.DECODING, frac)
                 }
             )
         val observations = extraction.observations
+        debugObservations?.invoke(observations)
 
         val uniqueDecoded = observations.map { it.ledIndex }.toSet().size
 
@@ -96,6 +104,7 @@ object ReconstructionPipeline {
                 maxReprojPx = 15.0
             )
 
+        debugStages?.invoke("initialTri", initialTri.mapValues { it.value.position })
         onProgress(ReconstructionStage.BUNDLE_ADJUSTMENT, 0.72f)
         val anchorPriorPoints =
             rescanBaseCloud?.leds
@@ -113,6 +122,7 @@ object ReconstructionPipeline {
                 anchorPriorPoints = anchorPriorPoints
             )
 
+        debugStages?.invoke("postBA", baResult.refinedPoints.mapValues { it.value.position })
         onProgress(ReconstructionStage.STRAND_PRIOR, 0.85f)
         val pass1Strand =
             StrandPriorProcessor.process(
@@ -192,6 +202,7 @@ object ReconstructionPipeline {
                 )
         }
         val strandPoints = workingStrand
+        debugStages?.invoke("finalMeasured", workingCleanMap.mapValues { it.value.position })
 
         onProgress(ReconstructionStage.NORMALIZATION, 0.96f)
         val cloud =

@@ -47,6 +47,43 @@ class ShortWindowTrackerParityTest {
     }
 
     @Test
+    fun `default claim resolution makes blobs exclusive and keeps live mode on legacy path`() {
+        val scene = SyntheticScene(seed = 23, dynamicCycles = true)
+        val legacyLive =
+            ShortWindowTracker.extractWithCache(
+                scene.session, 0.0, scene::load, 2.0,
+                fastLiveMode = true, tuning = DecoderTuning.LEGACY, parallelism = 1
+            )
+        val defaultLive =
+            ShortWindowTracker.extractWithCache(
+                scene.session, 0.0, scene::load, 2.0,
+                fastLiveMode = true, tuning = DecoderTuning.DEFAULT, parallelism = 1
+            )
+        assertSameObservations(legacyLive.observations, defaultLive.observations, "live DEFAULT")
+
+        val full =
+            ShortWindowTracker.extractWithCache(
+                scene.session, 0.0, scene::load, 2.0,
+                tuning = DecoderTuning.DEFAULT, parallelism = 1
+            )
+        val fullParallel =
+            ShortWindowTracker.extractWithCache(
+                scene.session, 0.0, scene::load, 2.0,
+                tuning = DecoderTuning.DEFAULT, parallelism = 3
+            )
+        assertSameObservations(full.observations, fullParallel.observations, "full DEFAULT p=3")
+        assertTrue(full.observations.size > 50, "DEFAULT decoded too little (${full.observations.size})")
+        val ledsPerBlob =
+            full.observations.groupBy { Triple(it.frameIndex, it.u, it.v) }.mapValues { e ->
+                e.value.map { it.ledIndex }.toSet()
+            }
+        val shared = ledsPerBlob.filterValues { it.size > 1 }
+        assertTrue(shared.isEmpty(), "blobs claimed by several LEDs: ${shared.entries.take(5)}")
+        val perLedFrame = full.observations.groupBy { it.ledIndex to it.frameIndex }
+        assertTrue(perLedFrame.values.all { it.size == 1 }, "duplicate (led, frame) observation")
+    }
+
+    @Test
     fun `optimized tracker matches reference on simulator sessions when configured`() {
         val root = System.getenv("X3DLED_SIM_SESSIONS")?.let(::File) ?: return
         val sessionDirs =
