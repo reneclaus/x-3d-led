@@ -51,6 +51,7 @@ object ReconstructionPipeline {
         blobExtractor: FrameBlobExtractor? = null,
         sparseRescanMode: Boolean = false,
         rescanBaseCloud: LedCloud? = null,
+        decodeParallelism: Int = ShortWindowTracker.defaultParallelism(),
         onProgress: (ReconstructionStage, Float) -> Unit = { _, _ -> }
     ): ReconstructionResult {
         onProgress(ReconstructionStage.SYNC_CALIBRATION, 0.05f)
@@ -72,6 +73,7 @@ object ReconstructionPipeline {
                 frameLoader = frameLoader,
                 approxTreeDepthMeters = treeCenterEst,
                 blobExtractor = blobExtractor,
+                parallelism = decodeParallelism,
                 onCycleProgress = { done, total ->
                     val frac = 0.15f + 0.40f * (done.toFloat() / total.coerceAtLeast(1))
                     onProgress(ReconstructionStage.DECODING, frac)

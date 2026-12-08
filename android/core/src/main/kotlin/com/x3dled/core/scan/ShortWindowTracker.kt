@@ -8,7 +8,12 @@ import com.x3dled.core.model.ScanPhase
 import com.x3dled.core.model.ScanSession
 import com.x3dled.core.model.Vec3
 import com.x3dled.core.model.WledEvent
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -72,55 +77,114 @@ object ShortWindowTracker {
         val blobsU = DoubleArray(blobs.size) { blobs[it].u }
         val blobsV = DoubleArray(blobs.size) { blobs[it].v }
 
+        /** Uniform-grid (CSR) index of [blobs]; items within a cell stay in ascending order. */
+        private val gridCols = maxOf(1, ceil(img.width / GRID_CELL_PX).toInt())
+        private val gridRows = maxOf(1, ceil(img.height / GRID_CELL_PX).toInt())
+        private val cellStart = IntArray(gridCols * gridRows + 1)
+        private val cellItems = IntArray(blobs.size)
+
+        /** Memoized `(peak, background)` samples at each blob centroid (NaN = not yet sampled). */
+        val blobPeak = DoubleArray(blobs.size) { Double.NaN }
+        val blobBg = DoubleArray(blobs.size) { Double.NaN }
+
+        /** Lazily computed world-space unit viewing rays through each blob (for epipolar pairing). */
+        private var dirX: DoubleArray? = null
+        private var dirY: DoubleArray? = null
+        private var dirZ: DoubleArray? = null
+
+        init {
+            if (blobs.isNotEmpty()) {
+                val cellOfBlob = IntArray(blobs.size)
+                for (k in blobs.indices) {
+                    val c = cellRow(blobsV[k]) * gridCols + cellCol(blobsU[k])
+                    cellOfBlob[k] = c
+                    cellStart[c + 1]++
+                }
+                for (c in 0 until gridCols * gridRows) cellStart[c + 1] += cellStart[c]
+                val fill = cellStart.copyOf(gridCols * gridRows)
+                for (k in blobs.indices) {
+                    cellItems[fill[cellOfBlob[k]]++] = k
+                }
+            }
+        }
+
+        private fun cellCol(u: Double): Int {
+            val c = floor(u * INV_GRID_CELL_PX)
+            return if (c.isNaN() || c <= 0.0) 0 else if (c >= gridCols - 1.0) gridCols - 1 else c.toInt()
+        }
+
+        private fun cellRow(v: Double): Int {
+            val c = floor(v * INV_GRID_CELL_PX)
+            return if (c.isNaN() || c <= 0.0) 0 else if (c >= gridRows - 1.0) gridRows - 1 else c.toInt()
+        }
+
+        /**
+         * Nearest blob within [maxDistPx] (inclusive), with ties resolved to the highest index —
+         * exactly matching the original linear scan `if (d2 <= bestD2)` in ascending order.
+         */
         fun findNearestBlobIdx(u: Double, v: Double, maxDistPx: Double): Int {
+            if (blobs.isEmpty() || u.isNaN() || v.isNaN()) return -1
+            // +1 px margin keeps the cell range conservative under floating-point rounding.
+            val reach = maxDistPx + 1.0
+            val c0 = cellCol(u - reach)
+            val c1 = cellCol(u + reach)
+            val r0 = cellRow(v - reach)
+            val r1 = cellRow(v + reach)
             var bestIdx = -1
             var bestD2 = maxDistPx * maxDistPx
-            for (k in blobsU.indices) {
-                val du = blobsU[k] - u
-                val dv = blobsV[k] - v
-                val d2 = du * du + dv * dv
-                if (d2 <= bestD2) {
-                    bestD2 = d2
-                    bestIdx = k
+            for (row in r0..r1) {
+                val rowBase = row * gridCols
+                for (col in c0..c1) {
+                    val cell = rowBase + col
+                    for (p in cellStart[cell] until cellStart[cell + 1]) {
+                        val k = cellItems[p]
+                        val du = blobsU[k] - u
+                        val dv = blobsV[k] - v
+                        val d2 = du * du + dv * dv
+                        if (d2 < bestD2 || (d2 == bestD2 && k > bestIdx)) {
+                            bestD2 = d2
+                            bestIdx = k
+                        }
+                    }
                 }
             }
             return bestIdx
         }
 
-        fun warpToBlankU(
-            u: Double,
-            v: Double,
-            intrinsics: CameraIntrinsics,
-            depthMeters: Double
-        ): Double {
-            val nx = (u - intrinsics.cx) / intrinsics.fx
-            val ny = (v - intrinsics.cy) / intrinsics.fy
-            val invNorm = depthMeters / sqrt(nx * nx + ny * ny + 1.0)
-            val cx = nx * invNorm
-            val cy = ny * invNorm
-            val cz = invNorm
-            val bz = wr20 * cx + wr21 * cy + wr22 * cz + wtz
-            if (bz <= 1e-6) return -1.0
-            val bx = wr00 * cx + wr01 * cy + wr02 * cz + wtx
-            return intrinsics.fx * (bx / bz) + intrinsics.cx
-        }
+        fun blobDirX(): DoubleArray = dirX!!
 
-        fun warpToBlankV(
-            u: Double,
-            v: Double,
-            intrinsics: CameraIntrinsics,
-            depthMeters: Double
-        ): Double {
-            val nx = (u - intrinsics.cx) / intrinsics.fx
-            val ny = (v - intrinsics.cy) / intrinsics.fy
-            val invNorm = depthMeters / sqrt(nx * nx + ny * ny + 1.0)
-            val cx = nx * invNorm
-            val cy = ny * invNorm
-            val cz = invNorm
-            val bz = wr20 * cx + wr21 * cy + wr22 * cz + wtz
-            if (bz <= 1e-6) return -1.0
-            val by = wr10 * cx + wr11 * cy + wr12 * cz + wty
-            return intrinsics.fy * (by / bz) + intrinsics.cy
+        fun blobDirY(): DoubleArray = dirY!!
+
+        fun blobDirZ(): DoubleArray = dirZ!!
+
+        /** Computes (once) the normalized world ray direction for every blob. */
+        fun ensureBlobDirs(intrinsics: CameraIntrinsics) {
+            if (dirX != null) return
+            val n = blobs.size
+            val xs = DoubleArray(n)
+            val ys = DoubleArray(n)
+            val zs = DoubleArray(n)
+            for (k in 0 until n) {
+                val nx = (blobsU[k] - intrinsics.cx) / intrinsics.fx
+                val ny = (blobsV[k] - intrinsics.cy) / intrinsics.fy
+                val inv = 1.0 / sqrt(nx * nx + ny * ny + 1.0)
+                val dcx = nx * inv
+                val dcy = ny * inv
+                val dcz = inv
+                // Same arithmetic as Vec3(...).normalized()
+                val x = c00 * dcx + c01 * dcy + c02 * dcz
+                val y = c10 * dcx + c11 * dcy + c12 * dcz
+                val z = c20 * dcx + c21 * dcy + c22 * dcz
+                val len = sqrt(x * x + y * y + z * z)
+                if (len > 1e-12) {
+                    xs[k] = x / len
+                    ys[k] = y / len
+                    zs[k] = z / len
+                }
+            }
+            dirX = xs
+            dirY = ys
+            dirZ = zs
         }
     }
 
@@ -167,16 +231,33 @@ object ShortWindowTracker {
         frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
         approxTreeDepthMeters: Double = 2.15,
         fastLiveMode: Boolean = false,
-        blobExtractor: FrameBlobExtractor? = null
+        blobExtractor: FrameBlobExtractor? = null,
+        tuning: DecoderTuning = DecoderTuning.DEFAULT,
+        parallelism: Int = 1
     ): List<LedObservation> = extractWithCache(
         session = session,
         syncDelayMs = syncDelayMs,
         frameLoader = frameLoader,
         approxTreeDepthMeters = approxTreeDepthMeters,
         fastLiveMode = fastLiveMode,
-        blobExtractor = blobExtractor
+        blobExtractor = blobExtractor,
+        tuning = tuning,
+        parallelism = parallelism
     ).observations
 
+    /**
+     * Default worker count for decoding independent cycles concurrently. Capped because every
+     * in-flight cycle holds its decoded frames (~45 images) in memory.
+     */
+    fun defaultParallelism(): Int =
+        (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
+
+    /**
+     * Detects blobs and decodes every cycle in [session]. Cycles are independent, so with
+     * [parallelism] > 1 they are decoded concurrently; results are always merged in the same
+     * cycle order as a sequential run, so output is identical regardless of [parallelism].
+     * [frameLoader] and [blobExtractor] must be thread-safe when [parallelism] > 1.
+     */
     fun extractWithCache(
         session: ScanSession,
         syncDelayMs: Double,
@@ -184,7 +265,9 @@ object ShortWindowTracker {
         approxTreeDepthMeters: Double = 2.15,
         onCycleProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
         fastLiveMode: Boolean = false,
-        blobExtractor: FrameBlobExtractor? = null
+        blobExtractor: FrameBlobExtractor? = null,
+        tuning: DecoderTuning = DecoderTuning.DEFAULT,
+        parallelism: Int = 1
     ): ExtractionResult {
         val encodingEvents =
             session.wledEvents
@@ -196,8 +279,6 @@ object ShortWindowTracker {
 
         val slotDurationMs = session.codec.slotDurationMs.toDouble()
         val guardBandMs = min(32.0, slotDurationMs * 0.27)
-        val groupCount = session.codec.groupCount
-        val codeLength = session.codec.codeLength
 
         val slotFrames = ArrayList<SlotFrame>(session.frames.size)
         for (frameMeta in session.frames) {
@@ -220,119 +301,196 @@ object ShortWindowTracker {
             )
         }
 
-        val byCycle = slotFrames.groupBy { it.cycleIndex }
+        val byCycle = slotFrames.groupBy { it.cycleIndex }.entries.toList()
         val totalCycles = byCycle.size
-        var completedCycles = 0
-        val allObservations = ArrayList<LedObservation>()
-        val cycles = ArrayList<CycleData>(totalCycles)
         val nPixels = session.intrinsics.width * session.intrinsics.height
-        val scratchBg = if (blobExtractor == null) FloatArray(nPixels) else null
-        val scratchFg = if (blobExtractor == null) FloatArray(nPixels) else null
-        val scratchSmooth = if (blobExtractor == null) FloatArray(nPixels) else null
-
-        for ((cycleIdx, cycleFrames) in byCycle) {
-            val groupIdx = cycleFrames.first().groupIndex
-            val cycleLeds = session.cycleLedMap[cycleIdx]?.takeIf { it.isNotEmpty() }?.toIntArray()
-            val framesBySlot = cycleFrames.groupBy { it.slotInCycle }
-
-            val selectedBySlot = HashMap<Int, List<SlotFrame>>()
-            for ((slot, list) in framesBySlot) {
-                val interior = list.filter { it.isInterior }
-                val pool = interior.ifEmpty { list }
-                selectedBySlot[slot] =
-                    if (fastLiveMode) {
-                        listOfNotNull(pool.minByOrNull { it.offsetFromCenterMs })
-                    } else {
-                        pool
-                    }
+        val progressLock = Any()
+        var completedCycles = 0
+        val reportDone = {
+            synchronized(progressLock) {
+                completedCycles++
+                onCycleProgress(completedCycles, totalCycles)
             }
+        }
 
-            val blankSlotFrame = selectedBySlot[0]?.firstOrNull()
-            val blankImage = blankSlotFrame?.let { frameLoader(it.frameMeta) }
+        fun runCycle(
+            entry: Map.Entry<Int, List<SlotFrame>>,
+            scratch: CpuScratch?
+        ): Pair<CycleData, List<LedObservation>> =
+            processCycle(
+                cycleIdx = entry.key,
+                cycleFrames = entry.value,
+                session = session,
+                frameLoader = frameLoader,
+                approxTreeDepthMeters = approxTreeDepthMeters,
+                fastLiveMode = fastLiveMode,
+                blobExtractor = blobExtractor,
+                tuning = tuning,
+                scratch = scratch
+            )
 
-            val loadedImages = HashMap<Int, GrayscaleFrame>()
-            val blobsByFrame = HashMap<Int, List<DetectedBlob>>()
-            val orderedFrames =
-                selectedBySlot.entries
-                    .sortedBy { it.key }
-                    .flatMap { it.value }
-                    .sortedBy { it.frameMeta.timestampMs }
-
-            for (sf in orderedFrames) {
-                val img = frameLoader(sf.frameMeta) ?: continue
-                loadedImages[sf.frameMeta.frameIndex] = img
-                if (sf.slotInCycle != 0) {
-                    blobsByFrame[sf.frameMeta.frameIndex] =
-                        if (blobExtractor != null) {
-                            blobExtractor.detect(
-                                frame = img,
-                                pose = sf.frameMeta.pose,
-                                blankFrame = blankImage,
-                                blankPose = blankSlotFrame?.frameMeta?.pose,
-                                intrinsics = session.intrinsics,
-                                depthMeters = approxTreeDepthMeters,
-                                minPeakAboveBg = 20.0,
-                                maxBlobs = 280
-                            )
-                        } else {
-                            val warpedBg =
-                                if (blankImage != null && blankSlotFrame != null) {
-                                    warpBackground(
-                                        blankImage = blankImage,
-                                        blankPose = blankSlotFrame.frameMeta.pose,
-                                        targetPose = sf.frameMeta.pose,
-                                        intrinsics = session.intrinsics,
-                                        depthMeters = approxTreeDepthMeters,
-                                        currImage = img,
-                                        outBuf = scratchBg
-                                    )
-                                } else {
-                                    null
-                                }
-                            BlobDetector.detect(
-                                frame = img,
-                                background = warpedBg,
-                                minPeakAboveBg = 20.0,
-                                fgBuf = scratchFg,
-                                smoothBuf = scratchSmooth
-                            )
+        val workers = parallelism.coerceAtMost(totalCycles)
+        val results: List<Pair<CycleData, List<LedObservation>>> =
+            if (workers <= 1) {
+                val scratch = if (blobExtractor == null) CpuScratch(nPixels) else null
+                byCycle.map { entry -> runCycle(entry, scratch).also { reportDone() } }
+            } else {
+                val scratchPool = ThreadLocal<CpuScratch?>()
+                val pool =
+                    Executors.newFixedThreadPool(workers) { r ->
+                        Thread(r, "ShortWindowTracker-decode").apply { isDaemon = true }
+                    }
+                try {
+                    val futures: List<Future<Pair<CycleData, List<LedObservation>>>> =
+                        byCycle.map { entry ->
+                            pool.submit<Pair<CycleData, List<LedObservation>>> {
+                                val scratch =
+                                    if (blobExtractor == null) {
+                                        scratchPool.get()
+                                            ?: CpuScratch(nPixels).also { scratchPool.set(it) }
+                                    } else {
+                                        null
+                                    }
+                                runCycle(entry, scratch).also { reportDone() }
+                            }
                         }
+                    futures.map { f ->
+                        try {
+                            f.get()
+                        } catch (e: ExecutionException) {
+                            throw e.cause ?: e
+                        }
+                    }
+                } finally {
+                    pool.shutdownNow()
                 }
             }
 
-            cycles.add(
-                CycleData(
-                    cycleIndex = cycleIdx,
-                    groupIndex = groupIdx,
-                    orderedFrames = orderedFrames,
-                    blobsByFrame = blobsByFrame,
-                    blankFrame = blankSlotFrame?.frameMeta,
-                    cycleLeds = cycleLeds
-                )
-            )
+        val allObservations = ArrayList<LedObservation>()
+        val cycles = ArrayList<CycleData>(totalCycles)
+        for ((cycleData, obs) in results) {
+            cycles.add(cycleData)
+            allObservations.addAll(obs)
+        }
+        return ExtractionResult(allObservations, cycles)
+    }
 
-            val cycleObs =
-                decodeCycle(
-                    orderedFrames = orderedFrames,
-                    loadedImages = loadedImages,
-                    blobsByFrame = blobsByFrame,
-                    blankFrame = blankSlotFrame?.frameMeta,
-                    blankImage = blankImage,
-                    intrinsics = session.intrinsics,
-                    ledCount = session.ledCount,
-                    groupIndex = groupIdx,
-                    groupCount = groupCount,
-                    codeLength = codeLength,
-                    approxDepthMeters = approxTreeDepthMeters,
-                    fastLiveMode = fastLiveMode,
-                    cycleLeds = cycleLeds
-                )
-            allObservations.addAll(cycleObs)
-            completedCycles++
-            onCycleProgress(completedCycles, totalCycles)
+    private class CpuScratch(nPixels: Int) {
+        val bg = FloatArray(nPixels)
+        val fg = FloatArray(nPixels)
+        val smooth = FloatArray(nPixels)
+    }
+
+    private fun processCycle(
+        cycleIdx: Int,
+        cycleFrames: List<SlotFrame>,
+        session: ScanSession,
+        frameLoader: (ScanFrameMeta) -> GrayscaleFrame?,
+        approxTreeDepthMeters: Double,
+        fastLiveMode: Boolean,
+        blobExtractor: FrameBlobExtractor?,
+        tuning: DecoderTuning,
+        scratch: CpuScratch?
+    ): Pair<CycleData, List<LedObservation>> {
+        val groupCount = session.codec.groupCount
+        val codeLength = session.codec.codeLength
+        val groupIdx = cycleFrames.first().groupIndex
+        val cycleLeds = session.cycleLedMap[cycleIdx]?.takeIf { it.isNotEmpty() }?.toIntArray()
+        val framesBySlot = cycleFrames.groupBy { it.slotInCycle }
+
+        val selectedBySlot = HashMap<Int, List<SlotFrame>>()
+        for ((slot, list) in framesBySlot) {
+            val interior = list.filter { it.isInterior }
+            val pool = interior.ifEmpty { list }
+            selectedBySlot[slot] =
+                if (fastLiveMode) {
+                    listOfNotNull(pool.minByOrNull { it.offsetFromCenterMs })
+                } else {
+                    pool
+                }
         }
 
-        return ExtractionResult(allObservations, cycles)
+        val blankSlotFrame = selectedBySlot[0]?.firstOrNull()
+        val blankImage = blankSlotFrame?.let { frameLoader(it.frameMeta) }
+
+        val loadedImages = HashMap<Int, GrayscaleFrame>()
+        val blobsByFrame = HashMap<Int, List<DetectedBlob>>()
+        val orderedFrames =
+            selectedBySlot.entries
+                .sortedBy { it.key }
+                .flatMap { it.value }
+                .sortedBy { it.frameMeta.timestampMs }
+
+        for (sf in orderedFrames) {
+            val img = frameLoader(sf.frameMeta) ?: continue
+            loadedImages[sf.frameMeta.frameIndex] = img
+            if (sf.slotInCycle != 0) {
+                blobsByFrame[sf.frameMeta.frameIndex] =
+                    if (blobExtractor != null) {
+                        blobExtractor.detect(
+                            frame = img,
+                            pose = sf.frameMeta.pose,
+                            blankFrame = blankImage,
+                            blankPose = blankSlotFrame?.frameMeta?.pose,
+                            intrinsics = session.intrinsics,
+                            depthMeters = approxTreeDepthMeters,
+                            minPeakAboveBg = 20.0,
+                            maxBlobs = 280
+                        )
+                    } else {
+                        val warpedBg =
+                            if (blankImage != null && blankSlotFrame != null) {
+                                warpBackground(
+                                    blankImage = blankImage,
+                                    blankPose = blankSlotFrame.frameMeta.pose,
+                                    targetPose = sf.frameMeta.pose,
+                                    intrinsics = session.intrinsics,
+                                    depthMeters = approxTreeDepthMeters,
+                                    currImage = img,
+                                    outBuf = scratch?.bg
+                                )
+                            } else {
+                                null
+                            }
+                        BlobDetector.detect(
+                            frame = img,
+                            background = warpedBg,
+                            minPeakAboveBg = 20.0,
+                            fgBuf = scratch?.fg,
+                            smoothBuf = scratch?.smooth
+                        )
+                    }
+            }
+        }
+
+        val cycleData =
+            CycleData(
+                cycleIndex = cycleIdx,
+                groupIndex = groupIdx,
+                orderedFrames = orderedFrames,
+                blobsByFrame = blobsByFrame,
+                blankFrame = blankSlotFrame?.frameMeta,
+                cycleLeds = cycleLeds
+            )
+
+        val cycleObs =
+            decodeCycle(
+                orderedFrames = orderedFrames,
+                loadedImages = loadedImages,
+                blobsByFrame = blobsByFrame,
+                blankFrame = blankSlotFrame?.frameMeta,
+                blankImage = blankImage,
+                intrinsics = session.intrinsics,
+                ledCount = session.ledCount,
+                groupIndex = groupIdx,
+                groupCount = groupCount,
+                codeLength = codeLength,
+                approxDepthMeters = approxTreeDepthMeters,
+                fastLiveMode = fastLiveMode,
+                cycleLeds = cycleLeds,
+                tuning = tuning
+            )
+        return cycleData to cycleObs
     }
 
     private fun decodeCycle(
@@ -348,7 +506,8 @@ object ShortWindowTracker {
         codeLength: Int,
         approxDepthMeters: Double,
         fastLiveMode: Boolean = false,
-        cycleLeds: IntArray? = null
+        cycleLeds: IntArray? = null,
+        tuning: DecoderTuning
     ): List<LedObservation> {
         val decodedObs = ArrayList<LedObservation>()
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
@@ -356,7 +515,8 @@ object ShortWindowTracker {
 
         val minDepth = (approxDepthMeters - 0.95).coerceIn(0.8, 1.35)
         val maxDepth = (approxDepthMeters + 1.25).coerceAtMost(5.0)
-        val depthCount = if (fastLiveMode) 7 else 17
+        val depthCount =
+            if (fastLiveMode) tuning.fallbackDepthCountLive else tuning.fallbackDepthCountFull
         val fallbackDepths =
             DoubleArray(depthCount) { i ->
                 minDepth + i * (maxDepth - minDepth) / (depthCount - 1).toDouble()
@@ -487,7 +647,8 @@ object ShortWindowTracker {
                         codeLength = codeLength,
                         approxDepthMeters = approxDepthMeters,
                         fastLiveMode = fastLiveMode,
-                        cycleLeds = cycleLeds
+                        cycleLeds = cycleLeds,
+                        tuning = tuning
                     )
                 if (cand != null) {
                     for (obs in cand.observations) {
@@ -537,7 +698,8 @@ object ShortWindowTracker {
                         codeLength = codeLength,
                         approxDepthMeters = approxDepthMeters,
                         fastLiveMode = fastLiveMode,
-                        cycleLeds = cycleLeds
+                        cycleLeds = cycleLeds,
+                        tuning = tuning
                     )
                 if (cand != null) {
                     for (obs in cand.observations) {
@@ -595,7 +757,8 @@ object ShortWindowTracker {
                             codeLength = codeLength,
                             approxDepthMeters = approxDepthMeters,
                             minSlotDelta = 4,
-                            cycleLeds = cycleLeds
+                            cycleLeds = cycleLeds,
+                            tuning = tuning
                         )
                     if (cand != null) {
                         for (obs in cand.observations) {
@@ -643,86 +806,130 @@ object ShortWindowTracker {
         approxDepthMeters: Double,
         minSlotDelta: Int = 6,
         fastLiveMode: Boolean = false,
-        cycleLeds: IntArray? = null
+        cycleLeds: IntArray? = null,
+        tuning: DecoderTuning
     ): CandidateDecode? {
         val seedRay = seedFrame.frameMeta.pose.backProjectRay(seedBlob.u, seedBlob.v, intrinsics)
         val seedCache = cacheByFrameIndex[seedFrame.frameMeta.frameIndex]
         val hypotheses = ArrayList<Vec3>()
+        val o1x = seedRay.origin.x
+        val o1y = seedRay.origin.y
+        val o1z = seedRay.origin.z
+        val d1x = seedRay.direction.x
+        val d1y = seedRay.direction.y
+        val d1z = seedRay.direction.z
+        val reprojPx = tuning.epipolarReprojPx
 
-        // 1. Epipolar pairing across candidate partner anchor frames
+        // 1. Epipolar pairing across candidate partner anchor frames.
+        //    Allocation-free scalar form of closestMidpoint + reprojection checks; arithmetic is
+        //    kept operation-for-operation identical to the Vec3 version.
         for (partnerFrame in partnerFrames) {
             if (abs(partnerFrame.slotInCycle - seedFrame.slotInCycle) < minSlotDelta) continue
             val partnerPose = partnerFrame.frameMeta.pose
             val pCache = cacheByFrameIndex[partnerFrame.frameMeta.frameIndex]
             val partnerBlobs = blobsByFrame[partnerFrame.frameMeta.frameIndex].orEmpty()
-            for (pb in partnerBlobs) {
-                val pDir: Vec3 =
-                    if (pCache != null) {
-                        val nx = (pb.u - intrinsics.cx) / intrinsics.fx
-                        val ny = (pb.v - intrinsics.cy) / intrinsics.fy
-                        val inv = 1.0 / sqrt(nx * nx + ny * ny + 1.0)
-                        val dcx = nx * inv
-                        val dcy = ny * inv
-                        val dcz = inv
-                        Vec3(
-                            pCache.c00 * dcx + pCache.c01 * dcy + pCache.c02 * dcz,
-                            pCache.c10 * dcx + pCache.c11 * dcy + pCache.c12 * dcz,
-                            pCache.c20 * dcx + pCache.c21 * dcy + pCache.c22 * dcz
-                        ).normalized()
-                    } else {
-                        partnerPose.backProjectRay(pb.u, pb.v, intrinsics).direction
+            if (partnerBlobs.isEmpty()) {
+                if (hypotheses.size >= tuning.maxEpipolarHypotheses) break
+                continue
+            }
+            if (pCache == null) {
+                // Partner image missing from cache (cannot normally happen: blobs imply a loaded
+                // image). Keep the original object-based path for exactness.
+                for (pb in partnerBlobs) {
+                    val pDir = partnerPose.backProjectRay(pb.u, pb.v, intrinsics).direction
+                    val mid =
+                        closestMidpoint(
+                            seedRay.origin,
+                            seedRay.direction,
+                            Vec3(partnerPose.tx, partnerPose.ty, partnerPose.tz),
+                            pDir,
+                            minDepth,
+                            maxDepth
+                        ) ?: continue
+                    val sp = seedFrame.frameMeta.pose.projectWorldPoint(mid, intrinsics) ?: continue
+                    val pp = partnerPose.projectWorldPoint(mid, intrinsics) ?: continue
+                    if (withinRadius(sp.u - seedBlob.u, sp.v - seedBlob.v, reprojPx) &&
+                        withinRadius(pp.u - pb.u, pp.v - pb.v, reprojPx)
+                    ) {
+                        hypotheses.add(mid)
                     }
-                val pOrigX = pCache?.ox ?: partnerPose.tx
-                val pOrigY = pCache?.oy ?: partnerPose.ty
-                val pOrigZ = pCache?.oz ?: partnerPose.tz
-                val mid =
-                    closestMidpoint(
-                        seedRay.origin,
-                        seedRay.direction,
-                        Vec3(pOrigX, pOrigY, pOrigZ),
-                        pDir,
-                        minDepth,
-                        maxDepth
-                    )
-                        ?: continue
-                val (sProjU, sProjV) =
-                    if (seedCache != null) {
-                        val dx = mid.x - seedCache.ox
-                        val dy = mid.y - seedCache.oy
-                        val dz = mid.z - seedCache.oz
-                        val zc = seedCache.c02 * dx + seedCache.c12 * dy + seedCache.c22 * dz
-                        if (zc <= 1e-6) continue
-                        val xc = seedCache.c00 * dx + seedCache.c10 * dy + seedCache.c20 * dz
-                        val yc = seedCache.c01 * dx + seedCache.c11 * dy + seedCache.c21 * dz
-                        (intrinsics.fx * (xc / zc) + intrinsics.cx) to
-                            (intrinsics.fy * (yc / zc) + intrinsics.cy)
-                    } else {
-                        val p = seedFrame.frameMeta.pose.projectWorldPoint(mid, intrinsics)
+                }
+                if (hypotheses.size >= tuning.maxEpipolarHypotheses) break
+                continue
+            }
+
+            pCache.ensureBlobDirs(intrinsics)
+            val dxs = pCache.blobDirX()
+            val dys = pCache.blobDirY()
+            val dzs = pCache.blobDirZ()
+            val o2x = pCache.ox
+            val o2y = pCache.oy
+            val o2z = pCache.oz
+            val w0x = o1x - o2x
+            val w0y = o1y - o2y
+            val w0z = o1z - o2z
+            val d = d1x * w0x + d1y * w0y + d1z * w0z
+            for (k in partnerBlobs.indices) {
+                val d2x = dxs[k]
+                val d2y = dys[k]
+                val d2z = dzs[k]
+                // closestMidpoint(o1, d1, o2, d2, minDepth, maxDepth)
+                val b = d1x * d2x + d1y * d2y + d1z * d2z
+                val denom = 1.0 - b * b
+                if (abs(denom) < 1e-6) continue
+                val e = d2x * w0x + d2y * w0y + d2z * w0z
+                val s = (b * e - d) / denom
+                val t = (e - b * d) / denom
+                if (s < minDepth || s > maxDepth || t < minDepth || t > maxDepth) continue
+                val p1x = o1x + d1x * s
+                val p1y = o1y + d1y * s
+                val p1z = o1z + d1z * s
+                val p2x = o2x + d2x * t
+                val p2y = o2y + d2y * t
+                val p2z = o2z + d2z * t
+                val gx = p1x - p2x
+                val gy = p1y - p2y
+                val gz = p1z - p2z
+                if (sqrt(gx * gx + gy * gy + gz * gz) > 0.14) continue
+                val mx = (p1x + p2x) * 0.5
+                val my = (p1y + p2y) * 0.5
+                val mz = (p1z + p2z) * 0.5
+
+                val sProjU: Double
+                val sProjV: Double
+                if (seedCache != null) {
+                    val dx = mx - seedCache.ox
+                    val dy = my - seedCache.oy
+                    val dz = mz - seedCache.oz
+                    val zc = seedCache.c02 * dx + seedCache.c12 * dy + seedCache.c22 * dz
+                    if (zc <= 1e-6) continue
+                    val xc = seedCache.c00 * dx + seedCache.c10 * dy + seedCache.c20 * dz
+                    val yc = seedCache.c01 * dx + seedCache.c11 * dy + seedCache.c21 * dz
+                    sProjU = intrinsics.fx * (xc / zc) + intrinsics.cx
+                    sProjV = intrinsics.fy * (yc / zc) + intrinsics.cy
+                } else {
+                    val p =
+                        seedFrame.frameMeta.pose.projectWorldPoint(Vec3(mx, my, mz), intrinsics)
                             ?: continue
-                        p.u to p.v
-                    }
-                val (pProjU, pProjV) =
-                    if (pCache != null) {
-                        val dx = mid.x - pCache.ox
-                        val dy = mid.y - pCache.oy
-                        val dz = mid.z - pCache.oz
-                        val zc = pCache.c02 * dx + pCache.c12 * dy + pCache.c22 * dz
-                        if (zc <= 1e-6) continue
-                        val xc = pCache.c00 * dx + pCache.c10 * dy + pCache.c20 * dz
-                        val yc = pCache.c01 * dx + pCache.c11 * dy + pCache.c21 * dz
-                        (intrinsics.fx * (xc / zc) + intrinsics.cx) to
-                            (intrinsics.fy * (yc / zc) + intrinsics.cy)
-                    } else {
-                        val p = partnerPose.projectWorldPoint(mid, intrinsics) ?: continue
-                        p.u to p.v
-                    }
-                val errS = hypot(sProjU - seedBlob.u, sProjV - seedBlob.v)
-                val errP = hypot(pProjU - pb.u, pProjV - pb.v)
-                if (errS <= 6.0 && errP <= 6.0) {
-                    hypotheses.add(mid)
+                    sProjU = p.u
+                    sProjV = p.v
+                }
+                val pdx = mx - pCache.ox
+                val pdy = my - pCache.oy
+                val pdz = mz - pCache.oz
+                val pzc = pCache.c02 * pdx + pCache.c12 * pdy + pCache.c22 * pdz
+                if (pzc <= 1e-6) continue
+                val pxc = pCache.c00 * pdx + pCache.c10 * pdy + pCache.c20 * pdz
+                val pyc = pCache.c01 * pdx + pCache.c11 * pdy + pCache.c21 * pdz
+                val pProjU = intrinsics.fx * (pxc / pzc) + intrinsics.cx
+                val pProjV = intrinsics.fy * (pyc / pzc) + intrinsics.cy
+                if (withinRadius(sProjU - seedBlob.u, sProjV - seedBlob.v, reprojPx) &&
+                    withinRadius(pProjU - pCache.blobsU[k], pProjV - pCache.blobsV[k], reprojPx)
+                ) {
+                    hypotheses.add(Vec3(mx, my, mz))
                 }
             }
-            if (hypotheses.size >= 8) break
+            if (hypotheses.size >= tuning.maxEpipolarHypotheses) break
         }
 
         var best: CandidateDecode? = null
@@ -741,7 +948,7 @@ object ShortWindowTracker {
                     groupCount = groupCount,
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
-                    matchRadiusPx = 6.0,
+                    matchRadiusPx = tuning.epipolarMatchRadiusPx,
                     cycleLeds = cycleLeds
                 )
             if (dec != null &&
@@ -785,7 +992,7 @@ object ShortWindowTracker {
                     groupCount = groupCount,
                     codeLength = codeLength,
                     approxDepthMeters = approxDepthMeters,
-                    matchRadiusPx = 5.5,
+                    matchRadiusPx = tuning.fallbackMatchRadiusPx,
                     cycleLeds = cycleLeds
                 )
             if (dec != null &&
@@ -839,6 +1046,8 @@ object ShortWindowTracker {
         val cx = intrinsics.cx
         val cy = intrinsics.cy
 
+        // Pass 1: project into every frame and associate the nearest blob (cheap).
+        var matchedSlotMask = 0
         for (cfIdx in cachedFrames.indices) {
             val cf = cachedFrames[cfIdx]
             val dx = wx - cf.ox
@@ -853,32 +1062,61 @@ object ShortWindowTracker {
             if (pu < 0.0 || pu >= imgW || pv < 0.0 || pv >= imgH) continue
 
             val blobIdx = cf.findNearestBlobIdx(pu, pv, matchRadiusPx)
-            val su = if (blobIdx >= 0) cf.blobsU[blobIdx] else pu
-            val sv = if (blobIdx >= 0) cf.blobsV[blobIdx] else pv
-
-            val bgVal =
-                sampleBackgroundCached(
-                    cf = cf,
-                    u = su,
-                    v = sv,
-                    blankImage = blankImage,
-                    intrinsics = intrinsics,
-                    depthMeters = approxDepthMeters
-                )
-            val peakVal =
-                if (blobIdx >= 0) {
-                    sampleMaxPatch3x3(cf.img, su, sv)
-                } else {
-                    sampleBilinear(cf.img, pu, pv)
-                }
-            val signal = (peakVal - bgVal).coerceAtLeast(0.0)
-
+            if (blobIdx >= 0 && cf.slotInCycle != 0) {
+                matchedSlotMask = matchedSlotMask or (1 shl cf.slotInCycle)
+            }
             scratch.sampleCacheIdx[sampleCount] = cfIdx
             scratch.samplePredU[sampleCount] = pu
             scratch.samplePredV[sampleCount] = pv
             scratch.sampleBlobIdx[sampleCount] = blobIdx
-            scratch.sampleSig[sampleCount] = signal
             sampleCount++
+        }
+
+        if (sampleCount < 10) return null
+        // Exact early reject: acceptance below requires >= 4 distinct non-blank slots with a
+        // matched blob (matchedOnSlotCount >= 4), a subset of the slots counted here.
+        if (Integer.bitCount(matchedSlotMask) < 4) return null
+
+        // Pass 2: intensity samples (memoized at blob centroids) and per-slot buckets.
+        for (k in 0 until sampleCount) {
+            val cf = cachedFrames[scratch.sampleCacheIdx[k]]
+            val blobIdx = scratch.sampleBlobIdx[k]
+            val bgVal: Double
+            val peakVal: Double
+            if (blobIdx >= 0) {
+                // Samples at a blob centroid depend only on (frame, blob): memoize per cycle.
+                if (cf.blobPeak[blobIdx].isNaN()) {
+                    val su = cf.blobsU[blobIdx]
+                    val sv = cf.blobsV[blobIdx]
+                    cf.blobBg[blobIdx] =
+                        sampleBackgroundCached(
+                            cf = cf,
+                            u = su,
+                            v = sv,
+                            blankImage = blankImage,
+                            intrinsics = intrinsics,
+                            depthMeters = approxDepthMeters
+                        )
+                    cf.blobPeak[blobIdx] = sampleMaxPatch3x3(cf.img, su, sv)
+                }
+                bgVal = cf.blobBg[blobIdx]
+                peakVal = cf.blobPeak[blobIdx]
+            } else {
+                val pu = scratch.samplePredU[k]
+                val pv = scratch.samplePredV[k]
+                bgVal =
+                    sampleBackgroundCached(
+                        cf = cf,
+                        u = pu,
+                        v = pv,
+                        blankImage = blankImage,
+                        intrinsics = intrinsics,
+                        depthMeters = approxDepthMeters
+                    )
+                peakVal = sampleBilinear(cf.img, pu, pv)
+            }
+            val signal = (peakVal - bgVal).coerceAtLeast(0.0)
+            scratch.sampleSig[k] = signal
 
             val slot = cf.slotInCycle
             val sCnt = scratch.slotCounts[slot]
@@ -888,7 +1126,6 @@ object ShortWindowTracker {
             }
         }
 
-        if (sampleCount < 10) return null
 
         val slotSignals = scratch.slotSignals
         for (s in 0 until codeLength) {
@@ -1015,7 +1252,7 @@ object ShortWindowTracker {
             val pv = scratch.samplePredV[k]
             if (!expectedOn) {
                 if (bIdx >= 0 &&
-                    hypot(cf.blobsU[bIdx] - pu, cf.blobsV[bIdx] - pv) <= 3.2 &&
+                    withinRadius(cf.blobsU[bIdx] - pu, cf.blobsV[bIdx] - pv, 3.2) &&
                     slotSignals[slot] >= highThresh
                 ) {
                     unexpectedOffMask = unexpectedOffMask or (1 shl slot)
@@ -1026,7 +1263,7 @@ object ShortWindowTracker {
             if (bIdx < 0) continue
             val bu = cf.blobsU[bIdx]
             val bv = cf.blobsV[bIdx]
-            if (hypot(bu - pu, bv - pv) > matchRadiusPx) continue
+            if (exceedsRadius(bu - pu, bv - pv, matchRadiusPx)) continue
             matchedOnMask = matchedOnMask or (1 shl slot)
             val blob = cf.blobs[bIdx]
             if (slot == 15) {
@@ -1092,8 +1329,25 @@ object ShortWindowTracker {
         depthMeters: Double
     ): Double {
         if (cf.hasBlankWarp && blankImage != null) {
-            val bu = cf.warpToBlankU(u, v, intrinsics, depthMeters)
-            val bv = cf.warpToBlankV(u, v, intrinsics, depthMeters)
+            // Warp (u, v) into the blank frame at depthMeters (shared terms computed once).
+            val nx = (u - intrinsics.cx) / intrinsics.fx
+            val ny = (v - intrinsics.cy) / intrinsics.fy
+            val invNorm = depthMeters / sqrt(nx * nx + ny * ny + 1.0)
+            val pcx = nx * invNorm
+            val pcy = ny * invNorm
+            val pcz = invNorm
+            val bz = cf.wr20 * pcx + cf.wr21 * pcy + cf.wr22 * pcz + cf.wtz
+            val bu: Double
+            val bv: Double
+            if (bz <= 1e-6) {
+                bu = -1.0
+                bv = -1.0
+            } else {
+                val bx = cf.wr00 * pcx + cf.wr01 * pcy + cf.wr02 * pcz + cf.wtx
+                val by = cf.wr10 * pcx + cf.wr11 * pcy + cf.wr12 * pcz + cf.wty
+                bu = intrinsics.fx * (bx / bz) + intrinsics.cx
+                bv = intrinsics.fy * (by / bz) + intrinsics.cy
+            }
             if (bu >= 0.0 &&
                 bu < intrinsics.width.toDouble() &&
                 bv >= 0.0 &&
@@ -1122,6 +1376,31 @@ object ShortWindowTracker {
     }
 
     private const val MAX_SAMPLES_PER_SLOT = 24
+    private const val GRID_CELL_PX = 16.0
+
+    /** Power-of-two reciprocal: `x * 0.0625` is bit-identical to `x / 16.0`. */
+    private const val INV_GRID_CELL_PX = 0.0625
+
+    /** Relative band around `r^2` where squared-distance tests defer to the exact `hypot`. */
+    private const val RADIUS_EPS = 1e-9
+
+    /** Exactly `hypot(dx, dy) <= r`, using a squared test except within a tiny boundary band. */
+    private fun withinRadius(dx: Double, dy: Double, r: Double): Boolean {
+        val d2 = dx * dx + dy * dy
+        val r2 = r * r
+        if (d2 < r2 * (1.0 - RADIUS_EPS)) return true
+        if (d2 > r2 * (1.0 + RADIUS_EPS)) return false
+        return hypot(dx, dy) <= r
+    }
+
+    /** Exactly `hypot(dx, dy) > r` (false for NaN, like the original comparison). */
+    private fun exceedsRadius(dx: Double, dy: Double, r: Double): Boolean {
+        val d2 = dx * dx + dy * dy
+        val r2 = r * r
+        if (d2 > r2 * (1.0 + RADIUS_EPS)) return true
+        if (d2 < r2 * (1.0 - RADIUS_EPS)) return false
+        return hypot(dx, dy) > r
+    }
 
     private fun blobKey(frameIndex: Int, blob: DetectedBlob): Pair<Int, Int> =
         frameIndex to (((blob.u + 0.5).toInt() shl 16) or ((blob.v + 0.5).toInt() and 0xFFFF))
