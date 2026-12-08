@@ -56,7 +56,8 @@ object ReconstructionPipeline {
             SyncLatencyCalibrator.calibrate(
                 events = session.wledEvents,
                 frames = session.frames,
-                slotDurationMs = session.codec.calibrationSlotDurationMs
+                slotDurationMs = session.codec.calibrationSlotDurationMs,
+                frameLoader = frameLoader
             )
 
         onProgress(ReconstructionStage.DECODING, 0.15f)

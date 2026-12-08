@@ -578,6 +578,20 @@ class ScanOrchestrator(
         ledCount: Int,
         blobExtractor: GlBlobExtractor?
     ): Job = scope.launch(Dispatchers.Default) {
+        fun loadCachedFrame(meta: ScanFrameMeta): GrayscaleFrame? {
+            val cached = synchronized(liveFrameRing) { liveFrameRing[meta.imagePath] }
+            if (cached != null) return cached
+            val intr = capturedIntrinsics ?: return null
+            val f = File(cacheDir, meta.imagePath)
+            if (!f.exists()) return null
+            val bytes = f.readBytes()
+            return if (bytes.size == intr.width * intr.height) {
+                GrayscaleFrame(intr.width, intr.height, bytes)
+            } else {
+                null
+            }
+        }
+
         delay(450L)
         var syncDelayMs = 120.0
         var locked = false
@@ -587,7 +601,12 @@ class ScanOrchestrator(
                     emittedEvents.filter { it.phase == ScanPhase.CALIBRATION }.toList()
                 }
             val calibFrames = synchronized(capturedFrames) { capturedFrames.toList() }
-            val res = SyncLatencyCalibrator.calibrate(calibEvents, calibFrames)
+            val res =
+                SyncLatencyCalibrator.calibrate(
+                    events = calibEvents,
+                    frames = calibFrames,
+                    frameLoader = ::loadCachedFrame
+                )
             if (res.confidence >= 0.15) {
                 syncDelayMs = res.estimatedDelayMs
                 locked = true
@@ -638,24 +657,7 @@ class ScanOrchestrator(
                 ShortWindowTracker.extractObservations(
                     session = miniSession,
                     syncDelayMs = syncDelayMs,
-                    frameLoader = { meta ->
-                        val cached = synchronized(liveFrameRing) { liveFrameRing[meta.imagePath] }
-                        if (cached != null) {
-                            cached
-                        } else {
-                            val f = File(cacheDir, meta.imagePath)
-                            if (!f.exists()) {
-                                null
-                            } else {
-                                val bytes = f.readBytes()
-                                if (bytes.size == intr.width * intr.height) {
-                                    GrayscaleFrame(intr.width, intr.height, bytes)
-                                } else {
-                                    null
-                                }
-                            }
-                        }
-                    },
+                    frameLoader = ::loadCachedFrame,
                     fastLiveMode = true,
                     blobExtractor = blobExtractor
                 )

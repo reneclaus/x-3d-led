@@ -1,6 +1,7 @@
 package com.x3dled.core.scan
 
 import com.x3dled.core.model.CameraPose
+import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanPhase
 import com.x3dled.core.model.WledEvent
@@ -84,5 +85,63 @@ class ScanAlgorithmsTest {
             )
             assertTrue(result.confidence > 0.6)
         }
+    }
+
+    @Test
+    fun `point energy sync calibration ignores bright tilting background swings`() {
+        val events =
+            SparseEccCodec.CALIBRATION_PREAMBLE.indices.map { slot ->
+                WledEvent(
+                    sentTimestampMs = 1000.0 + slot * 75.0,
+                    slotIndex = slot,
+                    phase = ScanPhase.CALIBRATION
+                )
+            }
+        val trueDelay = 36.0
+        val w = 120
+        val h = 90
+        val frames = ArrayList<ScanFrameMeta>()
+        val images = HashMap<String, GrayscaleFrame>()
+        for (k in 0 until 72) {
+            val tCam = 1000.0 + k * 33.333
+            val tLed = tCam - trueDelay
+            val slot = ((tLed - 1000.0) / 75.0).toInt()
+            val on =
+                if (tLed >= 1000.0 && slot in SparseEccCodec.CALIBRATION_PREAMBLE.indices) {
+                    SparseEccCodec.CALIBRATION_PREAMBLE[slot]
+                } else {
+                    0
+                }
+            // Oscillating bright ceiling/floor horizon line swaps meanLuma by +-15 luma (confusing
+            // naive meanLuma correlation), while 8 small LED dots toggle with the preamble.
+            val horizon = (h * (0.45 + 0.18 * kotlin.math.sin(k * 0.6))).toInt()
+            val luma = ByteArray(w * h)
+            for (y in 0 until h) {
+                val bg = if (y < horizon) 185 else 45
+                for (x in 0 until w) luma[y * w + x] = bg.toByte()
+            }
+            if (on == 1) {
+                for (d in 0 until 8) {
+                    val cx = 20 + d * 10
+                    val cy = 50 + (d % 2) * 12
+                    luma[cy * w + cx] = 250.toByte()
+                }
+            }
+            val path = "pt_$k.gray"
+            images[path] = GrayscaleFrame(w, h, luma)
+            val meanL = luma.sumOf { it.toInt() and 0xFF }.toDouble() / (w * h)
+            frames.add(ScanFrameMeta(k, tCam, CameraPose.IDENTITY, path, meanLuma = meanL))
+        }
+        val res =
+            SyncLatencyCalibrator.calibrate(
+                events = events,
+                frames = frames,
+                frameLoader = { images[it.imagePath] }
+            )
+        assertTrue(
+            abs(res.estimatedDelayMs - trueDelay) <= 6.0,
+            "Expected ~$trueDelay ms despite bright tilting background, got ${res.estimatedDelayMs} ms"
+        )
+        assertTrue(res.confidence > 0.65)
     }
 }

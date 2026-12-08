@@ -41,6 +41,10 @@ class FaultProfile:
     ambient_level: float = 4.0
     read_noise_std: float = 1.0
     glints_per_frame: int = 0
+    bright_room_walls: bool = False
+    coded_reflections: int = 0
+    idle_glow_fraction: float = 0.0
+    active_luma_scale: float = 1.0
     drop_frame_prob: float = 0.0
     seed: int = 100
 
@@ -166,5 +170,35 @@ FAULT_PROFILES: dict[str, FaultProfile] = {
         glints_per_frame=12,
         drop_frame_prob=0.08,
         seed=107,
+    ),
+    "living_room_bright": FaultProfile(
+        name="living_room_bright",
+        layout="helical",
+        walk_duration_s=28.0,
+        slot_duration_ms=95,
+        occlusion_strength=0.56,
+        buried_fraction=0.01,
+        shake_rms_deg=2.0,
+        walk_bob_m=0.03,
+        speed_variation=0.22,
+        pose_trans_noise_m=0.0025,
+        pose_rot_noise_deg=0.12,
+        drift_trans_m=0.025,
+        drift_rot_deg=1.0,
+        sync_delay_ms=25.0,
+        sync_jitter_ms=10.0,
+        strip_skew_ms=12.0,
+        transition_blur_ms=10.0,
+        bloom_sigma_px=1.6,
+        led_peak_intensity=245.0,
+        ambient_level=20.0,
+        read_noise_std=2.5,
+        glints_per_frame=5,
+        bright_room_walls=True,
+        coded_reflections=12,
+        idle_glow_fraction=0.12,
+        active_luma_scale=0.68,
+        drop_frame_prob=0.02,
+        seed=108,
     ),
 }

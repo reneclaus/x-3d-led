@@ -1,5 +1,6 @@
 package com.x3dled.core.scan
 
+import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanPhase
 import com.x3dled.core.model.WledEvent
@@ -12,8 +13,11 @@ data class SyncCalibrationResult(
 )
 
 /**
- * Estimates constant WLED-to-camera latency `deltaT` by cross-correlating per-frame mean luminance
+ * Estimates constant WLED-to-camera latency `deltaT` by cross-correlating per-frame luminance
  * against the known calibration PRBS preamble over `[0, 400]` ms.
+ *
+ * When [frameLoader] is supplied, uses a high-pass point-source energy score (`c - ringAvg - 25`)
+ * that ignores bright room walls, ceiling/floor tilt, and auto-exposure drift.
  */
 object SyncLatencyCalibrator {
     fun calibrate(
@@ -23,7 +27,8 @@ object SyncLatencyCalibrator {
         slotDurationMs: Int = SparseEccCodec.CALIBRATION_SLOT_DURATION_MS,
         minDelayMs: Double = 0.0,
         maxDelayMs: Double = 400.0,
-        stepMs: Double = 2.0
+        stepMs: Double = 2.0,
+        frameLoader: ((ScanFrameMeta) -> GrayscaleFrame?)? = null
     ): SyncCalibrationResult {
         val calibEvents = events.filter {
             it.phase == ScanPhase.CALIBRATION
@@ -47,7 +52,33 @@ object SyncLatencyCalibrator {
             )
         }
 
-        val lumas = DoubleArray(calibFrames.size) { calibFrames[it].meanLuma }
+        val lumas =
+            run {
+                if (frameLoader != null) {
+                    val loaded = calibFrames.map { frameLoader(it) }
+                    if (loaded.count { it != null } >= 6) {
+                        val hp =
+                            DoubleArray(calibFrames.size) { i ->
+                                loaded[i]?.let(::computePointEnergy) ?: 0.0
+                            }
+                        val hpMean = hp.average()
+                        var hpVar = 0.0
+                        for (v in hp) {
+                            val d = v - hpMean
+                            hpVar += d * d
+                        }
+                        if (hpVar > 1e-4) {
+                            hp
+                        } else {
+                            DoubleArray(calibFrames.size) { calibFrames[it].meanLuma }
+                        }
+                    } else {
+                        DoubleArray(calibFrames.size) { calibFrames[it].meanLuma }
+                    }
+                } else {
+                    DoubleArray(calibFrames.size) { calibFrames[it].meanLuma }
+                }
+            }
         val meanL = lumas.average()
         val centeredL = DoubleArray(lumas.size) { lumas[it] - meanL }
         var normLSq = 0.0
@@ -156,5 +187,41 @@ object SyncLatencyCalibrator {
         }
         val slot = calibEvents[ans].slotIndex
         return if (slot in preamble.indices) preamble[slot].toDouble() else 0.0
+    }
+
+    /**
+     * High-pass localized point-source energy (`c - neighborAvg - 25`) sampled on a 2x2 grid,
+     * rejecting smooth wall/ceiling luminance swings caused by handheld shake or auto-exposure.
+     */
+    fun computePointEnergy(frame: GrayscaleFrame): Double {
+        val w = frame.width
+        val h = frame.height
+        if (w < 10 || h < 10) return 0.0
+        val luma = frame.luma
+        var sum = 0.0
+        var count = 0
+        var y = 4
+        while (y < h - 4) {
+            val row = y * w
+            val rowM4 = (y - 4) * w
+            val rowP4 = (y + 4) * w
+            var x = 4
+            while (x < w - 4) {
+                val c = luma[row + x].toInt() and 0xFF
+                val bg =
+                    0.25 * (
+                        (luma[row + x - 4].toInt() and 0xFF) +
+                            (luma[row + x + 4].toInt() and 0xFF) +
+                            (luma[rowM4 + x].toInt() and 0xFF) +
+                            (luma[rowP4 + x].toInt() and 0xFF)
+                        )
+                val hp = c - bg - 25.0
+                if (hp > 0.0) sum += hp
+                count++
+                x += 2
+            }
+            y += 2
+        }
+        return if (count > 0) sum / count else 0.0
     }
 }

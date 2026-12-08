@@ -189,3 +189,9 @@ This document records architectural and minor design decisions made during imple
   2. Increased `GlBlobExtractor` SSBO capacity (`512 -> 2048`) and always sorted GPU blobs by `peakIntensity` descending before truncation so bright lower-frame LEDs are never dropped in scan order.
   3. Restricted `fastLiveMode` Step 1 epipolar pairing in `ShortWindowTracker` to strict Hamming-0 / zero-erasure / zero-unexpected-off decodes (`obs.weight >= 0.85`).
   4. Tightened `LiveScanProgressTracker` triangulation (`ransacThreshPx = 4.0`, `maxReprojPx = 2.8`), dropped single-cycle saturation shortcuts, and required `>= 2` verified inlier cycles before transitioning an LED to `TARGET_SATURATED` or `DRIFT_ANCHOR`.
+
+### 6.14 Bright-Room Simulator (`living_room_bright`), Coded Reflections & Point-Energy Sync Calibration
+- **Decisions**:
+  1. Extended [camera_sim.py](file:///workspaces/x-3d-led/sim/camera_sim.py) & [faults.py](file:///workspaces/x-3d-led/sim/faults.py) with ray-projected 3D lit walls and white bookshelf cubbies (`bright_room_walls`), 3D specular reflections coupled to the nearest LED's 16-slot codeword (`coded_reflections`), idle glow (`idle_glow_fraction`), and active-flash luma scaling (`active_luma_scale`), adding a new `living_room_bright` benchmark profile.
+  2. Running `living_room_bright` exposed that bright ceiling/floor tilt and room illumination during the calibration preamble could overwhelm whole-frame `meanLuma` cross-correlation (`85 ms` / `61 ms` vs `25 ms` true). Added `SyncLatencyCalibrator.computePointEnergy` (localized `c - 4neighborAvg - 25` high-pass energy) used automatically when `frameLoader` is supplied in both `ReconstructionPipeline` and `ScanOrchestrator` live calibration.
+  3. Added a closed-loop multi-rotation bright-wall + reflection live tracker test in `RescanGuidanceTest` and a `> 512`-blob + panning OOB border parity test in `GlBlobExtractorInstrumentedTest`.

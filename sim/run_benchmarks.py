@@ -32,6 +32,13 @@ THRESHOLDS = {
         "max_p95_cm": 8.0,
         "max_outlier_pct": 2.5,
     },
+    "living_room_bright": {
+        "min_measured_pct": 89.0,
+        "min_total_pct": 100.0,
+        "max_median_cm": 2.5,
+        "max_p95_cm": 6.0,
+        "max_outlier_pct": 2.0,
+    },
 }
 
 

@@ -635,4 +635,143 @@ class RescanGuidanceTest {
         assertTrue("Expected <= 3 blobs with OOB ring75, got $maxBlobs", maxBlobs <= 3)
         assertTrue(0 in ext.observations.map { it.ledIndex })
     }
+
+    @Test
+    fun closedLoopLiveTrackerPreventsPrematureShutoffWithBrightWallAndReflections() {
+        val ledCount = 16
+        val intr = CameraIntrinsics(160, 120, 200.0, 200.0, 80.0, 60.0)
+        // True 3D LEDs arranged along a gentle arc in front of the camera
+        val trueWorld =
+            Array(ledCount) { i ->
+                Vec3(-0.32 + i * 0.045, (i % 3 - 1) * 0.08, 1.8 + (i % 2) * 0.06)
+            }
+        // Mirror distractor position (wrong depth/offset) flashing LED 4's exact code on rotation 0
+        val wrongMirrorWorld = Vec3(0.42, 0.30, 2.4)
+
+        val tracker = LiveScanProgressTracker(ledCount = ledCount, baseCloud = null)
+        val ledBuf = RgbBuffer(ledCount)
+        val poses =
+            listOf(
+                CameraPose(tx = -0.35, ty = 0.0, tz = 0.0, qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0),
+                CameraPose(tx = 0.0, ty = -0.05, tz = 0.0, qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0),
+                CameraPose(tx = 0.35, ty = 0.05, tz = 0.0, qx = 0.0, qy = 0.0, qz = 0.0, qw = 1.0)
+            )
+        var cycleIdx = 0
+        for (rot in 0 until 4) {
+            val cycles = tracker.buildNextRotationCycles(rot, maxPerCycle = 240)
+            for (cycleLeds in cycles) {
+                val pal = tracker.snapshotColorPalette()
+                val images = HashMap<String, GrayscaleFrame>()
+                val events = ArrayList<WledEvent>()
+                val frames = ArrayList<ScanFrameMeta>()
+                val pose = poses[rot % poses.size]
+                for (slot in 0 until 16) {
+                    SparseEccCodec.renderDynamicEncodingPattern(
+                        slotInCycle = slot,
+                        cycleLeds = cycleLeds,
+                        activeRgbColors = pal.activeRgb,
+                        idleRgbColors = pal.idleRgb,
+                        steadyAlwaysMask = pal.steadyAlways,
+                        outBuffer = ledBuf
+                    )
+                    // Include panning on non-blank slots + bright wall strip on x >= 132
+                    val slotPose =
+                        if (slot == 0) {
+                            pose
+                        } else {
+                            pose.copy(tx = pose.tx + 0.04)
+                        }
+                    val arr = ByteArray(intr.width * intr.height) { 12.toByte() }
+                    for (y in 0 until 60) {
+                        val startX = if (slot == 0) 138 else 132
+                        for (x in startX until intr.width) arr[y * intr.width + x] = 215.toByte()
+                    }
+                    for (idx in 0 until ledCount) {
+                        val r = ledBuf.getRed(idx)
+                        val g = ledBuf.getGreen(idx)
+                        val b = ledBuf.getBlue(idx)
+                        val yLuma = ((77 * r + 150 * g + 29 * b) ushr 8).coerceIn(0, 255)
+                        if (yLuma < 8) continue
+                        val px = slotPose.projectWorldPoint(trueWorld[idx], intr) ?: continue
+                        val cx = (px.u + 0.5).toInt()
+                        val cy = (px.v + 0.5).toInt()
+                        if (cx in 2 until intr.width - 2 && cy in 2 until intr.height - 2) {
+                            val peak = minOf(255, 12 + yLuma)
+                            val wing = minOf(255, 12 + (yLuma * 2) / 3)
+                            for (dy in -1..1) {
+                                for (dx in -1..1) {
+                                    arr[(cy + dy) * intr.width + (cx + dx)] =
+                                        (if (dx == 0 && dy == 0) peak else wing).toByte()
+                                }
+                            }
+                        }
+                        // Inject false coded reflection of LED 10 at wrong 3D spot in rot 0 only
+                        if (rot == 0 && idx == 10 && slot != 0 && yLuma > 80) {
+                            val rpx = slotPose.projectWorldPoint(wrongMirrorWorld, intr)
+                            if (rpx != null) {
+                                val rx = (rpx.u + 0.5).toInt()
+                                val ry = (rpx.v + 0.5).toInt()
+                                if (rx in 2 until intr.width - 2 && ry in 2 until intr.height - 2) {
+                                    for (dy in -1..1) {
+                                        for (dx in -1..1) {
+                                            arr[(ry + dy) * intr.width + (rx + dx)] =
+                                                (if (dx == 0 && dy == 0) 240 else 150).toByte()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val fIdx = cycleIdx * 16 + slot
+                    val path = "cl_${rot}_${cycleIdx}_$slot.gray"
+                    images[path] = GrayscaleFrame(intr.width, intr.height, arr)
+                    events.add(
+                        WledEvent(
+                            sentTimestampMs = slot * 100.0,
+                            slotIndex = slot,
+                            phase = ScanPhase.ENCODING,
+                            groupIndex = 0,
+                            cycleIndex = cycleIdx
+                        )
+                    )
+                    frames.add(ScanFrameMeta(fIdx, slot * 100.0 + 50.0, slotPose, path))
+                }
+                val session =
+                    ScanSession(
+                        ledCount = ledCount,
+                        intrinsics = intr,
+                        codec = CodecConfig(slotDurationMs = 100),
+                        wledEvents = events,
+                        frames = frames,
+                        cycleLedMap = mapOf(cycleIdx to cycleLeds.toList())
+                    )
+                val obs =
+                    ShortWindowTracker.extractObservations(
+                        session = session,
+                        syncDelayMs = 0.0,
+                        frameLoader = { images[it.imagePath] },
+                        approxTreeDepthMeters = 1.85,
+                        fastLiveMode = true
+                    )
+                val byFrame = frames.associateBy { it.frameIndex }
+                tracker.ingestCycle(cycleIdx, obs, byFrame, intrinsics = intr)
+                cycleIdx++
+            }
+        }
+        val finalSnap = tracker.snapshot()
+        // At least 14/16 LEDs should lock & saturate cleanly across rotations without stalling
+        assertTrue(
+            "Expected >= 14/16 locked LEDs in closed-loop bright wall test, got " +
+                "${finalSnap.totalLockedLeds}/$ledCount",
+            finalSnap.totalLockedLeds >= 14
+        )
+        // LED 10 (attacked by a mirror ghost on rotation 0) must still recover to locked/saturated
+        val st10 = tracker.stateOf(10)
+        assertTrue(
+            "Expected LED 10 to recover as LOCKED/SATURATED/DRIFT_ANCHOR, got $st10",
+            st10 == LiveLedState.TARGET_LOCKED ||
+                st10 == LiveLedState.TARGET_SATURATED ||
+                st10 == LiveLedState.DRIFT_ANCHOR
+        )
+    }
 }

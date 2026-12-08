@@ -220,9 +220,14 @@ def simulate_scan_session(
     num_frames = int(np.floor(total_duration_ms / dt_frame_ms))
     tree_center = np.array([0.0, 0.0, 0.18 + profile.height_m * 0.48], dtype=np.float64)
 
-    # Pre-create ambient background pattern (smooth room gradient)
+    # Pre-create ambient background pattern (smooth room gradient) or 3D ray grid for lit walls
     yy, xx = np.mgrid[0 : intr.height, 0 : intr.width].astype(np.float32)
     ambient_bg = profile.ambient_level * (0.75 + 0.25 * np.sin(xx / 95.0) * np.cos(yy / 80.0))
+    cam_rays_flat: np.ndarray | None = None
+    if profile.bright_room_walls:
+        nx_grid = (xx - float(intr.cx)) / float(intr.fx)
+        ny_grid = (yy - float(intr.cy)) / float(intr.fy)
+        cam_rays_flat = np.stack([nx_grid, ny_grid, np.ones_like(nx_grid)], axis=-1).reshape(-1, 3)
 
     # Random stationary reflective ornament coordinates on tree surface
     ornament_pos = np.empty((0, 3), dtype=np.float64)
@@ -233,6 +238,34 @@ def simulate_scan_session(
         o_r = (profile.base_radius_m * (1.0 - 0.85 * o_t) + 0.03) * rng.uniform(0.85, 1.05, n_orn)
         o_z = 0.18 + o_t * profile.height_m
         ornament_pos = np.column_stack([o_r * np.cos(o_th), o_r * np.sin(o_th), o_z])
+
+    # Specular 3D reflectors (ornaments / glass / floor) mirroring nearest real LED's 16-slot code
+    refl_pos = np.empty((0, 3), dtype=np.float64)
+    refl_src_led = np.empty(0, dtype=np.int32)
+    refl_gain = np.empty(0, dtype=np.float32)
+    if profile.coded_reflections > 0:
+        n_ref = profile.coded_reflections
+        n_floor = n_ref // 2
+        n_orn_ref = n_ref - n_floor
+        r_pts = []
+        if n_orn_ref > 0:
+            rt = rng.uniform(0.10, 0.85, n_orn_ref)
+            rth = rng.uniform(-np.pi, np.pi, n_orn_ref)
+            rr = profile.base_radius_m * (1.0 - 0.80 * rt) + 0.04
+            rz = 0.18 + rt * profile.height_m
+            r_pts.append(np.column_stack([rr * np.cos(rth), rr * np.sin(rth), rz]))
+        if n_floor > 0:
+            rth_f = rng.uniform(-np.pi, np.pi, n_floor)
+            rr_f = rng.uniform(0.65, 1.45, n_floor)
+            rz_f = np.full(n_floor, 0.02)
+            r_pts.append(np.column_stack([rr_f * np.cos(rth_f), rr_f * np.sin(rth_f), rz_f]))
+        refl_pos = np.vstack(r_pts)
+        dists = np.linalg.norm(
+            refl_pos[:, None, :] - tree.positions[None, :, :],
+            axis=2,
+        )
+        refl_src_led = np.argmin(dists, axis=1).astype(np.int32)
+        refl_gain = rng.uniform(0.28, 0.52, size=n_ref).astype(np.float32)
 
     # Random-walk ARCore drift accumulators
     drift_pos = np.zeros(3, dtype=np.float64)
@@ -320,16 +353,62 @@ def simulate_scan_session(
         active_idx = np.flatnonzero((led_on > 0.01) & vis_mask)
 
         # Render frame
-        img = ambient_bg.copy()
-        if active_idx.size > 0:
-            pts_cam = (tree.positions[active_idx] - true_eye[None, :]) @ true_rot  # R^T * (p - eye)
-            in_front = pts_cam[:, 2] > 0.2
-            if np.any(in_front):
-                pts_f = pts_cam[in_front]
-                us = intr.fx * (pts_f[:, 0] / pts_f[:, 2]) + intr.cx
-                vs = intr.fy * (pts_f[:, 1] / pts_f[:, 2]) + intr.cy
-                amps = led_on[active_idx[in_front]] * profile.led_peak_intensity
-                stamp_gaussian_spots(img, us, vs, amps, profile.bloom_sigma_px)
+        if cam_rays_flat is not None:
+            img = _render_bright_room_background(
+                cam_rays_flat=cam_rays_flat,
+                c2w=true_rot.astype(np.float32),
+                eye=true_eye.astype(np.float32),
+                height=intr.height,
+                width=intr.width,
+                tree_base_r=float(profile.base_radius_m),
+                tree_height=float(profile.height_m),
+            )
+        else:
+            img = ambient_bg.copy()
+
+        vis_idx = np.flatnonzero(vis_mask)
+        if vis_idx.size > 0:
+            is_encoding = t_cam_ms > calib_end_ms
+            if is_encoding:
+                if profile.idle_glow_fraction > 0.0:
+                    eff_level = np.maximum(
+                        led_on[vis_idx] * float(profile.active_luma_scale),
+                        float(profile.idle_glow_fraction),
+                    )
+                else:
+                    eff_level = led_on[vis_idx] * float(profile.active_luma_scale)
+            else:
+                eff_level = led_on[vis_idx]
+            lit_mask = eff_level > 0.01
+            if np.any(lit_mask):
+                lit_idx = vis_idx[lit_mask]
+                pts_cam = (tree.positions[lit_idx] - true_eye[None, :]) @ true_rot
+                in_front = pts_cam[:, 2] > 0.2
+                if np.any(in_front):
+                    pts_f = pts_cam[in_front]
+                    us = intr.fx * (pts_f[:, 0] / pts_f[:, 2]) + intr.cx
+                    vs = intr.fy * (pts_f[:, 1] / pts_f[:, 2]) + intr.cy
+                    amps = eff_level[lit_mask][in_front] * profile.led_peak_intensity
+                    stamp_gaussian_spots(img, us, vs, amps, profile.bloom_sigma_px)
+
+        # Add codeword-coupled 3D specular reflections on ornaments/floor
+        if refl_pos.shape[0] > 0:
+            refl_levels = led_on[refl_src_led]
+            refl_lit = refl_levels > 0.05
+            if np.any(refl_lit):
+                r_cam = (refl_pos[refl_lit] - true_eye[None, :]) @ true_rot
+                r_front = r_cam[:, 2] > 0.3
+                if np.any(r_front):
+                    rf = r_cam[r_front]
+                    ru = intr.fx * (rf[:, 0] / rf[:, 2]) + intr.cx
+                    rv = intr.fy * (rf[:, 1] / rf[:, 2]) + intr.cy
+                    r_amps = (
+                        refl_levels[refl_lit][r_front]
+                        * refl_gain[refl_lit][r_front]
+                        * float(profile.active_luma_scale)
+                        * profile.led_peak_intensity
+                    )
+                    stamp_gaussian_spots(img, ru, rv, r_amps, profile.bloom_sigma_px * 1.1)
 
         # Add false-positive ornament reflections blinking synchronously with nearby active LEDs
         if ornament_pos.shape[0] > 0 and active_idx.size > 0:
@@ -394,6 +473,88 @@ def simulate_scan_session(
         "true_sync_delay_ms": profile.sync_delay_ms,
         "out_dir": str(out_path),
     }
+
+
+def _render_bright_room_background(
+    cam_rays_flat: np.ndarray,
+    c2w: np.ndarray,
+    eye: np.ndarray,
+    height: int,
+    width: int,
+    tree_base_r: float = 0.62,
+    tree_height: float = 1.9,
+) -> np.ndarray:
+    """
+    Renders 3D bright living-room walls, white bookshelf cubbies, floor, and an opaque
+    foliage cone for the tree silhouette (dark pine needles in front of bright shelves).
+    """
+    rays_w = cam_rays_flat @ c2w.T
+    rx, ry, rz = rays_w[:, 0], rays_w[:, 1], rays_w[:, 2]
+    room_half = np.float32(3.1)
+    ceil_z = np.float32(2.65)
+    t_best = np.full(rx.shape[0], 20.0, dtype=np.float32)
+
+    for coord, vel, bound in (
+        (eye[0], rx, room_half),
+        (eye[0], rx, -room_half),
+        (eye[1], ry, room_half),
+        (eye[1], ry, -room_half),
+        (eye[2], rz, np.float32(0.0)),
+        (eye[2], rz, ceil_z),
+    ):
+        valid = np.abs(vel) > 1e-5
+        t = np.where(valid, (bound - coord) / np.where(valid, vel, 1.0), 20.0)
+        mask = (t > 0.2) & (t < t_best)
+        t_best = np.where(mask, t, t_best)
+
+    wx = eye[0] + t_best * rx
+    wy = eye[1] + t_best * ry
+    wz = eye[2] + t_best * rz
+
+    # Floor (z near 0): darker warm wood ~45-65; Ceiling (z near ceil_z): bright ~180
+    bg = np.full(rx.shape[0], 175.0, dtype=np.float32)
+    floor_mask = wz < 0.05
+    ceil_mask = wz > ceil_z - 0.05
+    bg = np.where(floor_mask, 48.0 + 10.0 * np.sin(wx * 5.0), bg)
+    bg = np.where(ceil_mask, 185.0, bg)
+
+    # Walls with crisp high-contrast white bookshelf cubbies (simulating living-room shelving)
+    wall_mask = ~(floor_mask | ceil_mask)
+    along = np.where(np.abs(wx) > np.abs(wy), wy, wx)
+    shelf_band = (np.abs(along) < 1.65) & (wz > 0.15) & (wz < 1.75)
+    cubby_u = np.mod(along + 1.65, 0.36)
+    cubby_v = np.mod(wz - 0.15, 0.36)
+    divider = (cubby_u < 0.03) | (cubby_v < 0.03)
+    interior_box = (cubby_u > 0.12) & (cubby_u < 0.28) & (cubby_v > 0.05) & (cubby_v < 0.22)
+    shelf_luma = np.where(divider, 215.0, np.where(interior_box, 80.0, 175.0))
+    wall_luma = np.where(shelf_band, shelf_luma, 165.0 + 18.0 * np.sin(along * 1.4))
+    bg = np.where(wall_mask, wall_luma, bg)
+
+    # Opaque pine foliage cone occluding the bright room wall behind the tree
+    # Cone: r(z) = r0 - k * z' where z' = z - 0.18 in [0, H], r0 = tree_base_r * 1.04
+    r0 = np.float32(tree_base_r * 1.06)
+    k = np.float32((0.88 * tree_base_r) / max(tree_height, 0.5))
+    ez = eye[2] - np.float32(0.18)
+    a = rx * rx + ry * ry - k * k * rz * rz
+    b = np.float32(2.0) * (eye[0] * rx + eye[1] * ry + k * (r0 - k * ez) * rz)
+    c = eye[0] * eye[0] + eye[1] * eye[1] - (r0 - k * ez) * (r0 - k * ez)
+    disc = b * b - np.float32(4.0) * a * c
+    valid_a = (np.abs(a) > 1e-6) & (disc >= 0.0)
+    sqrt_disc = np.sqrt(np.maximum(disc, 0.0))
+    inv_2a = np.where(valid_a, np.float32(0.5) / np.where(valid_a, a, 1.0), 0.0)
+    t1 = (-b - sqrt_disc) * inv_2a
+    t2 = (-b + sqrt_disc) * inv_2a
+    t_cone = np.where((t1 > 0.2) & (t1 < t2), t1, t2)
+    tz_hit = ez + t_cone * rz
+    ang = np.arctan2(eye[1] + t_cone * ry, eye[0] + t_cone * rx)
+    # Branch/needle foliage modulation covering full tree height up to tip
+    in_cone = valid_a & (t_cone > 0.2) & (t_cone < t_best) & (tz_hit >= 0.0) & (
+        tz_hit <= tree_height * np.float32(1.03)
+    )
+    pine_luma = np.float32(58.0) + np.float32(16.0) * np.sin(ang * 13.0 + tz_hit * 24.0)
+    bg = np.where(in_cone, pine_luma, bg)
+
+    return bg.reshape(height, width)
 
 
 def main() -> None:
