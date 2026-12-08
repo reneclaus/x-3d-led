@@ -16,6 +16,12 @@ This project runs inside a Linux devcontainer hosted on WSL2. This guide documen
 | **Python 3.12 + `uv`** | `/workspaces/x-3d-led/.venv` | Synthetic recording simulator, evaluation harness, mock WLED server |
 | **Python Libraries** | Managed via `pyproject.toml` | `numpy`, `scipy`, `opencv-python-headless`, `matplotlib`, `aiohttp`, `pytest`, `ruff` |
 
+### Storage for Large or Temporary Files
+
+`/wsl_storage/one-wire-hub` is on a separate SSD attached exclusively to WSL2. Put large or temporary files there: simulator sessions, benchmark outputs, profiler recordings, scan captures. It is faster than the workspace disk, and it doesn't compete with the Windows host for SSD access.
+
+Avoid `/tmp` for anything large. In this devcontainer it is a `tmpfs`, so files there use RAM and can push the machine into swapping.
+
 ### Verify Environment
 
 Run the bundled verification script at any time:
