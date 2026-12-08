@@ -242,6 +242,8 @@ output.json
 *.jks
 *.keystore
 android/local.properties
+# VS Code Java extension (Eclipse JDT) output folders
+android/*/bin/
 
 # Simulator generated datasets & artifacts
 sim/output/
