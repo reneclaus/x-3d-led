@@ -274,6 +274,23 @@ fun ScanScreen(
                     )
                 }
 
+                ExperimentToggle(
+                    title = "Calibrate LED Brightness (experiment)",
+                    subtitle = "Before encoding, dim each flash color until LEDs stop saturating",
+                    checked = uiState.experiments.brightnessCalibration,
+                    onCheckedChange = viewModel::setBrightnessCalibration,
+                    enabled = !uiState.diagnostics.isScanning && !uiState.isReconstructing,
+                    testTag = "scan_brightness_calibration_switch"
+                )
+                ExperimentToggle(
+                    title = "Short-Exposure Captures (experiment)",
+                    subtitle = "Record extra -2/-4 EV frames every second alongside ARCore",
+                    checked = uiState.experiments.shortExposureCapture,
+                    onCheckedChange = viewModel::setShortExposureCapture,
+                    enabled = !uiState.diagnostics.isScanning && !uiState.isReconstructing,
+                    testTag = "scan_short_exposure_switch"
+                )
+
                 if (!uiState.diagnostics.isScanning && !uiState.isReconstructing) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -738,6 +755,37 @@ private fun grayscaleToImageBitmap(
         dstH,
         android.graphics.Bitmap.Config.ARGB_8888
     ).asImageBitmap()
+}
+
+@Composable
+private fun ExperimentToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
 }
 
 @Composable

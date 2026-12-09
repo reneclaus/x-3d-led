@@ -3,6 +3,8 @@ package com.x3dled.app.scan
 import android.content.Context
 import android.util.Log
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.model.BrightnessCalibrationRecord
+import com.x3dled.core.model.BrightnessCalibrationStep
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CodecConfig
 import com.x3dled.core.model.GrayscaleFrame
@@ -12,17 +14,24 @@ import com.x3dled.core.model.RoomPlane
 import com.x3dled.core.model.ScanFrameMeta
 import com.x3dled.core.model.ScanPhase
 import com.x3dled.core.model.ScanSession
+import com.x3dled.core.model.ShortExposureFrameMeta
 import com.x3dled.core.model.WledEvent
 import com.x3dled.core.recon.ReconstructionPipeline
 import com.x3dled.core.recon.ReconstructionResult
 import com.x3dled.core.recon.ReconstructionStage
 import com.x3dled.core.scan.BlobDetector
+import com.x3dled.core.scan.BrightnessCaps
+import com.x3dled.core.scan.CalibrationDensity
 import com.x3dled.core.scan.DetectedBlob
+import com.x3dled.core.scan.LedBrightnessCalibrator
+import com.x3dled.core.scan.LedColorClass
 import com.x3dled.core.scan.LiveScanProgressSnapshot
 import com.x3dled.core.scan.LiveScanProgressTracker
+import com.x3dled.core.scan.ShortExposurePoses
 import com.x3dled.core.scan.ShortWindowTracker
 import com.x3dled.core.scan.SparseEccCodec
 import com.x3dled.core.scan.SyncLatencyCalibrator
+import com.x3dled.core.wled.WledClient
 import java.io.File
 import java.util.Collections
 import kotlin.math.PI
@@ -33,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +51,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private typealias CalibrationKey = Pair<LedColorClass, CalibrationDensity>
 
 data class ScanLiveDiagnostics(
     val isScanning: Boolean = false,
@@ -104,6 +117,24 @@ class ScanOrchestrator(
     private val recordedCycleLedMap =
         Collections.synchronizedMap(LinkedHashMap<Int, List<Int>>())
 
+    // Exposure experiments (DECISIONS.md 6.19); all inert unless enabled in [activeExperiments].
+    private var activeExperiments = ScanExperimentOptions()
+    private var sourceUsesSharedCamera = false
+    private var shortExposureJob: Job? = null
+    private val shortExposureFrames = Collections.synchronizedList(
+        ArrayList<ShortExposureFrameMeta>()
+    )
+
+    @Volatile
+    private var brightnessCaps: BrightnessCaps? = null
+
+    @Volatile
+    private var brightnessRecord: BrightnessCalibrationRecord? = null
+
+    @Volatile
+    private var calibrationStatus: String? = null
+    private var liveSyncDelay = CompletableDeferred<Double>()
+
     private val visitedBins = BooleanArray(ScanLiveDiagnostics.COVERAGE_BINS)
     private var centerAccumX = 0.0
     private var centerAccumY = 0.0
@@ -118,7 +149,8 @@ class ScanOrchestrator(
     fun startLiveScan(
         source: FramePoseSource,
         recordRawSession: Boolean,
-        rescanBaseCloud: LedCloud? = null
+        rescanBaseCloud: LedCloud? = null,
+        experiments: ScanExperimentOptions = ScanExperimentOptions()
     ) {
         resetSession(
             isReplay = false,
@@ -127,6 +159,8 @@ class ScanOrchestrator(
             rescanBaseCloud = rescanBaseCloud
         )
         activeSource = source
+        activeExperiments = experiments
+        sourceUsesSharedCamera = source.usesSharedCamera
         _diagnostics.update {
             it.copy(
                 isScanning = true,
@@ -134,8 +168,9 @@ class ScanOrchestrator(
                 statusMessage = "Starting ARCore camera…"
             )
         }
-        Log.i(TAG, "Starting live ARCore scan (ledCount=$configuredLedCount)")
+        Log.i(TAG, "Starting live ARCore scan (ledCount=$configuredLedCount, $experiments)")
         launchCaptureLoop(source)
+        if (experiments.shortExposureCapture) launchShortExposureCollector(source)
         launchWledPatternLoop(configuredLedCount)
         scope.launch {
             runCatching { source.start() }.onFailure { err ->
@@ -232,8 +267,26 @@ class ScanOrchestrator(
                                 meta
                             }
                         }
+                    val exportedShort =
+                        session.shortExposureFrames.map { meta ->
+                            val f = File(cacheDirSnapshot, meta.imagePath)
+                            val bytes = if (f.exists()) f.readBytes() else null
+                            if (bytes != null && bytes.size == intr.width * intr.height) {
+                                rec.saveShortExposureFrame(
+                                    meta,
+                                    GrayscaleFrame(intr.width, intr.height, bytes)
+                                )
+                            } else {
+                                meta
+                            }
+                        }
                     onProgress(ReconstructionStage.SAVING_RECORDING, 1f)
-                    rec.writeSession(session.copy(frames = exportedFrames))
+                    rec.writeSession(
+                        session.copy(
+                            frames = exportedFrames,
+                            shortExposureFrames = exportedShort
+                        )
+                    )
                 } else {
                     rec.writeSession(session)
                 }
@@ -302,6 +355,8 @@ class ScanOrchestrator(
     suspend fun stopCaptureOnly() {
         captureJob?.cancel()
         captureJob = null
+        shortExposureJob?.cancel()
+        shortExposureJob = null
         liveDecodeJob?.cancel()
         liveDecodeJob = null
         completedCyclesChannel?.close()
@@ -324,6 +379,15 @@ class ScanOrchestrator(
         wledDriverJob?.cancel()
         liveDecodeJob?.cancel()
         liveDecodeJob = null
+        shortExposureJob?.cancel()
+        shortExposureJob = null
+        activeExperiments = ScanExperimentOptions()
+        sourceUsesSharedCamera = false
+        shortExposureFrames.clear()
+        brightnessCaps = null
+        brightnessRecord = null
+        calibrationStatus = null
+        liveSyncDelay = CompletableDeferred()
         completedCyclesChannel?.close()
         completedCyclesChannel = null
         isDemoSession = isReplay
@@ -407,7 +471,9 @@ class ScanOrchestrator(
                             pose = frame.pose,
                             imagePath = path,
                             meanLuma = lumaAvg,
-                            trackingValid = frame.trackingHealth == TrackingHealth.TRACKING
+                            trackingValid = frame.trackingHealth == TrackingHealth.TRACKING,
+                            exposureTimeNs = frame.exposureTimeNs,
+                            sensitivityIso = frame.sensitivityIso
                         )
                     if (isDemoSession) {
                         demoFramesByPath[meta.imagePath] = frame.image
@@ -469,7 +535,8 @@ class ScanOrchestrator(
                             latestFrame = if (updatePreviewFrame) frame.image else prev.latestFrame,
                             latestBlobs = blobs,
                             statusMessage =
-                            "${frame.trackingHealth.label} • ${(covFrac * 100).toInt()}% 360°"
+                            calibrationStatus
+                                ?: trackingStatus(frame.trackingHealth, covFrac)
                         )
                     }
 
@@ -526,6 +593,11 @@ class ScanOrchestrator(
                         )
                 }
 
+                if (activeExperiments.brightnessCalibration) {
+                    brightnessCaps = runBrightnessCalibration(client, rgbBuffer, ledCount)
+                }
+                val caps = brightnessCaps
+
                 var cycleIdx = 0
                 var rotationIdx = 0
                 while (isActive) {
@@ -540,6 +612,7 @@ class ScanOrchestrator(
                         val cycleLeds = rotationCycles[groupIdx]
                         recordedCycleLedMap[cycleIdx] = cycleLeds.toList()
                         val pal = tracker?.snapshotColorPalette()
+                        val activeRgb = pal?.activeRgb?.let { caps?.applyAll(it) ?: it }
                         for (slotInCycle in 0 until codec.codeLength) {
                             if (!isActive) return@launch
                             val tMs = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
@@ -547,7 +620,7 @@ class ScanOrchestrator(
                                 SparseEccCodec.renderDynamicEncodingPattern(
                                     slotInCycle = slotInCycle,
                                     cycleLeds = cycleLeds,
-                                    activeRgbColors = pal.activeRgb,
+                                    activeRgbColors = activeRgb ?: pal.activeRgb,
                                     idleRgbColors = pal.idleRgb,
                                     steadyAlwaysMask = pal.steadyAlways,
                                     outBuffer = rgbBuffer
@@ -588,19 +661,7 @@ class ScanOrchestrator(
         ledCount: Int,
         blobExtractor: GlBlobExtractor?
     ): Job = scope.launch(Dispatchers.Default) {
-        fun loadCachedFrame(meta: ScanFrameMeta): GrayscaleFrame? {
-            val cached = synchronized(liveFrameRing) { liveFrameRing[meta.imagePath] }
-            if (cached != null) return cached
-            val intr = capturedIntrinsics ?: return null
-            val f = File(cacheDir, meta.imagePath)
-            if (!f.exists()) return null
-            val bytes = f.readBytes()
-            return if (bytes.size == intr.width * intr.height) {
-                GrayscaleFrame(intr.width, intr.height, bytes)
-            } else {
-                null
-            }
-        }
+        fun loadCachedFrame(meta: ScanFrameMeta): GrayscaleFrame? = loadLiveFrame(meta, cacheDir)
 
         delay(450L)
         var syncDelayMs = 120.0
@@ -624,6 +685,7 @@ class ScanOrchestrator(
             }
             if (attempt == 0) delay(500L)
         }
+        liveSyncDelay.complete(syncDelayMs)
         val snapAfterSync = tracker.setSyncLocked(syncDelayMs)
         _diagnostics.update { it.copy(liveProgress = snapAfterSync) }
         Log.i(TAG, "Live sync ${if (locked) "locked" else "fallback"}: ${syncDelayMs}ms")
@@ -684,6 +746,214 @@ class ScanOrchestrator(
         }
     }
 
+    private fun loadLiveFrame(meta: ScanFrameMeta, cacheDir: File): GrayscaleFrame? {
+        val cached = synchronized(liveFrameRing) { liveFrameRing[meta.imagePath] }
+        if (cached != null) return cached
+        val intr = capturedIntrinsics ?: return null
+        val f = File(cacheDir, meta.imagePath)
+        if (!f.exists()) return null
+        val bytes = f.readBytes()
+        return if (bytes.size == intr.width * intr.height) {
+            GrayscaleFrame(intr.width, intr.height, bytes)
+        } else {
+            null
+        }
+    }
+
+    /** Short-exposure experiment: caches each short frame next to the ARCore frames. */
+    private fun launchShortExposureCollector(source: FramePoseSource) {
+        val cacheDir = liveCacheDir ?: return
+        shortExposureJob =
+            scope.launch(Dispatchers.IO) {
+                source.shortExposureFrames.collect { cap ->
+                    val index = shortExposureFrames.size
+                    val rawName = "short_%04d.luma".format(index)
+                    File(cacheDir, rawName).writeBytes(cap.image.luma)
+                    shortExposureFrames.add(
+                        ShortExposureFrameMeta(
+                            index = index,
+                            timestampMs = cap.timestampMs,
+                            sensorTimestampNs = cap.sensorTimestampNs,
+                            imagePath = rawName,
+                            burstId = cap.burstId,
+                            burstIndex = cap.burstIndex,
+                            evStops = cap.evStops,
+                            requestedExposureTimeNs = cap.requestedExposureTimeNs,
+                            requestedSensitivityIso = cap.requestedSensitivityIso,
+                            referenceExposureTimeNs = cap.referenceExposureTimeNs,
+                            referenceSensitivityIso = cap.referenceSensitivityIso,
+                            exposureTimeNs = cap.exposureTimeNs,
+                            sensitivityIso = cap.sensitivityIso,
+                            frameDurationNs = cap.frameDurationNs,
+                            meanLuma = computeMeanLuma(cap.image)
+                        )
+                    )
+                }
+            }
+    }
+
+    /**
+     * Brightness-calibration experiment: runs after the sync preamble, before encoding. For each
+     * flash color class and lit-LED density it alternates all-OFF and subset-ON holds, measures
+     * LED peak luma at the exposure ARCore picks, and searches for the brightest level that does
+     * not saturate. Returns the per-class caps; the record goes into `session.json`.
+     */
+    private suspend fun runBrightnessCalibration(
+        client: WledClient,
+        rgbBuffer: RgbBuffer,
+        ledCount: Int
+    ): BrightnessCaps? {
+        val cacheDir = liveCacheDir ?: return null
+        val criteria = LedBrightnessCalibrator.Criteria()
+        fun nowMs(): Double = (System.nanoTime() - sessionStartMonoNs) / 1_000_000.0
+
+        rgbBuffer.clear()
+        client.sendFrame(rgbBuffer)
+        var offStart = nowMs()
+        // Keep the LEDs dark long enough that the sync estimate's window only sees the preamble.
+        val firstOnNotBefore = offStart + BRIGHTNESS_PREAMBLE_GUARD_MS
+        calibrationStatus = "Hold still: calibrating LED brightness…"
+        val syncDelay =
+            withTimeoutOrNull(BRIGHTNESS_SYNC_WAIT_MS) { liveSyncDelay.await() }
+                ?: FALLBACK_SYNC_DELAY_MS
+        val hold = maxOf(BRIGHTNESS_HOLD_MS, syncDelay + 80.0)
+
+        fun framesIn(t0: Double, t1: Double): List<ScanFrameMeta> =
+            synchronized(capturedFrames) { capturedFrames.filter { it.timestampMs in t0..t1 } }
+
+        val steps = ArrayList<BrightnessCalibrationStep>()
+        val searches = LinkedHashMap<CalibrationKey, LedBrightnessCalibrator.LevelSearch>()
+
+        fun publish(final: Boolean) {
+            val levels = LedBrightnessCalibrator.combineLevels(searches)
+            brightnessRecord =
+                BrightnessCalibrationRecord(
+                    syncDelayMs = syncDelay,
+                    holdMs = hold.toInt(),
+                    saturationLuma = criteria.saturationLuma,
+                    maxSaturatedFraction = criteria.maxSaturatedFraction,
+                    maxP90PeakLuma = criteria.maxP90PeakLuma,
+                    levels = if (final) levels.mapKeys { it.key.name } else emptyMap(),
+                    levelsByDensity =
+                    searches.entries.associate { (k, v) ->
+                        "${k.first.name}/${k.second.name}" to v.resultLevel
+                    },
+                    steps = steps.toList()
+                )
+        }
+
+        try {
+            for (cls in LedColorClass.entries) {
+                for (density in CalibrationDensity.entries) {
+                    val subset =
+                        LedBrightnessCalibrator.litSubset(ledCount, density.litCount(ledCount))
+                    val search = LedBrightnessCalibrator.LevelSearch()
+                    searches[cls to density] = search
+                    while (currentCoroutineContext().isActive) {
+                        val level = search.nextLevel() ?: break
+                        calibrationStatus =
+                            "Hold still: LED brightness ${cls.name.lowercase()} " +
+                            "(${density.name.lowercase()}) at ${(level * 100).toInt()}%"
+                        val onAt = maxOf(offStart + hold, firstOnNotBefore)
+                        val wait = onAt - nowMs()
+                        if (wait > 0) delay(wait.toLong())
+
+                        val rgb = BrightnessCaps.colorAt(cls, level)
+                        rgbBuffer.clear()
+                        for (i in subset) {
+                            rgbBuffer.setLed(
+                                i,
+                                (rgb ushr 16) and 0xFF,
+                                (rgb ushr 8) and 0xFF,
+                                rgb and 0xFF
+                            )
+                        }
+                        val onStart = nowMs()
+                        client.sendFrame(rgbBuffer)
+                        delay(hold.toLong())
+                        rgbBuffer.clear()
+                        val nextOffStart = nowMs()
+                        client.sendFrame(rgbBuffer)
+                        // Wait for the last frames of the ON window to arrive.
+                        delay((syncDelay + 40.0).toLong())
+
+                        // Skip ~35 ms after each switch (transition / rolling-shutter frames).
+                        val lag = syncDelay + 35.0
+                        val lead = syncDelay - 15.0
+                        val offMetas = framesIn(offStart + lag, onStart + lead)
+                        val onMetas = framesIn(onStart + lag, nextOffStart + lead)
+                        val measurement =
+                            withContext(Dispatchers.Default) {
+                                LedBrightnessCalibrator.measure(
+                                    onFrames = onMetas.mapNotNull { loadLiveFrame(it, cacheDir) },
+                                    offFrames = offMetas.mapNotNull { loadLiveFrame(it, cacheDir) },
+                                    criteria = criteria
+                                )
+                            }
+                        val outcome =
+                            LedBrightnessCalibrator.evaluate(
+                                measurement,
+                                search.referenceBlobCount,
+                                criteria
+                            )
+                        val medianExposure = median(onMetas.mapNotNull { it.exposureTimeNs })
+                        val medianIso =
+                            median(onMetas.mapNotNull { it.sensitivityIso?.toLong() })?.toInt()
+                        steps.add(
+                            BrightnessCalibrationStep(
+                                colorClass = cls.name,
+                                density = density.name,
+                                litCount = subset.size,
+                                level = level,
+                                rgb = rgb,
+                                offStartMs = offStart,
+                                onStartMs = onStart,
+                                offFrameIndices = offMetas.map { it.frameIndex },
+                                onFrameIndices = onMetas.map { it.frameIndex },
+                                blobCount = measurement?.blobCount ?: 0,
+                                p50PeakLuma = measurement?.p50PeakLuma ?: 0.0,
+                                p90PeakLuma = measurement?.p90PeakLuma ?: 0.0,
+                                maxPeakLuma = measurement?.maxPeakLuma ?: 0.0,
+                                saturatedFraction = measurement?.saturatedFraction ?: 0.0,
+                                offMeanLuma = measurement?.offMeanLuma ?: 0.0,
+                                onMeanLuma = measurement?.onMeanLuma ?: 0.0,
+                                medianExposureTimeNs = medianExposure,
+                                medianSensitivityIso = medianIso,
+                                outcome = outcome.name
+                            )
+                        )
+                        search.record(outcome, measurement?.blobCount ?: 0)
+                        publish(final = false)
+                        Log.i(
+                            TAG,
+                            "Brightness ${cls.name}/${density.name} level=$level " +
+                                "frames=${onMetas.size}/${offMetas.size} -> $outcome " +
+                                "(blobs=${measurement?.blobCount}, " +
+                                "p90=${measurement?.p90PeakLuma}, " +
+                                "sat=${measurement?.saturatedFraction})"
+                        )
+                        offStart = nextOffStart
+                    }
+                }
+            }
+        } finally {
+            calibrationStatus = null
+        }
+        publish(final = true)
+        val levels = LedBrightnessCalibrator.combineLevels(searches)
+        Log.i(TAG, "Brightness calibration done (sync=${syncDelay}ms): $levels")
+        return BrightnessCaps(levels)
+    }
+
+    private fun trackingStatus(health: TrackingHealth, coverage: Float): String =
+        "${health.label} • ${(coverage * 100).toInt()}% 360°"
+
+    private fun median(values: List<Long>): Long? {
+        if (values.isEmpty()) return null
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
     private suspend fun stopWledDriverAndRelease() {
         wledDriverJob?.cancel()
         wledDriverJob = null
@@ -698,6 +968,8 @@ class ScanOrchestrator(
         val codec = demoBundle?.session?.codec ?: activeCodecConfig
         val ledCount = demoBundle?.session?.ledCount ?: configuredLedCount
         val cycleMapSnapshot = synchronized(recordedCycleLedMap) { recordedCycleLedMap.toMap() }
+        val shortSnapshot = synchronized(shortExposureFrames) { shortExposureFrames.toList() }
+        val isLive = !isDemoSession
         return ScanSession(
             ledCount = ledCount,
             intrinsics = intrinsics,
@@ -705,7 +977,10 @@ class ScanOrchestrator(
             wledEvents = eventsSnapshot,
             frames = framesSnapshot,
             roomPlanes = roomPlanes,
-            cycleLedMap = cycleMapSnapshot
+            cycleLedMap = cycleMapSnapshot,
+            experiments = if (isLive) activeExperiments.toRecord(sourceUsesSharedCamera) else null,
+            brightnessCalibration = brightnessRecord,
+            shortExposureFrames = ShortExposurePoses.attach(framesSnapshot, shortSnapshot)
         )
     }
 
@@ -718,5 +993,9 @@ class ScanOrchestrator(
     companion object {
         private const val TAG: String = "ScanOrchestrator"
         private const val LIVE_SLOT_DURATION_MS: Int = 95
+        private const val FALLBACK_SYNC_DELAY_MS: Double = 120.0
+        private const val BRIGHTNESS_HOLD_MS: Double = 240.0
+        private const val BRIGHTNESS_SYNC_WAIT_MS: Long = 3_000L
+        private const val BRIGHTNESS_PREAMBLE_GUARD_MS: Double = 600.0
     }
 }

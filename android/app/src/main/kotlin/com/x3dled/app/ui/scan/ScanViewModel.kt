@@ -7,6 +7,8 @@ import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.scan.ArCoreFramePoseSource
 import com.x3dled.app.scan.FramePoseSource
+import com.x3dled.app.scan.ScanExperimentOptions
+import com.x3dled.app.scan.ScanExperimentSettings
 import com.x3dled.app.scan.ScanLiveDiagnostics
 import com.x3dled.app.scan.ScanOrchestrator
 import com.x3dled.app.wled.WledRepository
@@ -24,6 +26,7 @@ import kotlinx.coroutines.launch
 data class ScanUiState(
     val diagnostics: ScanLiveDiagnostics = ScanLiveDiagnostics(),
     val recordRawSession: Boolean = false,
+    val experiments: ScanExperimentOptions = ScanExperimentOptions(),
     val isReconstructing: Boolean = false,
     val reconStage: ReconstructionStage? = null,
     val reconProgress: Float = 0f,
@@ -53,7 +56,10 @@ class ScanViewModel(
             scope = viewModelScope
         )
 
-    private val internalState = MutableStateFlow(ScanUiState())
+    private val experimentSettings = ScanExperimentSettings(appContext)
+
+    private val internalState =
+        MutableStateFlow(ScanUiState(experiments = experimentSettings.load()))
 
     val uiState: StateFlow<ScanUiState> =
         combine(
@@ -79,6 +85,19 @@ class ScanViewModel(
         internalState.update { it.copy(recordRawSession = enabled) }
     }
 
+    fun setBrightnessCalibration(enabled: Boolean) {
+        updateExperiments { it.copy(brightnessCalibration = enabled) }
+    }
+
+    fun setShortExposureCapture(enabled: Boolean) {
+        updateExperiments { it.copy(shortExposureCapture = enabled) }
+    }
+
+    private fun updateExperiments(change: (ScanExperimentOptions) -> ScanExperimentOptions) {
+        internalState.update { it.copy(experiments = change(it.experiments)) }
+        experimentSettings.save(internalState.value.experiments)
+    }
+
     fun startArCoreScan(sourceOverride: FramePoseSource? = null) {
         internalState.update {
             it.copy(
@@ -90,17 +109,20 @@ class ScanViewModel(
                 isReconstructing = false
             )
         }
+        val experiments = internalState.value.experiments
         val source =
             sourceOverride
                 ?: ArCoreFramePoseSource(
                     context = appContext,
                     scope = viewModelScope,
-                    sessionStartMonoNsProvider = orchestrator.sessionStartMonoNsProvider
+                    sessionStartMonoNsProvider = orchestrator.sessionStartMonoNsProvider,
+                    experiments = experiments
                 )
         orchestrator.startLiveScan(
             source = source,
             recordRawSession = internalState.value.recordRawSession,
-            rescanBaseCloud = uiState.value.mergeTargetProfile?.cloud
+            rescanBaseCloud = uiState.value.mergeTargetProfile?.cloud,
+            experiments = experiments
         )
     }
 

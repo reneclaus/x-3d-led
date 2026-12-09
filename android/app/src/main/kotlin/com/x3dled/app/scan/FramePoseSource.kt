@@ -5,6 +5,7 @@ import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.GrayscaleFrame
 import com.x3dled.core.model.RoomPlane
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 enum class TrackingHealth(val label: String) {
     TRACKING("Tracking OK"),
@@ -20,7 +21,30 @@ data class CapturedFrame(
     val pose: CameraPose,
     val intrinsics: CameraIntrinsics,
     val image: GrayscaleFrame,
-    val trackingHealth: TrackingHealth = TrackingHealth.TRACKING
+    val trackingHealth: TrackingHealth = TrackingHealth.TRACKING,
+    /** Exposure ARCore's auto-exposure chose for this frame, when the camera reports it. */
+    val exposureTimeNs: Long? = null,
+    val sensitivityIso: Int? = null
+)
+
+/**
+ * A manual short-exposure frame captured beside ARCore's stream (short-exposure experiment,
+ * DECISIONS.md 6.19). It has no pose of its own; the orchestrator interpolates one later.
+ */
+data class ShortExposureCapture(
+    val timestampMs: Double,
+    val sensorTimestampNs: Long,
+    val image: GrayscaleFrame,
+    val burstId: Int,
+    val burstIndex: Int,
+    val evStops: Double,
+    val requestedExposureTimeNs: Long,
+    val requestedSensitivityIso: Int,
+    val referenceExposureTimeNs: Long,
+    val referenceSensitivityIso: Int,
+    val exposureTimeNs: Long?,
+    val sensitivityIso: Int?,
+    val frameDurationNs: Long?
 )
 
 /**
@@ -29,6 +53,12 @@ data class CapturedFrame(
  */
 interface FramePoseSource {
     val frames: Flow<CapturedFrame>
+
+    /** Short-exposure frames, if this source captures them. */
+    val shortExposureFrames: Flow<ShortExposureCapture> get() = emptyFlow()
+
+    /** Whether frames come from ARCore in shared-camera mode (recorded in the session). */
+    val usesSharedCamera: Boolean get() = false
 
     suspend fun start()
 

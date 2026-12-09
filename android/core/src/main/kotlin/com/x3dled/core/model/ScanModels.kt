@@ -96,7 +96,10 @@ data class ScanFrameMeta(
     val pose: CameraPose,
     val imagePath: String,
     val meanLuma: Double = 0.0,
-    val trackingValid: Boolean = true
+    val trackingValid: Boolean = true,
+    /** Camera exposure chosen by ARCore's auto-exposure for this frame (live scans only). */
+    val exposureTimeNs: Long? = null,
+    val sensitivityIso: Int? = null
 )
 
 @Serializable
@@ -108,7 +111,10 @@ data class ScanSession(
     val wledEvents: List<WledEvent> = emptyList(),
     val frames: List<ScanFrameMeta> = emptyList(),
     val roomPlanes: List<RoomPlane> = emptyList(),
-    val cycleLedMap: Map<Int, List<Int>> = emptyMap()
+    val cycleLedMap: Map<Int, List<Int>> = emptyMap(),
+    val experiments: ScanExperimentsRecord? = null,
+    val brightnessCalibration: BrightnessCalibrationRecord? = null,
+    val shortExposureFrames: List<ShortExposureFrameMeta> = emptyList()
 ) {
     companion object {
         val jsonFormat: Json = LedCloud.jsonFormat

@@ -60,7 +60,7 @@ Zero Android framework dependencies (`android.*`). Compiles and runs directly on
 - **UI**: Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels.
 - **Camera & Pose**:
   - `FramePoseSource` interface abstracts camera frames + 6-DoF poses + timestamps.
-  - `ArCoreFramePoseSource` (production): pulls YUV/grayscale + RGB frames, `CameraIntrinsics`, and world `Pose` from ARCore, with Camera2 exposure lock.
+  - `ArCoreFramePoseSource` (production): runs ARCore in shared-camera mode (the app opens the Camera2 device and capture session; ARCore owns the repeating request and auto-exposure) and pulls grayscale frames, `CameraIntrinsics`, world `Pose` and per-frame exposure/ISO. See DECISIONS.md 6.19.
   - `ReplayFramePoseSource` (testing & debugging): replays a recorded or simulated `ScanSession` through the exact same ViewModel and UI pipeline!
 - **3D Viewer**: Lightweight interactive 3D point-cloud renderer in Compose `Canvas` (orthographic/perspective projection, touch-drag yaw/pitch rotation, depth-sorted glowing LED dots) — zero native OpenGL setup overhead and fully testable under Robolectric.
 

@@ -8,6 +8,7 @@ import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.CameraIntrinsics
 import com.x3dled.core.model.CameraPose
 import com.x3dled.core.model.GrayscaleFrame
+import com.x3dled.core.model.ScanSession
 import com.x3dled.core.recon.ReconstructionStage
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,6 +130,139 @@ class ScanOrchestratorLiveTest {
                         ?.size
                         ?: 0
                 assertTrue("Expected >= 18 PNGs exported, got $pngCount", pngCount >= 18)
+            }
+        } finally {
+            orchestrator.releaseResources()
+            runBlocking { repo.disconnect() }
+            scope.cancel()
+        }
+    }
+
+    /** Emits blank frames in real time plus a few short-exposure frames between them. */
+    private class FakeExperimentSource(
+        private val scope: CoroutineScope,
+        private val sessionStartMonoNs: () -> Long
+    ) : FramePoseSource {
+        private val _frames = MutableSharedFlow<CapturedFrame>(extraBufferCapacity = 32)
+        override val frames: Flow<CapturedFrame> = _frames.asSharedFlow()
+        private val shortFlow = MutableSharedFlow<ShortExposureCapture>(replay = 3)
+        override val shortExposureFrames: Flow<ShortExposureCapture> = shortFlow.asSharedFlow()
+        override val usesSharedCamera: Boolean = true
+        private var emitJob: Job? = null
+
+        override suspend fun start() {
+            val intr = CameraIntrinsics(64, 48, 50.0, 50.0, 32.0, 24.0)
+            fun image() = GrayscaleFrame(intr.width, intr.height, ByteArray(64 * 48) { 12 })
+            emitJob =
+                scope.launch(Dispatchers.Default) {
+                    var i = 0
+                    while (isActive) {
+                        val nowMs = (System.nanoTime() - sessionStartMonoNs()) / 1e6
+                        _frames.tryEmit(
+                            CapturedFrame(
+                                frameIndex = i,
+                                timestampMs = nowMs,
+                                pose = CameraPose(i * 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+                                intrinsics = intr,
+                                image = image(),
+                                exposureTimeNs = 16_000_000L,
+                                sensitivityIso = 400
+                            )
+                        )
+                        if (i in 3..5) {
+                            shortFlow.tryEmit(
+                                ShortExposureCapture(
+                                    timestampMs = nowMs + 16.5,
+                                    sensorTimestampNs = i * 33_000_000L,
+                                    image = image(),
+                                    burstId = 0,
+                                    burstIndex = i - 3,
+                                    evStops = 2.0,
+                                    requestedExposureTimeNs = 4_000_000L,
+                                    requestedSensitivityIso = 400,
+                                    referenceExposureTimeNs = 16_000_000L,
+                                    referenceSensitivityIso = 400,
+                                    exposureTimeNs = 4_000_000L,
+                                    sensitivityIso = 400,
+                                    frameDurationNs = 33_333_333L
+                                )
+                            )
+                        }
+                        i++
+                        delay(33L)
+                    }
+                }
+        }
+
+        override suspend fun stop() {
+            emitJob?.cancel()
+            emitJob = null
+        }
+    }
+
+    @Test
+    fun experimentsRecordBrightnessCalibrationAndShortExposureFrames() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val repo = WledRepository()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val orchestrator = ScanOrchestrator(ctx, repo, scope)
+        val source = FakeExperimentSource(scope, orchestrator.sessionStartMonoNsProvider)
+
+        try {
+            runBlocking {
+                repo.connectDemo(32).getOrThrow()
+                orchestrator.startLiveScan(
+                    source = source,
+                    recordRawSession = true,
+                    experiments =
+                    ScanExperimentOptions(brightnessCalibration = true, shortExposureCapture = true)
+                )
+
+                // Wait for the calibration to start and finish (status message reports it).
+                var sawCalibration = false
+                val deadline = System.currentTimeMillis() + 20_000L
+                while (System.currentTimeMillis() < deadline) {
+                    org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                    val calibrating =
+                        orchestrator.diagnostics.value.statusMessage.contains("LED brightness")
+                    if (calibrating) sawCalibration = true
+                    if (sawCalibration && !calibrating) break
+                    delay(20L)
+                }
+                assertTrue("Brightness calibration never reported progress", sawCalibration)
+
+                val res = orchestrator.stopAndReconstruct { _, _ -> }
+                assertTrue("Reconstruction failed: ${res.exceptionOrNull()}", res.isSuccess)
+
+                val dir = File(orchestrator.lastRecordedDir()!!)
+                val session =
+                    ScanSession.jsonFormat.decodeFromString(
+                        ScanSession.serializer(),
+                        File(dir, "session.json").readText()
+                    )
+                val exp = session.experiments
+                assertNotNull(exp)
+                assertTrue(
+                    exp!!.sharedCamera && exp.brightnessCalibration && exp.shortExposureCapture
+                )
+
+                val cal = session.brightnessCalibration
+                assertNotNull(cal)
+                // Blank frames show no LEDs: one inconclusive step per color class and density.
+                assertEquals(8, cal!!.steps.size)
+                assertTrue(cal.steps.all { it.outcome == "NO_DATA" })
+                assertEquals(setOf("WHITE", "ORANGE", "MAGENTA", "GREEN"), cal.levels.keys)
+                assertTrue(cal.levels.values.all { it == 1.0 })
+                assertTrue(cal.steps.any { it.medianExposureTimeNs == 16_000_000L })
+
+                assertTrue(session.frames.all { it.exposureTimeNs == 16_000_000L })
+                assertEquals(3, session.shortExposureFrames.size)
+                for (sf in session.shortExposureFrames) {
+                    assertTrue(sf.imagePath.startsWith("short_frames/"))
+                    assertTrue(File(dir, sf.imagePath).exists())
+                    assertTrue(sf.poseInterpolated)
+                    assertFalse(sf.pose == null)
+                }
             }
         } finally {
             orchestrator.releaseResources()
