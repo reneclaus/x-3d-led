@@ -182,6 +182,10 @@ object ReconstructMain {
                     "bestTrackPerLed" -> t.copy(bestTrackPerLed = value.toBoolean())
                     "exclusiveBlobs" -> t.copy(exclusiveBlobs = value.toBoolean())
                     "exclusiveMinKeepRatio" -> t.copy(exclusiveMinKeepRatio = value.toDouble())
+                    "maxTrackSelfResidualPx" -> t.copy(maxTrackSelfResidualPx = value.toDouble())
+                    "relativeSelfResidualGate" -> t.copy(relativeSelfResidualGate = value.toDouble())
+                    "selfResidualGateFloorPx" -> t.copy(selfResidualGateFloorPx = value.toDouble())
+                    "selfResidualPilotQuantile" -> t.copy(selfResidualPilotQuantile = value.toDouble())
                     else -> error("Unknown tuning key: $key")
                 }
         }

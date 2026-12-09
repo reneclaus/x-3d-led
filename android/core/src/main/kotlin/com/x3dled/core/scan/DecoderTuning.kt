@@ -46,15 +46,41 @@ data class DecoderTuning(
      */
     val exclusiveBlobs: Boolean = false,
     /** With [exclusiveBlobs]: drop a candidate whose surviving observation fraction is below this. */
-    val exclusiveMinKeepRatio: Double = 0.0
+    val exclusiveMinKeepRatio: Double = 0.0,
+    /**
+     * Reject a decoded track whose observations do not meet in one 3D point: RMS reprojection
+     * error (px, unrefined poses) against their least-squares ray intersection. Full decoding
+     * only: live decoding sees one frame per slot, and the live tracker's cross-cycle confirmation
+     * already rejects wrong tracks there. Infinite (LEGACY) disables the check.
+     */
+    val maxTrackSelfResidualPx: Double = Double.POSITIVE_INFINITY,
+    /**
+     * Full mode with [bestTrackPerLed]: decode [selfResidualPilotCycles] evenly spaced cycles
+     * without the gate first, then cap [maxTrackSelfResidualPx] at
+     * `max(selfResidualGateFloorPx, relativeSelfResidualGate * q)`, where `q` is the
+     * [selfResidualPilotQuantile] quantile of the pilot candidates' self-residuals.
+     * 0 (LEGACY) disables the pilot.
+     */
+    val relativeSelfResidualGate: Double = 0.0,
+    val selfResidualGateFloorPx: Double = 2.0,
+    val selfResidualPilotCycles: Int = 4,
+    val selfResidualPilotQuantile: Double = 0.5
 ) {
     companion object {
         val LEGACY: DecoderTuning = DecoderTuning()
         /**
-         * Sim-retuned production settings (DECISIONS.md 6.17): per-cycle best-track-per-LED with
-         * exclusive blobs. The other knobs were swept and left at LEGACY values (no robust gain).
+         * Production settings: per-cycle best-track-per-LED with exclusive blobs (sim retune,
+         * DECISIONS.md 6.17) and the pilot-scaled track self-residual gate (real Tree7/Tree8
+         * scans, DECISIONS.md 6.20). Other knobs stay at LEGACY values (no robust gain).
          */
         val DEFAULT: DecoderTuning =
-            LEGACY.copy(bestTrackPerLed = true, exclusiveBlobs = true, exclusiveMinKeepRatio = 0.6)
+            LEGACY.copy(
+                bestTrackPerLed = true,
+                exclusiveBlobs = true,
+                exclusiveMinKeepRatio = 0.6,
+                relativeSelfResidualGate = 1.5,
+                selfResidualPilotQuantile = 0.1,
+                selfResidualGateFloorPx = 2.5
+            )
     }
 }

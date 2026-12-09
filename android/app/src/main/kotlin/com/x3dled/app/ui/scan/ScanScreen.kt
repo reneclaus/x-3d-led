@@ -716,8 +716,9 @@ private fun ScanPreviewCard(
                 }
             }
             Text(
-                text = "Stand ~1.5-2 m back and walk smoothly for 15-30 s around accessible " +
-                    "sides (partial wall scans work fine), then tap Stop & Reconstruct.",
+                text = "Stand ~1.5-2 m back and walk slowly around accessible sides (partial " +
+                    "wall scans work fine) until most LEDs are locked or done, usually " +
+                    "60-90 s, then tap Stop & Reconstruct.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

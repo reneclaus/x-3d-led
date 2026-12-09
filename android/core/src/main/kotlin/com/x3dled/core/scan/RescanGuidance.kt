@@ -16,14 +16,15 @@ enum class RescanLedRole {
 }
 
 /**
- * Per-LED emission state using deeply saturated idle glows (`Red` unseen, `Purple` needs
- * parallax, `Green` localized) paired with high-luminance active flashes for reliable monochrome
- * decoding, softer white for rescan alignment anchors, [DRIFT_ANCHOR] for sparse fresh-scan
- * bundle-adjustment tie points, and completely off (`0x000000`) once saturated.
+ * Per-LED emission state: high-luminance active flashes whose color shows progress (`Orange`
+ * unseen, `Magenta` seen in one cycle, `Green` confirmed by two agreeing cycles), softer white for
+ * rescan alignment anchors, [DRIFT_ANCHOR] for sparse fresh-scan bundle-adjustment tie points,
+ * and completely off (`0x000000`) once saturated.
  *
- * [idleRgb] is emitted on ALL slots (`0..15`) of inactive groups' cycles (and ALL slots across all
- * groups when [steadyAlways] is `true`), keeping status visibly lit continuously while remaining
- * invariant between slot 0 (`BLANK`) and slots 1..15 so background subtraction cancels it out.
+ * [idleRgb] is emitted on ALL slots (`0..15`) of cycles the LED is not scheduled in (and ALL slots
+ * when [steadyAlways] is `true`). Every state now idles dark: on camera the old dim status glows
+ * were about half as bright as an active flash and, with camera motion, survived blank-slot
+ * subtraction as clutter that the decoder stitched into false tracks (DECISIONS.md 6.20).
  */
 enum class LiveLedState(
     val activeRgb: Int,
@@ -33,9 +34,9 @@ enum class LiveLedState(
     IGNORED(activeRgb = 0x000000, idleRgb = 0x000000),
     ANCHOR_NEEDED(activeRgb = 0x808080, idleRgb = 0x000000),
     ANCHOR_LOCKED(activeRgb = 0x686868, idleRgb = 0x000000),
-    TARGET_UNSEEN(activeRgb = 0xFF7018, idleRgb = 0x280000),
-    TARGET_PARTIAL(activeRgb = 0xFF55FF, idleRgb = 0x240030),
-    TARGET_LOCKED(activeRgb = 0x18B818, idleRgb = 0x000E00),
+    TARGET_UNSEEN(activeRgb = 0xFF7018),
+    TARGET_PARTIAL(activeRgb = 0xFF55FF),
+    TARGET_LOCKED(activeRgb = 0x18B818),
     DRIFT_ANCHOR(activeRgb = 0x20B820, idleRgb = 0x000000),
     TARGET_SATURATED(activeRgb = 0x000000, idleRgb = 0x000000, steadyAlways = true);
 
@@ -189,6 +190,13 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private val maxBaselineM: DoubleArray = DoubleArray(ledCount)
     private val localizableByTri: BooleanArray = BooleanArray(ledCount)
     private val saturatedByTri: BooleanArray = BooleanArray(ledCount)
+
+    /**
+     * Triangulated with inliers from at least two decode cycles. A single cycle's track
+     * triangulates cleanly even when it carries the wrong ID (it is another real LED), so only
+     * cross-cycle agreement counts as located (`TARGET_LOCKED`).
+     */
+    private val confirmedByTri: BooleanArray = BooleanArray(ledCount)
     private val anchorIndividuallyLocked: BooleanArray = BooleanArray(ledCount)
     private val triangulatedPositions: Array<Vec3?> = Array(ledCount) { null }
     private val freshDriftAnchors: MutableSet<Int> = LinkedHashSet()
@@ -454,7 +462,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             for (idx in touchedLeds) {
                 val obsList = ledObservations[idx]
                 val obsCycles = ledObsCycles[idx]
-                if (obsList.size >= 3 && (!saturatedByTri[idx] || !localizableByTri[idx])) {
+                if (obsList.size >= 3 && (!saturatedByTri[idx] || !confirmedByTri[idx])) {
                     val tri =
                         Triangulator.triangulateSingle(
                             ledIndex = idx,
@@ -478,6 +486,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                                 inlierCycles.add(obsCycles[k])
                             }
                         }
+                        if (inlierCycles.size >= 2) confirmedByTri[idx] = true
                         val justSaturated =
                             inlierCycles.size >= 2 &&
                                 tri.inlierCount >= 6 &&
@@ -575,7 +584,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                             saturatedByTri[idx] ||
                                 (!useTriangulation && cycles >= 4 && obs >= 8 && baseline >= 0.25)
                         val isLock =
-                            localizableByTri[idx] ||
+                            confirmedByTri[idx] ||
                                 (!useTriangulation && cycles >= 2 && obs >= 4 && baseline >= 0.18)
                         when {
                             isSat ->

@@ -211,7 +211,9 @@ object ShortWindowTracker {
         val unexpectedOffSlots: Int,
         val contrastScore: Double,
         val observations: List<LedObservation>,
-        val claimedEndKeys: Set<Pair<Int, Int>>
+        val claimedEndKeys: Set<Pair<Int, Int>>,
+        /** RMS px of the track against its own ray intersection (0 when not measured). */
+        val selfResidualPx: Double = 0.0
     )
 
     data class CycleData(
@@ -223,7 +225,12 @@ object ShortWindowTracker {
         val cycleLeds: IntArray? = null
     )
 
-    data class ExtractionResult(val observations: List<LedObservation>, val cycles: List<CycleData>)
+    data class ExtractionResult(
+        val observations: List<LedObservation>,
+        val cycles: List<CycleData>,
+        /** Self-residual limit the pilot chose for this session (null when the pilot is off). */
+        val selfResidualLimitPx: Double? = null
+    )
 
     fun extractObservations(
         session: ScanSession,
@@ -304,6 +311,57 @@ object ShortWindowTracker {
         val byCycle = slotFrames.groupBy { it.cycleIndex }.entries.toList()
         val totalCycles = byCycle.size
         val nPixels = session.intrinsics.width * session.intrinsics.height
+
+        // Self-residual pilot (DECISIONS.md 6.20): decode a few evenly spaced cycles without the
+        // gate and scale the limit from a low quantile of the candidates' self-residuals, which
+        // tracks the residual of correct tracks (pose noise) rather than a fixed pixel value.
+        var selfResidualLimit: Double? = null
+        val cycleTuning =
+            if (!fastLiveMode && tuning.bestTrackPerLed && tuning.relativeSelfResidualGate > 0.0 &&
+                totalCycles > 0
+            ) {
+                val pilotTuning =
+                    tuning.copy(
+                        maxTrackSelfResidualPx = Double.POSITIVE_INFINITY,
+                        relativeSelfResidualGate = 0.0
+                    )
+                val nPilot = minOf(tuning.selfResidualPilotCycles, totalCycles).coerceAtLeast(1)
+                val residuals = ArrayList<Double>()
+                val pilotScratch = if (blobExtractor == null) CpuScratch(nPixels) else null
+                for (k in 0 until nPilot) {
+                    val entry = byCycle[((k + 0.5) * totalCycles / nPilot).toInt()]
+                    processCycle(
+                        cycleIdx = entry.key,
+                        cycleFrames = entry.value,
+                        session = session,
+                        frameLoader = frameLoader,
+                        approxTreeDepthMeters = approxTreeDepthMeters,
+                        fastLiveMode = false,
+                        blobExtractor = blobExtractor,
+                        tuning = pilotTuning,
+                        scratch = pilotScratch,
+                        residualSink = residuals
+                    )
+                }
+                if (residuals.size >= 20) {
+                    residuals.sort()
+                    val limit =
+                        maxOf(
+                            tuning.selfResidualGateFloorPx,
+                            tuning.relativeSelfResidualGate *
+                                residuals[
+                                    (tuning.selfResidualPilotQuantile * (residuals.size - 1))
+                                        .toInt()
+                                ]
+                        )
+                    selfResidualLimit = limit
+                    tuning.copy(maxTrackSelfResidualPx = minOf(tuning.maxTrackSelfResidualPx, limit))
+                } else {
+                    tuning
+                }
+            } else {
+                tuning
+            }
         val progressLock = Any()
         var completedCycles = 0
         val reportDone = {
@@ -325,7 +383,7 @@ object ShortWindowTracker {
                 approxTreeDepthMeters = approxTreeDepthMeters,
                 fastLiveMode = fastLiveMode,
                 blobExtractor = blobExtractor,
-                tuning = tuning,
+                tuning = cycleTuning,
                 scratch = scratch
             )
 
@@ -372,7 +430,7 @@ object ShortWindowTracker {
             cycles.add(cycleData)
             allObservations.addAll(obs)
         }
-        return ExtractionResult(allObservations, cycles)
+        return ExtractionResult(allObservations, cycles, selfResidualLimit)
     }
 
     private class CpuScratch(nPixels: Int) {
@@ -390,7 +448,8 @@ object ShortWindowTracker {
         fastLiveMode: Boolean,
         blobExtractor: FrameBlobExtractor?,
         tuning: DecoderTuning,
-        scratch: CpuScratch?
+        scratch: CpuScratch?,
+        residualSink: MutableList<Double>? = null
     ): Pair<CycleData, List<LedObservation>> {
         val groupCount = session.codec.groupCount
         val codeLength = session.codec.codeLength
@@ -488,7 +547,8 @@ object ShortWindowTracker {
                 approxDepthMeters = approxTreeDepthMeters,
                 fastLiveMode = fastLiveMode,
                 cycleLeds = cycleLeds,
-                tuning = tuning
+                tuning = tuning,
+                residualSink = residualSink
             )
         return cycleData to cycleObs
     }
@@ -507,7 +567,8 @@ object ShortWindowTracker {
         approxDepthMeters: Double,
         fastLiveMode: Boolean = false,
         cycleLeds: IntArray? = null,
-        tuning: DecoderTuning
+        tuning: DecoderTuning,
+        residualSink: MutableList<Double>? = null
     ): List<LedObservation> {
         val decodedObs = ArrayList<LedObservation>()
         val usedSamples = HashSet<Pair<Int, Int>>() // (ledIndex, frameIndex)
@@ -780,6 +841,9 @@ object ShortWindowTracker {
             }
         }
 
+        if (residualSink != null) {
+            synchronized(residualSink) { for (c in pending) residualSink.add(c.selfResidualPx) }
+        }
         return if (resolve) resolveClaims(pending, tuning) else decodedObs
     }
 
@@ -1019,7 +1083,10 @@ object ShortWindowTracker {
                     approxDepthMeters = approxDepthMeters,
                     matchRadiusPx = tuning.epipolarMatchRadiusPx,
                     cycleLeds = cycleLeds,
-                    hammingOneWeight = tuning.hammingOneWeight
+                    hammingOneWeight = tuning.hammingOneWeight,
+                    measureSelfResidual = !fastLiveMode,
+                    maxSelfResidualPx =
+                    if (fastLiveMode) Double.POSITIVE_INFINITY else tuning.maxTrackSelfResidualPx
                 )
             if (dec != null &&
                 (
@@ -1065,7 +1132,10 @@ object ShortWindowTracker {
                     approxDepthMeters = approxDepthMeters,
                     matchRadiusPx = tuning.fallbackMatchRadiusPx,
                     cycleLeds = cycleLeds,
-                    hammingOneWeight = tuning.hammingOneWeight
+                    hammingOneWeight = tuning.hammingOneWeight,
+                    measureSelfResidual = !fastLiveMode,
+                    maxSelfResidualPx =
+                    if (fastLiveMode) Double.POSITIVE_INFINITY else tuning.maxTrackSelfResidualPx
                 )
             if (dec != null &&
                 dec.hammingDist == 0 &&
@@ -1118,7 +1188,9 @@ object ShortWindowTracker {
         approxDepthMeters: Double,
         matchRadiusPx: Double,
         cycleLeds: IntArray? = null,
-        hammingOneWeight: Double
+        hammingOneWeight: Double,
+        measureSelfResidual: Boolean,
+        maxSelfResidualPx: Double
     ): CandidateDecode? {
         scratch.slotCounts.fill(0)
         var sampleCount = 0
@@ -1315,6 +1387,7 @@ object ShortWindowTracker {
 
         val decodeQuality = if (dec.hammingDistance == 0) 1.0 else hammingOneWeight
         val obsList = ArrayList<LedObservation>(sampleCount)
+        val obsFrames = ArrayList<CachedFrameProj>(sampleCount)
         val claimedEnd = HashSet<Pair<Int, Int>>()
         var expectedOnMask = 0
         var matchedOnMask = 0
@@ -1362,6 +1435,7 @@ object ShortWindowTracker {
                     weight = decodeQuality * slotWeight
                 )
             )
+            obsFrames.add(cf)
         }
 
         val expectedOnCount = Integer.bitCount(expectedOnMask)
@@ -1377,6 +1451,12 @@ object ShortWindowTracker {
             }
         }
 
+        // A real LED's track intersects in one 3D point; a track stitched together from blobs of
+        // different LEDs inside the match radius does not (DECISIONS.md 6.20).
+        val selfResidual =
+            if (measureSelfResidual) trackSelfResidualPx(obsList, obsFrames, intrinsics) else 0.0
+        if (selfResidual > maxSelfResidualPx) return null
+
         return CandidateDecode(
             ledIndex = ledIndex,
             hammingDist = dec.hammingDistance,
@@ -1387,8 +1467,89 @@ object ShortWindowTracker {
             unexpectedOffSlots = unexpectedOffCount,
             contrastScore = meanOn - meanOff,
             observations = obsList,
-            claimedEndKeys = claimedEnd
+            claimedEndKeys = claimedEnd,
+            selfResidualPx = selfResidual
         )
+    }
+
+    /**
+     * RMS reprojection error (px) of [obs] against the least-squares intersection of their viewing
+     * rays, using the same (unrefined) poses the decoder projects hypotheses with.
+     */
+    private fun trackSelfResidualPx(
+        obs: List<LedObservation>,
+        frames: List<CachedFrameProj>,
+        intrinsics: CameraIntrinsics
+    ): Double {
+        val fx = intrinsics.fx
+        val fy = intrinsics.fy
+        val cx = intrinsics.cx
+        val cy = intrinsics.cy
+        // Normal equations sum_i (I - d_i d_i^T) X = sum_i (I - d_i d_i^T) o_i (symmetric 3x3).
+        var m00 = 0.0
+        var m01 = 0.0
+        var m02 = 0.0
+        var m11 = 0.0
+        var m12 = 0.0
+        var m22 = 0.0
+        var b0 = 0.0
+        var b1 = 0.0
+        var b2 = 0.0
+        for (i in obs.indices) {
+            val o = obs[i]
+            val cf = frames[i]
+            val xn = (o.u - cx) / fx
+            val yn = (o.v - cy) / fy
+            var dx = cf.c00 * xn + cf.c01 * yn + cf.c02
+            var dy = cf.c10 * xn + cf.c11 * yn + cf.c12
+            var dz = cf.c20 * xn + cf.c21 * yn + cf.c22
+            val n = sqrt(dx * dx + dy * dy + dz * dz)
+            dx /= n
+            dy /= n
+            dz /= n
+            val p00 = 1.0 - dx * dx
+            val p01 = -dx * dy
+            val p02 = -dx * dz
+            val p11 = 1.0 - dy * dy
+            val p12 = -dy * dz
+            val p22 = 1.0 - dz * dz
+            m00 += p00
+            m01 += p01
+            m02 += p02
+            m11 += p11
+            m12 += p12
+            m22 += p22
+            b0 += p00 * cf.ox + p01 * cf.oy + p02 * cf.oz
+            b1 += p01 * cf.ox + p11 * cf.oy + p12 * cf.oz
+            b2 += p02 * cf.ox + p12 * cf.oy + p22 * cf.oz
+        }
+        val a00 = m11 * m22 - m12 * m12
+        val a01 = m02 * m12 - m01 * m22
+        val a02 = m01 * m12 - m02 * m11
+        val det = m00 * a00 + m01 * a01 + m02 * a02
+        if (abs(det) < 1e-12) return Double.POSITIVE_INFINITY
+        val a11 = m00 * m22 - m02 * m02
+        val a12 = m01 * m02 - m00 * m12
+        val a22 = m00 * m11 - m01 * m01
+        val x = (a00 * b0 + a01 * b1 + a02 * b2) / det
+        val y = (a01 * b0 + a11 * b1 + a12 * b2) / det
+        val z = (a02 * b0 + a12 * b1 + a22 * b2) / det
+        var sumSq = 0.0
+        for (i in obs.indices) {
+            val o = obs[i]
+            val cf = frames[i]
+            val ddx = x - cf.ox
+            val ddy = y - cf.oy
+            val ddz = z - cf.oz
+            val zc = cf.c02 * ddx + cf.c12 * ddy + cf.c22 * ddz
+            if (zc <= 1e-6) return Double.POSITIVE_INFINITY
+            val xc = cf.c00 * ddx + cf.c10 * ddy + cf.c20 * ddz
+            val yc = cf.c01 * ddx + cf.c11 * ddy + cf.c21 * ddz
+            val eu = fx * xc / zc + cx - o.u
+            val ev = fy * yc / zc + cy - o.v
+            sumSq += eu * eu + ev * ev
+        }
+        return sqrt(sumSq / obs.size)
     }
 
     private fun insertionSortSlice(arr: DoubleArray, start: Int, count: Int) {

@@ -237,14 +237,15 @@ class RescanGuidanceTest {
             return LedObservation(targetLed, frame.frameIndex, px.u, px.v)
         }
 
-        // Cycle 0 with 3 triangulatable observations (>= 4.5 deg parallax) -> immediately TARGET_LOCKED
+        // Cycle 0 alone triangulates (>= 4.5 deg parallax), but a single cycle's track may carry the
+        // wrong ID, so the LED stays TARGET_PARTIAL until a second cycle agrees.
         tracker.ingestCycle(
             cycleIndex = 0,
             observations = listOf(obsFor(f1), obsFor(f2), obsFor(f3)),
             framesByIndex = frames,
             intrinsics = intr
         )
-        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(targetLed))
+        assertEquals(LiveLedState.TARGET_PARTIAL, tracker.stateOf(targetLed))
 
         // Cycle 1 reaches >= 5 inliers & >= 6.5 deg across >= 2 cycles -> TARGET_SATURATED (OFF)
         tracker.ingestCycle(
@@ -283,9 +284,9 @@ class RescanGuidanceTest {
         assertEquals(0, bufSlot1.getRed(targetLed))
         assertEquals(0, bufSlot1.getGreen(targetLed))
         assertEquals(0, bufSlot1.getBlue(targetLed))
-        // Inactive group unseen target 33 holds constant dim red (0x28, 0, 0) on both slots
-        assertEquals(0x28, bufSlot0.getRed(inactiveLed))
-        assertEquals(0x28, bufSlot1.getRed(inactiveLed))
+        // Inactive group unseen target 33 stays dark on both slots (no idle status glow)
+        assertEquals(0, bufSlot0.getRed(inactiveLed))
+        assertEquals(0, bufSlot1.getRed(inactiveLed))
         // Active group unseen target 36 is dark on slot 0 and high-luma red-orange flash on slot 1
         assertEquals(0, bufSlot0.getRed(36))
         assertEquals(0xFF, bufSlot1.getRed(36))
@@ -305,6 +306,19 @@ class RescanGuidanceTest {
             LiveLedState.TARGET_LOCKED.packedRgb,
             freshTracker.snapshotRgbColors()[targetLed]
         )
+
+        // Two cycles that each triangulate but disagree (the second track is another LED decoded
+        // with this ID) never confirm the LED.
+        val wrongWorld = Vec3(0.4, 0.3, 2.6)
+        fun wrongObs(frame: ScanFrameMeta): LedObservation {
+            val px = frame.pose.projectWorldPoint(wrongWorld, intr)!!
+            return LedObservation(targetLed, frame.frameIndex, px.u, px.v)
+        }
+        val conflictTracker = LiveScanProgressTracker(ledCount = 40, baseCloud = null)
+        conflictTracker.ingestCycle(0, listOf(obsFor(f1), obsFor(f2), obsFor(f3)), frames, intr)
+        conflictTracker.ingestCycle(1, listOf(wrongObs(f4), wrongObs(f5), wrongObs(f6)), frames, intr)
+        assertEquals(LiveLedState.TARGET_PARTIAL, conflictTracker.stateOf(targetLed))
+        assertEquals(0, conflictTracker.snapshot().totalLockedLeds)
     }
 
     @Test
@@ -508,9 +522,9 @@ class RescanGuidanceTest {
         val world1Close = Vec3(0.05, 0.0, 2.0) // 0.05m from world0 (< 0.25m)
         val world2Far = Vec3(0.40, 0.0, 2.0) // 0.40m from world0 (>= 0.25m)
 
-        // Single cycle promotes LED 0 to TARGET_LOCKED (stays active), never immediate shutoff
+        // A single cycle leaves LED 0 at TARGET_PARTIAL (stays active), never immediate shutoff
         tracker.ingestCycle(0, obsForLed(0, world0, frameList), frames, intrinsics = intr)
-        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(0))
+        assertEquals(LiveLedState.TARGET_PARTIAL, tracker.stateOf(0))
 
         // Second consistent cycle verifies multi-cycle inliers -> promotes LED 0 to DRIFT_ANCHOR
         tracker.ingestCycle(1, obsForLed(0, world0, frameList.take(4)), frames, intrinsics = intr)
@@ -578,10 +592,10 @@ class RescanGuidanceTest {
         assertTrue(5 in activeNext)
         assertTrue(1 !in activeNext)
 
-        // LED 5 is localizable from a single cycle (TARGET_LOCKED) but never saturates, and
-        // totalLockedLeds counts TARGET_LOCKED too: drift anchors 0 & 2, saturated 1, locked 5.
-        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(5))
-        assertEquals(4, tracker.snapshot().totalLockedLeds)
+        // LED 5's two cycles each triangulate but disagree, so it is never confirmed and stays
+        // TARGET_PARTIAL. totalLockedLeds: drift anchors 0 & 2 and saturated 1.
+        assertEquals(LiveLedState.TARGET_PARTIAL, tracker.stateOf(5))
+        assertEquals(3, tracker.snapshot().totalLockedLeds)
     }
 
     @Test
