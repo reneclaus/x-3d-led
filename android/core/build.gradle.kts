@@ -14,6 +14,10 @@ dependencies {
 
     testImplementation(platform(libs.junit5.bom))
     testImplementation(libs.junit5.jupiter)
+    // RescanGuidanceTest and AnimationEngineTest use JUnit 4 annotations; without the vintage
+    // engine the JUnit Platform silently skips them.
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit5.vintage)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }

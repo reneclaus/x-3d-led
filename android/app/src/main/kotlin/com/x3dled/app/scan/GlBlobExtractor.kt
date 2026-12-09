@@ -43,6 +43,10 @@ class GlBlobExtractor private constructor(
     private var texHeight = 0
     private var lastBlankRef: ByteArray? = null
     private var pixelUploadBuf: ByteBuffer? = null
+
+    /** Current blob capacity of the SSBO; grows on demand (see [runNmsPass]). */
+    private var blobCapacity = INITIAL_GPU_BLOBS
+    private var loggedCapacityLimit = false
     private val zeroCountBuf =
         ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
             putInt(0)
@@ -210,30 +214,28 @@ class GlBlobExtractor private constructor(
             GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or GLES31.GL_TEXTURE_FETCH_BARRIER_BIT
         )
 
-        // Pass 2: smooth + 3x3 NMS + 5x5 centroid -> SSBO
-        GLES31.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, ssboId)
-        zeroCountBuf.rewind()
-        GLES31.glBufferSubData(GLES31.GL_SHADER_STORAGE_BUFFER, 0, 4, zeroCountBuf)
-
-        GLES31.glUseProgram(nmsProgram)
-        GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
-        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, fgTexId)
-        GLES31.glUniform1i(GLES31.glGetUniformLocation(nmsProgram, "uFgTex"), 0)
-        GLES31.glUniform2i(GLES31.glGetUniformLocation(nmsProgram, "uSize"), w, h)
-        GLES31.glUniform1f(
-            GLES31.glGetUniformLocation(nmsProgram, "uMinPeak"),
-            minPeakAboveBg.toFloat()
-        )
-        GLES31.glDispatchCompute(groupsX, groupsY, 1)
-        GLES31.glMemoryBarrier(
-            GLES31.GL_BUFFER_UPDATE_BARRIER_BIT or GLES31.GL_SHADER_STORAGE_BARRIER_BIT
-        )
+        // Pass 2: smooth + 3x3 NMS + 5x5 centroid -> SSBO. The shader's atomic counter keeps
+        // counting past the buffer capacity, so an overflowing frame is detected exactly and the
+        // pass is re-run once with a buffer large enough for every candidate (pass 1's foreground
+        // texture is still valid). Dropping the overflow instead loses whole image rows, because
+        // workgroups append in roughly top-to-bottom order before the peak sort below.
+        var total = runNmsPass(w, h, groupsX, groupsY, minPeakAboveBg)
+        if (total > blobCapacity && blobCapacity < MAX_GPU_BLOBS) {
+            growBlobCapacity(total)
+            total = runNmsPass(w, h, groupsX, groupsY, minPeakAboveBg)
+        }
+        if (total > blobCapacity && !loggedCapacityLimit) {
+            loggedCapacityLimit = true
+            Log.w(TAG, "Blob candidates ($total) exceed max GPU capacity $blobCapacity; truncating")
+        }
+        val count = total.coerceIn(0, blobCapacity)
+        if (count == 0) return emptyList()
 
         val mapped =
             GLES31.glMapBufferRange(
                 GLES31.GL_SHADER_STORAGE_BUFFER,
                 0,
-                SSBO_BYTES,
+                ssboBytes(count),
                 GLES30.GL_MAP_READ_BIT
             ) as? ByteBuffer
                 ?: return emptyList()
@@ -241,7 +243,6 @@ class GlBlobExtractor private constructor(
         val blobs =
             try {
                 mapped.order(ByteOrder.nativeOrder())
-                val count = mapped.getInt(0).coerceIn(0, MAX_GPU_BLOBS)
                 val out = ArrayList<DetectedBlob>(count)
                 var offset = 16
                 for (i in 0 until count) {
@@ -257,8 +258,74 @@ class GlBlobExtractor private constructor(
                 GLES30.glUnmapBuffer(GLES31.GL_SHADER_STORAGE_BUFFER)
             }
 
-        blobs.sortByDescending { it.peakIntensity }
+        // Atomic append order is nondeterministic; break peak ties by image position (row, then
+        // column) so truncation is reproducible and mirrors the CPU detector's scan order.
+        blobs.sortWith(BLOB_ORDER)
         return if (blobs.size <= maxBlobs) blobs else blobs.subList(0, maxBlobs)
+    }
+
+    /** Dispatches the NMS/centroid pass and returns the total candidate count (may exceed capacity). */
+    private fun runNmsPass(
+        w: Int,
+        h: Int,
+        groupsX: Int,
+        groupsY: Int,
+        minPeakAboveBg: Double
+    ): Int {
+        GLES31.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, ssboId)
+        zeroCountBuf.rewind()
+        GLES31.glBufferSubData(GLES31.GL_SHADER_STORAGE_BUFFER, 0, 4, zeroCountBuf)
+
+        GLES31.glUseProgram(nmsProgram)
+        GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
+        GLES31.glBindTexture(GLES31.GL_TEXTURE_2D, fgTexId)
+        GLES31.glUniform1i(GLES31.glGetUniformLocation(nmsProgram, "uFgTex"), 0)
+        GLES31.glUniform2i(GLES31.glGetUniformLocation(nmsProgram, "uSize"), w, h)
+        GLES31.glUniform1f(
+            GLES31.glGetUniformLocation(nmsProgram, "uMinPeak"),
+            minPeakAboveBg.toFloat()
+        )
+        GLES31.glUniform1i(GLES31.glGetUniformLocation(nmsProgram, "uCapacity"), blobCapacity)
+        GLES31.glDispatchCompute(groupsX, groupsY, 1)
+        GLES31.glMemoryBarrier(
+            GLES31.GL_BUFFER_UPDATE_BARRIER_BIT or GLES31.GL_SHADER_STORAGE_BARRIER_BIT
+        )
+
+        val header =
+            GLES31.glMapBufferRange(
+                GLES31.GL_SHADER_STORAGE_BUFFER,
+                0,
+                4,
+                GLES30.GL_MAP_READ_BIT
+            ) as? ByteBuffer
+                ?: return 0
+        return try {
+            header.order(ByteOrder.nativeOrder()).getInt(0).let {
+                if (it <
+                    0
+                ) {
+                    Int.MAX_VALUE
+                } else {
+                    it
+                }
+            }
+        } finally {
+            GLES30.glUnmapBuffer(GLES31.GL_SHADER_STORAGE_BUFFER)
+        }
+    }
+
+    /** Reallocates the SSBO to hold at least [needed] blobs (power of two, capped). */
+    private fun growBlobCapacity(needed: Int) {
+        var cap = blobCapacity
+        while (cap < needed && cap < MAX_GPU_BLOBS) cap *= 2
+        blobCapacity = cap.coerceAtMost(MAX_GPU_BLOBS)
+        GLES31.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, ssboId)
+        GLES31.glBufferData(
+            GLES31.GL_SHADER_STORAGE_BUFFER,
+            ssboBytes(blobCapacity),
+            null,
+            GLES31.GL_DYNAMIC_READ
+        )
     }
 
     private fun ensureTexturesAllocated(w: Int, h: Int) {
@@ -414,8 +481,19 @@ class GlBlobExtractor private constructor(
 
     companion object {
         private const val TAG = "GlBlobExtractor"
-        private const val MAX_GPU_BLOBS = 2048
-        private const val SSBO_BYTES = 16 + MAX_GPU_BLOBS * 16
+
+        /** Starting SSBO capacity; real scans reach 2-8k candidates in bright rooms. */
+        private const val INITIAL_GPU_BLOBS = 8192
+
+        /** Hard cap (1 MiB SSBO); above this the frame is truncated with a warning. */
+        private const val MAX_GPU_BLOBS = 65536
+
+        private fun ssboBytes(blobs: Int): Int = 16 + blobs * 16
+
+        private val BLOB_ORDER: Comparator<DetectedBlob> =
+            compareByDescending<DetectedBlob> { it.peakIntensity }
+                .thenBy { it.v }
+                .thenBy { it.u }
 
         fun tryCreate(): GlBlobExtractor? {
             val exec = Executors.newSingleThreadExecutor { runnable ->
@@ -502,7 +580,7 @@ class GlBlobExtractor private constructor(
             GLES31.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, bufs[0])
             GLES31.glBufferData(
                 GLES31.GL_SHADER_STORAGE_BUFFER,
-                SSBO_BYTES,
+                ssboBytes(INITIAL_GPU_BLOBS),
                 null,
                 GLES31.GL_DYNAMIC_READ
             )
@@ -673,10 +751,11 @@ class GlBlobExtractor private constructor(
                 uint _pad0;
                 uint _pad1;
                 uint _pad2;
-                vec4 bBlobs[2048];
+                vec4 bBlobs[];
             };
             uniform ivec2 uSize;
             uniform float uMinPeak;
+            uniform int uCapacity;
 
             shared float sFg[20][20];
             shared float sSmooth[18][18];
@@ -752,7 +831,7 @@ class GlBlobExtractor private constructor(
                 if (sumW <= 1e-6) return;
 
                 uint slot = atomicAdd(bCount, 1u);
-                if (slot < 2048u) {
+                if (slot < uint(uCapacity)) {
                     bBlobs[slot] = vec4(sumX / sumW, sumY / sumW, peakRaw, sumW);
                 }
             }

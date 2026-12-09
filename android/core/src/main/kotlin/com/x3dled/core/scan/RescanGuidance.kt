@@ -123,6 +123,40 @@ object RescanGuidance {
 
         return chosen.mapTo(HashSet(chosen.size)) { candidates[it].index }
     }
+
+    /**
+     * Gap brackets: the `MEASURED` LEDs immediately before and after every run of non-`MEASURED`
+     * LEDs in strand order (a run touching either strip end has a single bracket).
+     *
+     * Rescanning brackets gives each gap reference points measured in the same session as the
+     * newly found LEDs, so `CloudMerger` can check those LEDs against the strand-length bound
+     * without alignment error. It also re-verifies the bracket itself: LEDs bordering a hard to
+     * see stretch are often only borderline visible, and their base positions are wrong far more
+     * often than average.
+     */
+    fun selectGapBrackets(baseCloud: LedCloud): Set<Int> {
+        val n = baseCloud.ledCount
+        if (n <= 0) return emptySet()
+        val measured = BooleanArray(n)
+        for (pt in baseCloud.leds) {
+            if (pt.index in 0 until n && pt.status == LedStatus.MEASURED) measured[pt.index] = true
+        }
+        if (measured.none { it }) return emptySet()
+        val brackets = HashSet<Int>()
+        var i = 0
+        while (i < n) {
+            if (measured[i]) {
+                i++
+                continue
+            }
+            val start = i
+            while (i < n && !measured[i]) i++
+            val end = i - 1
+            if (start - 1 >= 0) brackets.add(start - 1)
+            if (end + 1 < n) brackets.add(end + 1)
+        }
+        return brackets
+    }
 }
 
 /**
@@ -137,6 +171,13 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private val expectedMissingTotal: Int
     private val anchorsTotal: Int
     private val persistentRescanAnchors: Set<Int>
+
+    /**
+     * Rescan gap brackets ([RescanGuidance.selectGapBrackets]). They use the [RescanLedRole.ANCHOR]
+     * role but stay lit until individually saturated (not merely localizable), because the merge
+     * uses their rescanned positions as strand references.
+     */
+    private val gapBrackets: Set<Int>
 
     private val seenCycles: Array<MutableSet<Int>> = Array(ledCount) { HashSet(4) }
     private val obsCounts: IntArray = IntArray(ledCount)
@@ -164,9 +205,25 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
     private var usingGpuAcceleration: Boolean = false
 
     init {
+        gapBrackets =
+            if (isRescanMode) {
+                RescanGuidance.selectGapBrackets(baseCloud!!).filterTo(HashSet()) {
+                    it in 0 until ledCount
+                }
+            } else {
+                emptySet()
+            }
+        // Brackets already spread references around every gap, so farthest-point anchors only top
+        // up coverage elsewhere (keeps the first rotation near one group). Farthest-point sampling
+        // is greedy, so the persistent set is a prefix of (and contained in) the top-up set.
+        val topUpCount =
+            (maxAnchors - gapBrackets.size).coerceIn(
+                minOf(maxAnchors, MIN_RESCAN_TOP_UP_ANCHORS),
+                maxAnchors
+            )
         val anchorSet =
             if (isRescanMode) {
-                RescanGuidance.selectAnchors(baseCloud!!, maxAnchors)
+                RescanGuidance.selectAnchors(baseCloud!!, topUpCount) + gapBrackets
             } else {
                 emptySet()
             }
@@ -174,7 +231,7 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
             if (isRescanMode) {
                 RescanGuidance.selectAnchors(
                     baseCloud!!,
-                    minOf(maxAnchors, MAX_RESCAN_PERSISTENT_ANCHORS)
+                    minOf(topUpCount, MAX_RESCAN_PERSISTENT_ANCHORS)
                 )
             } else {
                 emptySet()
@@ -480,7 +537,18 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                     seenCycles[idx].size >= 2 &&
                         obsCounts[idx] >= 4 &&
                         maxBaselineM[idx] >= 0.18
-                val locked = localizableByTri[idx] || (!useTriangulation && heuristicLocked)
+                val locked =
+                    if (idx in gapBrackets) {
+                        saturatedByTri[idx] ||
+                            (
+                                !useTriangulation &&
+                                    seenCycles[idx].size >= 4 &&
+                                    obsCounts[idx] >= 8 &&
+                                    maxBaselineM[idx] >= 0.25
+                                )
+                    } else {
+                        localizableByTri[idx] || (!useTriangulation && heuristicLocked)
+                    }
                 anchorIndividuallyLocked[idx] = locked
                 if (locked) anchorsLocked++
             }
@@ -495,7 +563,9 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
                 when (roles[idx]) {
                     RescanLedRole.IGNORED -> LiveLedState.IGNORED
                     RescanLedRole.ANCHOR ->
-                        if (canDimAnchors && anchorIndividuallyLocked[idx]) {
+                        if (anchorIndividuallyLocked[idx] &&
+                            (canDimAnchors || idx in gapBrackets)
+                        ) {
                             LiveLedState.ANCHOR_LOCKED
                         } else {
                             LiveLedState.ANCHOR_NEEDED
@@ -583,5 +653,8 @@ class LiveScanProgressTracker(val ledCount: Int, baseCloud: LedCloud?, maxAnchor
         private const val MAX_FRESH_DRIFT_ANCHORS: Int = 48
         private const val MIN_DRIFT_ANCHOR_SPACING_M: Double = 0.20
         private const val MAX_RESCAN_PERSISTENT_ANCHORS: Int = 32
+
+        /** Minimum farthest-point anchors kept alongside gap brackets for global coverage. */
+        private const val MIN_RESCAN_TOP_UP_ANCHORS: Int = 24
     }
 }

@@ -71,7 +71,11 @@ class RescanGuidanceTest {
         val colors = tracker.snapshotRgbColors()
         val snap = tracker.snapshot()
         assertTrue(snap.isRescanMode)
-        assertEquals(24, snap.anchorsTotalCount)
+        // Farthest-point anchors plus the gap brackets (29 and 40 around 30..39, 79 before 80..)
+        val brackets = RescanGuidance.selectGapBrackets(cloud)
+        assertEquals(setOf(29, 40, 79), brackets)
+        assertEquals((anchors + brackets).size, snap.anchorsTotalCount)
+        for (b in brackets) assertEquals(RescanLedRole.ANCHOR, tracker.roles[b])
         // Missing expected = 30..39 (10) + 80..95 (16, up to lastMeasured=79 + 16) = 26
         assertEquals(26, snap.expectedMissingCount)
 
@@ -297,7 +301,10 @@ class RescanGuidanceTest {
         assertEquals(0xFF55FF, freshTracker.snapshotRgbColors()[targetLed])
         freshTracker.ingestCycle(1, listOf(obsFor(f2), obsFor(f3)), frames, intrinsics = intr)
         assertEquals(LiveLedState.TARGET_LOCKED, freshTracker.stateOf(targetLed))
-        assertEquals(LiveLedState.TARGET_LOCKED.packedRgb, freshTracker.snapshotRgbColors()[targetLed])
+        assertEquals(
+            LiveLedState.TARGET_LOCKED.packedRgb,
+            freshTracker.snapshotRgbColors()[targetLed]
+        )
     }
 
     @Test
@@ -571,8 +578,10 @@ class RescanGuidanceTest {
         assertTrue(5 in activeNext)
         assertTrue(1 !in activeNext)
 
-        // Three saturated/anchored LEDs count toward totalLockedLeds
-        assertEquals(3, tracker.snapshot().totalLockedLeds)
+        // LED 5 is localizable from a single cycle (TARGET_LOCKED) but never saturates, and
+        // totalLockedLeds counts TARGET_LOCKED too: drift anchors 0 & 2, saturated 1, locked 5.
+        assertEquals(LiveLedState.TARGET_LOCKED, tracker.stateOf(5))
+        assertEquals(4, tracker.snapshot().totalLockedLeds)
     }
 
     @Test
@@ -778,5 +787,71 @@ class RescanGuidanceTest {
                 st10 == LiveLedState.TARGET_SATURATED ||
                 st10 == LiveLedState.DRIFT_ANCHOR
         )
+    }
+
+    @Test
+    fun gapBracketsCoverEveryInterpolatedRunIncludingStripEnds() {
+        fun cloudWithMeasured(n: Int, measured: Set<Int>): LedCloud = LedCloud(
+            treeId = "brackets",
+            ledCount = n,
+            leds =
+            (0 until n).map { i ->
+                LedPoint(
+                    index = i,
+                    x = 0.0,
+                    y = 0.0,
+                    z = i * 0.05,
+                    status = if (i in measured) LedStatus.MEASURED else LedStatus.INTERPOLATED
+                )
+            }
+        )
+        // Runs: 0..1 (strip start), 4, 7..11, 13 (shares bracket 12 with 7..11), 18..19 (end)
+        val measured = setOf(2, 3, 5, 6, 12, 14, 15, 16, 17)
+        val brackets = RescanGuidance.selectGapBrackets(cloudWithMeasured(20, measured))
+        assertEquals(setOf(2, 3, 5, 6, 12, 14, 17), brackets)
+        assertTrue(
+            RescanGuidance.selectGapBrackets(cloudWithMeasured(10, (0 until 10).toSet())).isEmpty()
+        )
+        assertTrue(RescanGuidance.selectGapBrackets(cloudWithMeasured(10, emptySet())).isEmpty())
+    }
+
+    @Test
+    fun gapBracketsStayLitUntilSaturatedNotMerelyLocalizable() {
+        val cloud = makePartialCloud()
+        val tracker = LiveScanProgressTracker(ledCount = 120, baseCloud = cloud, maxAnchors = 24)
+        val intr = CameraIntrinsics(640, 480, 500.0, 500.0, 320.0, 240.0)
+        val frameList =
+            listOf(
+                makeFrame(1, -0.24, 0.0, 0.0),
+                makeFrame(2, -0.16, 0.06, 0.0),
+                makeFrame(3, -0.08, -0.06, 0.0),
+                makeFrame(4, 0.0, 0.08, 0.0),
+                makeFrame(5, 0.08, -0.08, 0.0),
+                makeFrame(6, 0.16, 0.06, 0.0),
+                makeFrame(7, 0.24, 0.0, 0.0),
+                makeFrame(8, 0.0, -0.14, 0.0)
+            )
+        val frames = frameList.associateBy { it.frameIndex }
+        fun obs(led: Int, world: Vec3, sub: List<ScanFrameMeta>): List<LedObservation> =
+            sub.map { f ->
+                val px = f.pose.projectWorldPoint(world, intr)!!
+                LedObservation(led, f.frameIndex, px.u, px.v)
+            }
+        val bracket = 40
+        val world = Vec3(0.1, 0.05, 2.0)
+
+        // One cycle: localizable but not saturated -> still lit as a reference.
+        tracker.ingestCycle(0, obs(bracket, world, frameList), frames, intrinsics = intr)
+        assertEquals(LiveLedState.ANCHOR_NEEDED, tracker.stateOf(bracket))
+        assertTrue(bracket in tracker.buildNextRotationCycles(1).flatMap { it.toList() })
+
+        // Second consistent cycle saturates it: locked individually and dropped from rotation
+        // (no 16-anchor quorum needed), unless it is also a persistent anchor.
+        tracker.ingestCycle(1, obs(bracket, world, frameList.take(4)), frames, intrinsics = intr)
+        assertEquals(LiveLedState.ANCHOR_LOCKED, tracker.stateOf(bracket))
+        val persistent = RescanGuidance.selectAnchors(cloud, 24)
+        if (bracket !in persistent) {
+            assertTrue(bracket !in tracker.buildNextRotationCycles(2).flatMap { it.toList() })
+        }
     }
 }
