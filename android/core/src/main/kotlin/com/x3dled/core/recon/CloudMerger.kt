@@ -6,26 +6,35 @@ import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.Quaternion
 import com.x3dled.core.model.RoomPlane
 import com.x3dled.core.model.Vec3
+import java.util.TreeMap
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Aligns a supplementary [LedCloud] scan into an existing base [LedCloud] coordinate frame via
- * robust 3D similarity alignment (Horn's quaternion method + Jacobi eigensolver) and merges
- * measured LEDs before re-applying [StrandPriorProcessor] and [TreeNormalizer].
+ * Aligns a supplementary (rescan) [LedCloud] into an existing base [LedCloud] coordinate frame via
+ * robust 3D similarity alignment (Horn's quaternion method + Jacobi eigensolver), then merges:
+ * - LEDs both scans agree on are fused; base-only LEDs are kept.
+ * - LEDs both scans measured but disagree on keep whichever position better fits the strand-length
+ *   bound against rescanned neighbours (ties go to the rescan), so rescanned gap brackets can
+ *   correct a wrong base position.
+ * - Rescan-only LEDs are accepted by the strand-length bound alone (`spacing * index gap`), never
+ *   by distance to an interpolated position.
+ * [StrandPriorProcessor] then only interpolates what is still missing, and [TreeNormalizer]
+ * re-normalizes.
  */
 object CloudMerger {
     data class MergeResult(
         val mergedCloud: LedCloud,
         val newlyMeasuredCount: Int,
         val commonAnchorCount: Int,
-        val alignmentRmsCm: Double
+        val alignmentRmsCm: Double,
+        /** Base `MEASURED` LEDs whose position was replaced by a more strand-consistent rescan. */
+        val correctedBaseCount: Int = 0
     )
 
     internal data class Similarity3(
@@ -136,71 +145,127 @@ object CloudMerger {
 
         val baseMeasuredIndices =
             base.leds.filter { it.status == LedStatus.MEASURED }.mapTo(HashSet()) { it.index }
-        val sortedBaseMeasured = baseMeasuredIndices.sorted()
-        val mergedMeasured = HashMap<Int, TriangulatedLed>(count)
+        val suppPositions = HashMap<Int, Vec3>()
+        for (idx in 0 until count) {
+            val sPt = suppByIdx[idx] ?: continue
+            if (sPt.status == LedStatus.MEASURED) {
+                suppPositions[idx] = transform.transform(sPt.position())
+            }
+        }
+        val chain =
+            StrandChain(
+                spacing = estimateWireSpacing(count, baseByIdx, suppPositions),
+                tolerance = max(MIN_CHAIN_TOLERANCE_M, 3.0 * rmsCm / 100.0)
+            )
 
+        // 1. Sort every index into: agreed (both scans, fused), base-only, conflict (both scans
+        //    measured it but disagree), or new (supplement only).
+        val resolved = HashMap<Int, TriangulatedLed>(count)
+        val conflicts = ArrayList<Int>()
+        val newCandidates = HashMap<Int, TriangulatedLed>()
         for (idx in 0 until count) {
             val bPt = baseByIdx[idx]
             val sPt = suppByIdx[idx]
             val bMeas = bPt?.status == LedStatus.MEASURED
-            val sMeas = sPt?.status == LedStatus.MEASURED
-
+            val pSupp = suppPositions[idx]
             when {
-                bMeas && sMeas -> {
+                bMeas && pSupp != null -> {
                     val pBase = bPt!!.position()
-                    val pSupp = transform.transform(sPt!!.position())
-                    val qBase = scoreQuality(bPt)
-                    val qSupp = scoreQuality(sPt)
-                    val dist = (pBase - pSupp).norm()
-                    val fusedPos =
-                        if (dist <= 0.10) {
-                            // Slight preference for newer scan geometry if a branch shifted slightly.
-                            val wBase = qBase
-                            val wSupp = qSupp * 1.15
-                            (pBase * wBase + pSupp * wSupp) / (wBase + wSupp)
-                        } else if (qBase >= qSupp) {
-                            pBase
-                        } else {
-                            pSupp
-                        }
-                    mergedMeasured[idx] =
-                        TriangulatedLed(
-                            ledIndex = idx,
-                            position = fusedPos,
-                            observationCount = bPt.observationCount + sPt.observationCount,
-                            inlierCount = bPt.observationCount + sPt.observationCount,
-                            maxParallaxDeg = 20.0,
-                            reprojectionErrorPx =
-                            minOf(bPt.reprojectionErrorPx, sPt.reprojectionErrorPx),
-                            confidence = maxOf(bPt.confidence, sPt.confidence)
-                        )
-                }
-                bMeas -> mergedMeasured[idx] = toTriangulated(bPt!!)
-                sMeas -> {
-                    val transformed = transform.transform(sPt!!.position())
-                    val validNew =
-                        if (bPt?.status == LedStatus.INTERPOLATED) {
-                            (transformed - bPt.position()).norm() <= 0.45
-                        } else {
-                            isPlausibleNearBaseAnchor(
-                                idx = idx,
-                                pos = transformed,
-                                sortedBaseMeasured = sortedBaseMeasured,
-                                baseByIdx = baseByIdx
+                    if ((pBase - pSupp).norm() <= AGREE_DISTANCE_M) {
+                        // Slight preference for newer scan geometry if a branch shifted slightly.
+                        val wBase = scoreQuality(bPt)
+                        val wSupp = scoreQuality(sPt!!) * 1.15
+                        resolved[idx] =
+                            TriangulatedLed(
+                                ledIndex = idx,
+                                position = (pBase * wBase + pSupp * wSupp) / (wBase + wSupp),
+                                observationCount = bPt.observationCount + sPt.observationCount,
+                                inlierCount = bPt.observationCount + sPt.observationCount,
+                                maxParallaxDeg = 20.0,
+                                reprojectionErrorPx =
+                                minOf(bPt.reprojectionErrorPx, sPt.reprojectionErrorPx),
+                                confidence = maxOf(bPt.confidence, sPt.confidence)
                             )
-                        }
-                    if (validNew) {
-                        mergedMeasured[idx] = toTriangulated(sPt, posOverride = transformed)
+                    } else {
+                        conflicts.add(idx)
                     }
                 }
+                bMeas -> resolved[idx] = toTriangulated(bPt!!)
+                pSupp != null -> newCandidates[idx] = toTriangulated(sPt!!, posOverride = pSupp)
             }
         }
 
+        // 2. Conflicts: keep whichever position is more consistent with the strand around it.
+        //    Gap brackets are rescanned precisely so that a wrong base position can be replaced.
+        //    Only LEDs the rescan measured serve as references here: base-only LEDs next to a
+        //    conflict are usually just as unreliable (wrong base positions come in runs), and
+        //    would vote for the wrong base position.
+        val references = TreeMap<Int, Vec3>()
+        for ((idx, led) in resolved) {
+            if (idx in suppPositions) references[idx] = led.position
+        }
+        for ((idx, led) in newCandidates) references[idx] = led.position
+        var correctedBase = 0
+        for (idx in conflicts) {
+            val bPt = baseByIdx[idx]!!
+            val sPt = suppByIdx[idx]!!
+            val pBase = bPt.position()
+            val pSupp = suppPositions[idx]!!
+            val vBase = chain.violations(idx, pBase, references)
+            val vSupp = chain.violations(idx, pSupp, references)
+            // When equally consistent, trust the rescan: it targeted this region with far fewer
+            // LEDs lit per cycle, and on real data the base was the wrong one in 26 of 27 checked
+            // disagreements.
+            val useSupp = vSupp <= vBase
+            resolved[idx] =
+                if (useSupp) {
+                    correctedBase++
+                    toTriangulated(sPt, posOverride = pSupp)
+                } else {
+                    toTriangulated(bPt)
+                }
+            references[idx] = resolved[idx]!!.position
+        }
+
+        // 3. New LEDs: strand-length prior only (all resolved LEDs now act as references). Repeatedly drop the new LED that is least
+        //    consistent with its nearest strand neighbours (reflections, mis-decodes) until every
+        //    remaining one fits. No comparison against interpolated positions: across a gap those
+        //    are straight chords, while the real wire can wander far from them.
+        for ((idx, led) in resolved) references[idx] = led.position
+        val tentative = HashMap(newCandidates)
+        while (true) {
+            var worstIdx = -1
+            var worstViolations = 0
+            var worstQuality = Double.POSITIVE_INFINITY
+            for ((idx, led) in tentative) {
+                val check = chain.check(idx, led.position, references)
+                if (!check.reject) continue
+                val q = led.observationCount / (0.5 + led.reprojectionErrorPx.coerceAtLeast(0.1))
+                if (check.violations > worstViolations ||
+                    (check.violations == worstViolations && q < worstQuality)
+                ) {
+                    worstIdx = idx
+                    worstViolations = check.violations
+                    worstQuality = q
+                }
+            }
+            if (worstIdx < 0) break
+            tentative.remove(worstIdx)
+            references.remove(worstIdx)
+        }
+
+        val mergedMeasured = HashMap<Int, TriangulatedLed>(resolved.size + tentative.size)
+        mergedMeasured.putAll(resolved)
+        mergedMeasured.putAll(tentative)
+
+        // Everything kept has passed the checks above; the strand prior only interpolates the
+        // remaining gaps here.
         val processed =
             StrandPriorProcessor.process(
                 ledCount = count,
                 measured = mergedMeasured,
-                protectedIndices = baseMeasuredIndices
+                protectedIndices = mergedMeasured.keys,
+                sparseMode = true
             )
         val actualNewlyMeasured =
             processed.count { it.status == LedStatus.MEASURED && it.index !in baseMeasuredIndices }
@@ -222,26 +287,97 @@ object CloudMerger {
                 mergedCloud = normalized,
                 newlyMeasuredCount = actualNewlyMeasured,
                 commonAnchorCount = finalInliers.size,
-                alignmentRmsCm = rmsCm
+                alignmentRmsCm = rmsCm,
+                correctedBaseCount = correctedBase
             )
         )
     }
 
-    private fun isPlausibleNearBaseAnchor(
-        idx: Int,
-        pos: Vec3,
-        sortedBaseMeasured: List<Int>,
-        baseByIdx: Map<Int, LedPoint>
-    ): Boolean {
-        if (sortedBaseMeasured.isEmpty()) return true
-        val ins = sortedBaseMeasured.binarySearch(idx).let { if (it >= 0) it else -it - 1 }
-        val neighbors = ArrayList<Int>(2)
-        if (ins > 0) neighbors.add(sortedBaseMeasured[ins - 1])
-        if (ins < sortedBaseMeasured.size) neighbors.add(sortedBaseMeasured[ins])
-        return neighbors.any { anchorIdx ->
-            val gap = abs(idx - anchorIdx).coerceAtLeast(1)
-            val anchorPos = baseByIdx[anchorIdx]!!.position()
-            (pos - anchorPos).norm() <= max(0.35, 0.25 * gap.toDouble().pow(0.8))
+    /** Two candidate positions closer than this are the same measurement (fused). */
+    private const val AGREE_DISTANCE_M = 0.10
+
+    /** Minimum slack added to the strand-length bound for alignment and measurement noise. */
+    private const val MIN_CHAIN_TOLERANCE_M = 0.05
+
+    private const val DEFAULT_WIRE_SPACING_M = 0.15
+
+    /** Strand references checked on each side of an LED. */
+    private const val CHAIN_REFS_PER_SIDE = 2
+
+    /**
+     * Upper bound on the straight-line distance between consecutive LEDs: a high percentile of
+     * measured consecutive pairs from both scans, with margin. The wire between LEDs `i` and `j`
+     * cannot span more than `spacing * |i - j|`.
+     */
+    internal fun estimateWireSpacing(
+        count: Int,
+        baseByIdx: Map<Int, LedPoint>,
+        suppPositions: Map<Int, Vec3>
+    ): Double {
+        val dists = ArrayList<Double>()
+        for (i in 0 until count - 1) {
+            val a = baseByIdx[i]
+            val b = baseByIdx[i + 1]
+            if (a?.status == LedStatus.MEASURED && b?.status == LedStatus.MEASURED) {
+                dists.add((a.position() - b.position()).norm())
+            }
+            val sa = suppPositions[i]
+            val sb = suppPositions[i + 1]
+            if (sa != null && sb != null) dists.add((sa - sb).norm())
+        }
+        val clean = dists.filter { it < 0.30 }.sorted()
+        if (clean.size < 8) return DEFAULT_WIRE_SPACING_M
+        val p90 = clean[((clean.size - 1) * 0.9).toInt()]
+        return (p90 * 1.15).coerceIn(0.05, 0.25)
+    }
+
+    internal class StrandChain(val spacing: Double, val tolerance: Double) {
+        data class Check(val violations: Int, val checked: Int, val reject: Boolean)
+
+        fun fits(p: Vec3, q: Vec3, gap: Int): Boolean = (p - q).norm() <= spacing * gap + tolerance
+
+        /** Number of nearest strand references (per side) that [pos] at [idx] cannot reach. */
+        fun violations(idx: Int, pos: Vec3, refs: java.util.NavigableMap<Int, Vec3>): Int =
+            check(idx, pos, refs).violations
+
+        /**
+         * Checks [pos] against up to [CHAIN_REFS_PER_SIDE] nearest references on each side.
+         * Rejects when the nearest reference on every available side is violated, or when most
+         * checked references are.
+         */
+        fun check(idx: Int, pos: Vec3, refs: java.util.NavigableMap<Int, Vec3>): Check {
+            var violations = 0
+            var checked = 0
+            var nearestSides = 0
+            var nearestViolated = 0
+            for (side in 0..1) {
+                val view = if (side ==
+                    0
+                ) {
+                    refs.headMap(idx, false).descendingMap()
+                } else {
+                    refs.tailMap(idx, false)
+                }
+                var k = 0
+                for ((j, q) in view) {
+                    if (k >= CHAIN_REFS_PER_SIDE) break
+                    val ok = fits(pos, q, abs(j - idx))
+                    checked++
+                    if (!ok) violations++
+                    if (k == 0) {
+                        nearestSides++
+                        if (!ok) nearestViolated++
+                    }
+                    k++
+                }
+            }
+            val reject =
+                checked > 0 &&
+                    (
+                        (nearestSides > 0 && nearestViolated == nearestSides) ||
+                            violations * 2 > checked
+                        )
+            return Check(violations, checked, reject)
         }
     }
 

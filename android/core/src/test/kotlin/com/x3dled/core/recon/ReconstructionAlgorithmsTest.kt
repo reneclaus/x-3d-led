@@ -496,7 +496,13 @@ class ReconstructionAlgorithmsTest {
                     x = p.x,
                     y = p.y,
                     z = p.z,
-                    status = if (i in baseMeasuredIds) LedStatus.MEASURED else LedStatus.INTERPOLATED,
+                    status = if (i in
+                        baseMeasuredIds
+                    ) {
+                        LedStatus.MEASURED
+                    } else {
+                        LedStatus.INTERPOLATED
+                    },
                     confidence = if (i in baseMeasuredIds) 0.9 else 0.2,
                     observationCount = if (i in baseMeasuredIds) 10 else 0,
                     reprojectionErrorPx = 0.5
@@ -504,7 +510,9 @@ class ReconstructionAlgorithmsTest {
             }
         val baseCloud = LedCloud(treeId = "base-rescan-drift", ledCount = nLeds, leds = basePts)
         val anchorPriorPoints =
-            basePts.filter { it.status == LedStatus.MEASURED }.associate { it.index to it.position() }
+            basePts.filter {
+                it.status == LedStatus.MEASURED
+            }.associate { it.index to it.position() }
 
         // Single-pass walk (no loop closure) with 35cm cumulative drift across 600 frames
         val nFrames = 600
@@ -565,6 +573,161 @@ class ReconstructionAlgorithmsTest {
             merged.alignmentRmsCm < 2.5,
             "Expected alignment RMS < 2.5 cm, got ${merged.alignmentRmsCm} cm"
         )
+    }
+
+    /** Helix strand (~7 cm LED pitch) with LEDs [loopStart, loopEnd] looping out [loopDepth] m. */
+    private fun loopedStrand(n: Int, loopStart: Int, loopEnd: Int, loopDepth: Double): List<Vec3> {
+        val helix = (0 until n).map { i ->
+            Vec3(
+                0.45 * cos(i * 0.15),
+                0.45 * sin(i * 0.15),
+                i * 0.012
+            )
+        }
+        val span = (loopEnd - loopStart + 2).toDouble()
+        return helix.mapIndexed { i, p ->
+            if (i in loopStart..loopEnd) {
+                val out = loopDepth * sin(PI * (i - loopStart + 1) / span)
+                val radial = Vec3(cos(i * 0.15), sin(i * 0.15), 0.0)
+                p + radial * out
+            } else {
+                p
+            }
+        }
+    }
+
+    private fun measuredPoint(i: Int, p: Vec3, obs: Int = 12): LedPoint = LedPoint(
+        index = i,
+        x = p.x,
+        y = p.y,
+        z = p.z,
+        status = LedStatus.MEASURED,
+        confidence = 0.9,
+        observationCount = obs,
+        reprojectionErrorPx = 0.5
+    )
+
+    /** Base cloud: [missing] LEDs INTERPOLATED on the straight chord between their brackets. */
+    private fun baseWithChordGaps(
+        truth: List<Vec3>,
+        missing: Set<Int>,
+        overrides: Map<Int, Vec3> = emptyMap()
+    ): LedCloud {
+        val pts =
+            truth.indices.map { i ->
+                if (i !in missing) {
+                    measuredPoint(i, overrides[i] ?: truth[i])
+                } else {
+                    var a = i
+                    while (a in missing) a--
+                    var b = i
+                    while (b in missing) b++
+                    val f = (i - a).toDouble() / (b - a)
+                    val p = truth[a] * (1.0 - f) + truth[b] * f
+                    LedPoint(
+                        index = i,
+                        x = p.x,
+                        y = p.y,
+                        z = p.z,
+                        status = LedStatus.INTERPOLATED,
+                        confidence = 0.3
+                    )
+                }
+            }
+        return LedCloud(treeId = "base-chord", ledCount = truth.size, leds = pts)
+    }
+
+    private fun rescanCloud(
+        truth: List<Vec3>,
+        measured: Set<Int>,
+        noise: (Int) -> Vec3 = {
+            Vec3(0.0, 0.0, 0.0)
+        }
+    ): LedCloud {
+        val rot = Quaternion(0.0, 0.0, sin(PI / 9.0), cos(PI / 9.0))
+        val shift = Vec3(0.7, -0.3, 0.25)
+        return LedCloud(
+            treeId = "rescan",
+            ledCount = truth.size,
+            leds =
+            truth.indices.map { i ->
+                if (i in measured) {
+                    measuredPoint(i, rot.rotate(truth[i] + noise(i)) + shift, obs = 8)
+                } else {
+                    LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                }
+            }
+        )
+    }
+
+    @Test
+    fun rescanMergeAcceptsLongGapLedsFarFromTheInterpolatedChord() {
+        // LEDs 30..49 loop 0.6 m out along a branch; the base only has them on the chord.
+        val truth = loopedStrand(n = 90, loopStart = 30, loopEnd = 49, loopDepth = 0.6)
+        val missing = (30..49).toSet()
+        val base = baseWithChordGaps(truth, missing)
+        val chordMiss = missing.maxOf { (truth[it] - base.leds[it].position()).norm() }
+        assertTrue(chordMiss > 0.5, "fixture should loop far from the chord, got $chordMiss m")
+
+        val rescanned = missing + setOf(29, 50) + (0 until 90 step 6).toSet()
+        val supp = rescanCloud(truth, rescanned) { i ->
+            Vec3(
+                0.01 * sin(i * 1.3),
+                0.01 * cos(i * 0.7),
+                0.0
+            )
+        }
+        val merged = CloudMerger.merge(base, supp).getOrThrow()
+
+        assertEquals(20, merged.newlyMeasuredCount)
+        assertEquals(90, merged.mergedCloud.measuredCount)
+        // Normalization moves the cloud, so check the loop's shape: distances to bracket 29.
+        val out = merged.mergedCloud.leds
+        for (i in missing) {
+            val dMerged = (out[i].position() - out[29].position()).norm()
+            val dTruth = (truth[i] - truth[29]).norm()
+            assertTrue(
+                kotlin.math.abs(dMerged - dTruth) < 0.04,
+                "LED $i off by ${dMerged - dTruth}"
+            )
+        }
+    }
+
+    @Test
+    fun rescanMergeReplacesWrongBaseBracketWithStrandConsistentRescan() {
+        val truth = loopedStrand(n = 60, loopStart = 0, loopEnd = -1, loopDepth = 0.0)
+        val missing = (30..34).toSet()
+        // Base bracket 29 was mis-measured 35 cm off the strand (borderline-visible LED).
+        val wrong29 = truth[29] + Vec3(0.0, 0.25, 0.25)
+        val base = baseWithChordGaps(truth, missing, overrides = mapOf(29 to wrong29))
+
+        val rescanned = (24..40).toSet() + (0 until 60 step 5).toSet()
+        val merged = CloudMerger.merge(base, rescanCloud(truth, rescanned)).getOrThrow()
+
+        assertEquals(1, merged.correctedBaseCount)
+        assertEquals(5, merged.newlyMeasuredCount)
+        assertEquals(60, merged.mergedCloud.measuredCount)
+        val out = merged.mergedCloud.leds
+        val d2829 = (out[29].position() - out[28].position()).norm()
+        assertTrue(
+            kotlin.math.abs(d2829 - (truth[29] - truth[28]).norm()) < 0.02,
+            "bracket 29 not corrected: $d2829"
+        )
+    }
+
+    @Test
+    fun rescanMergeRejectsNewLedsThatBreakTheStrandLength() {
+        val truth = loopedStrand(n = 60, loopStart = 0, loopEnd = -1, loopDepth = 0.0)
+        val missing = (20..29).toSet()
+        val base = baseWithChordGaps(truth, missing)
+        // 25 is a reflection 0.8 m away; the rest are correct.
+        val supp =
+            rescanCloud(truth, missing + (0 until 60 step 4).toSet()) { i ->
+                if (i == 25) Vec3(0.8, 0.0, 0.0) else Vec3(0.0, 0.0, 0.0)
+            }
+        val merged = CloudMerger.merge(base, supp).getOrThrow()
+        assertEquals(9, merged.newlyMeasuredCount)
+        assertEquals(LedStatus.INTERPOLATED, merged.mergedCloud.leds[25].status)
     }
 
     private fun absSum(vals: List<Double>): Double = kotlin.math.abs(vals.sum() / vals.size)
