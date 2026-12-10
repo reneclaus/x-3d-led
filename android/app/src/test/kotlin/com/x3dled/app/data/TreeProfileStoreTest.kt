@@ -48,19 +48,6 @@ class TreeProfileStoreTest {
         assertTrue(store.rename(saved.id, "Den Pine"))
         assertEquals("Den Pine", store.profiles.value.first { it.id == saved.id }.name)
 
-        val updatedCloud =
-            sampleCloud.copy(
-                leds =
-                listOf(
-                    sampleCloud.leds[0],
-                    sampleCloud.leds[1],
-                    LedPoint(2, -0.1, 0.0, 0.9, status = LedStatus.MEASURED)
-                )
-            )
-        val updated = store.updateProfileCloud(saved.id, updatedCloud)
-        assertNotNull(updated)
-        assertEquals(3, updated!!.cloud.measuredCount)
-
         // Reload from disk in fresh instance
         val reloaded = TreeProfileStore(ctx)
         val found = reloaded.profiles.value.firstOrNull { it.id == saved.id }

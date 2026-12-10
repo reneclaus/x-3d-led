@@ -74,8 +74,8 @@ class ColorScanSession(
     }
 
     /**
-     * Where the detector's per-blob fields sit in a flat float record (capture-lab blob layout,
-     * [com.x3dled.core.lab.LabRecordIo.BLOB_FIELDS]); builds [Frame]s from such records. Colour
+     * Where the detector's per-blob fields sit in a flat float record (the take blob layout,
+     * [TakeIo.BLOB_FIELDS]); builds [Frame]s from such records. Colour
      * is the halo colour (unsaturated above-half-level pixels) when the layout has it, falling
      * back to the intensity-weighted colour for a fully saturated blob.
      */

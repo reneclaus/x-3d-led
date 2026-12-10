@@ -1,8 +1,8 @@
-"""Run the colour-scan pipeline on capture-lab takes.
+"""Run the colour-scan pipeline on recorded scan takes.
 
 Usage:
-    python -m sim.colorscan TAKE_DIR [TAKE_DIR ...] [--source auto|live|video]
-                            [--truth truth.json] [--out positions.json] [--no-calibrate]
+    python -m sim.colorscan TAKE_DIR [TAKE_DIR ...] [--truth truth.json] [--out positions.json]
+                            [--no-calibrate]
 
 Several takes are merged into one reconstruction (keyframes from all of them). ``--truth`` is a
 JSON ``{led: [x, y, z]}`` in metres; the result is similarity-aligned to it and scored.
@@ -33,13 +33,11 @@ from sim.colorscan.take import load_take
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('takes', nargs='+', type=Path)
-    ap.add_argument('--source', default='auto', choices=['auto', 'live', 'video'])
     ap.add_argument('--truth', type=Path)
     ap.add_argument('--out', type=Path)
     ap.add_argument('--no-calibrate', action='store_true')
-    ap.add_argument('--cache-dir', type=Path)
     a = ap.parse_args(argv)
-    takes = [load_take(d, a.source, a.cache_dir) for d in a.takes]
+    takes = [load_take(d) for d in a.takes]
     per_kf = {}
     for i, tk in enumerate(takes):
         dec = decode_take(tk, DecodeConfig(), calibrate=not a.no_calibrate)

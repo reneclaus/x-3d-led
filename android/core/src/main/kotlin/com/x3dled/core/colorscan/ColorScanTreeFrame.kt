@@ -1,16 +1,16 @@
 package com.x3dled.core.colorscan
 
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedPoint
+import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.TreeNormalizer
 import com.x3dled.core.model.Vec3
-import com.x3dled.core.recon.StrandPriorProcessor
-import com.x3dled.core.recon.TreeNormalizer
-import com.x3dled.core.recon.TriangulatedLed
 import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
  * Puts a colour-scan reconstruction (arbitrary SfM frame and scale) into the app's tree frame:
- * metres, z up, then strand-prior gap filling and [TreeNormalizer].
+ * metres, z up, then gap filling along the strand and [TreeNormalizer].
  *
  * - **Up**: preferably gravity (game rotation vector) at each keyframe, turned into world
  *   coordinates by the keyframe's pose and averaged. Without IMU data: the camera centres of a
@@ -124,31 +124,82 @@ object ColorScanTreeFrame {
         return Alignment(up, method, disagreement, scale, scaleMethod, rot)
     }
 
-    /** Tree-frame [LedCloud]: measured LEDs plus strand-prior interpolation, normalised. */
+    /** Tree-frame [LedCloud]: measured LEDs plus [fillGaps] interpolation, normalised. */
     fun toLedCloud(
         result: ColorScanSolve.Result,
         alignment: Alignment,
         ledCount: Int,
         treeId: String
     ): LedCloud {
-        val measured = HashMap<Int, TriangulatedLed>()
+        val measured = HashMap<Int, LedPoint>()
         for ((i, p) in result.points) {
             if (i !in 0 until ledCount) continue
             val q = alignment.apply(p)
             val (obs, err) = result.ledStats[i] ?: (0 to 0.0)
             measured[i] =
-                TriangulatedLed(
-                    ledIndex = i,
-                    position = Vec3(q[0], q[1], q[2]),
+                LedPoint(
+                    index = i, x = q[0], y = q[1], z = q[2],
+                    status = LedStatus.MEASURED,
+                    confidence = (1.0 - err / 4.0).coerceIn(0.2, 1.0),
                     observationCount = obs,
-                    inlierCount = obs,
-                    maxParallaxDeg = 0.0,
-                    reprojectionErrorPx = err,
-                    confidence = (1.0 - err / 4.0).coerceIn(0.2, 1.0)
+                    reprojectionErrorPx = err
                 )
         }
-        val pts = StrandPriorProcessor.process(ledCount, measured)
-        return TreeNormalizer.normalize(treeId, pts)
+        return TreeNormalizer.normalize(treeId, fillGaps(ledCount, measured))
+    }
+
+    /**
+     * Places LEDs that were not measured along the strand: between measured neighbours a < i < b
+     * by Catmull-Rom through the next measured LEDs on each side (gaps up to 8) or linearly;
+     * up to [MAX_EXTRAPOLATION] steps past either end along the last measured step; UNSEEN
+     * beyond that (a WLED LED count larger than the string).
+     */
+    fun fillGaps(ledCount: Int, measured: Map<Int, LedPoint>): List<LedPoint> {
+        val anchors = measured.keys.filter { it in 0 until ledCount }.sorted()
+        fun pos(i: Int) = measured[i]!!.position()
+        fun interpolated(i: Int, p: Vec3, gap: Int) =
+            LedPoint(
+                index = i, x = p.x, y = p.y, z = p.z, status = LedStatus.INTERPOLATED,
+                confidence = (0.85 * Math.pow(0.9, gap - 1.0)).coerceIn(0.15, 0.85)
+            )
+        return (0 until ledCount).map { i ->
+            measured[i]?.let { return@map it }
+            if (anchors.isEmpty()) return@map LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+            val k = anchors.binarySearch(i).let { -it - 1 }
+            when {
+                k == 0 || k == anchors.size -> {
+                    val (end, next) = if (k == 0) anchors[0] to anchors.getOrNull(1) else anchors.last() to anchors.getOrNull(anchors.size - 2)
+                    val gap = kotlin.math.abs(i - end)
+                    if (gap > MAX_EXTRAPOLATION) return@map LedPoint(index = i, x = 0.0, y = 0.0, z = 0.0, status = LedStatus.UNSEEN)
+                    val step = if (next == null) Vec3.ZERO else (pos(end) - pos(next)) / kotlin.math.abs(end - next).toDouble()
+                    interpolated(i, pos(end) + step * gap.toDouble(), gap)
+                }
+                else -> {
+                    val a = anchors[k - 1]
+                    val b = anchors[k]
+                    val u = (i - a).toDouble() / (b - a)
+                    val p =
+                        if (k >= 2 && k + 1 < anchors.size && b - a <= 8) {
+                            catmullRom(pos(anchors[k - 2]), pos(a), pos(b), pos(anchors[k + 1]), u)
+                        } else {
+                            pos(a) * (1 - u) + pos(b) * u
+                        }
+                    interpolated(i, p, b - a)
+                }
+            }
+        }
+    }
+
+    private const val MAX_EXTRAPOLATION = 16
+
+    private fun catmullRom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: Double): Vec3 {
+        val t2 = t * t
+        val t3 = t2 * t
+        val c0 = p1 * 2.0
+        val c1 = (p2 - p0) * t
+        val c2 = (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t2
+        val c3 = (p1 * 3.0 - p0 - p2 * 3.0 + p3) * t3
+        return (c0 + c1 + c2 + c3) * 0.5
     }
 
     /**

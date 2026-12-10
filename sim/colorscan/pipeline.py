@@ -39,10 +39,8 @@ class TakeDecode:
 def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColourModel | None = None,
                 calibrate: bool = True, log=print) -> TakeDecode:
     cfg = cfg or DecodeConfig()
-    if tk.high_speed:
-        cfg.row_skew_fraction = 1.0
     model = model or ColourModel()
-    ids, shifts = track([b[:, :2] for b in tk.blobs], max_gap=6 if tk.high_speed else 3)
+    ids, shifts = track([b[:, :2] for b in tk.blobs], max_gap=3)
     counts = np.array([len(b) for b in tk.blobs])
     frame = np.repeat(np.arange(len(tk.blobs)), counts)
     allb = np.concatenate(tk.blobs) if counts.sum() else np.zeros((0, 5))

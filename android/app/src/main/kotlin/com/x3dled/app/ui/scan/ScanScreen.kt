@@ -2,6 +2,8 @@ package com.x3dled.app.ui.scan
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -12,29 +14,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayCircleOutline
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,765 +41,431 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.x3dled.app.scan.ScanLiveDiagnostics
-import com.x3dled.app.scan.TrackingHealth
-import com.x3dled.app.ui.components.LedStripStatusBar
-import com.x3dled.app.ui.components.Tree3DPreviewCanvas
-import com.x3dled.app.ui.components.TreePreviewColorMode
-import com.x3dled.core.model.GrayscaleFrame
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.x3dled.app.scan.LiveColorScan
+import com.x3dled.app.scan.ScanResult
+import com.x3dled.app.scan.ScanUiState
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
+/**
+ * Colour scan: the tree plays an RGB code while the user walks around it with the camera; the
+ * phone identifies LEDs live and solves their 3D positions when the scan is stopped.
+ */
 @Composable
 fun ScanScreen(
     viewModel: ScanViewModel,
-    onTreeSaved: () -> Unit = {},
+    onTreeSaved: () -> Unit,
+    onOpenConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
-    val keepScreenOn = uiState.diagnostics.isScanning || uiState.isReconstructing
-    DisposableEffect(view, keepScreenOn) {
-        view.keepScreenOn = keepScreenOn
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val state by viewModel.state.collectAsState()
+    var hasCamera by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            hasCamera = granted
+            if (granted) viewModel.onResume()
+        }
+
+    DisposableEffect(view) {
+        view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
-
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var treeNameInput by remember { mutableStateOf("Living Room Tree") }
-
-    val cameraPermLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            if (granted) {
-                viewModel.startArCoreScan()
-            }
-        }
-
-    Column(
-        modifier =
-        modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(
-            text = "3D Tree Scan",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        uiState.mergeTargetProfile?.let { target ->
-            Card(
-                colors =
-                CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                ),
-                modifier = Modifier.fillMaxWidth().testTag("scan_merge_banner")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Rescanning: ${target.name}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text =
-                                    "Only missing LEDs + alignment anchors will flash, shifting " +
-                                        "color dynamically as data locks and turning off once " +
-                                        "done (${target.cloud.measuredCount}/" +
-                                        "${target.cloud.ledCount}).",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            TextButton(onClick = viewModel::clearMergeTarget) {
-                                Text("New Scan")
-                            }
-                        }
-
-                        // Physical tree color legend during rescan
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RescanLegendItem(Color(0xFFFF0000), "Missing")
-                            RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
-                            RescanLegendItem(Color(0xFF00C853), "Locked")
-                            RescanLegendItem(Color(0xFFD0D0D0), "Anchor")
-                        }
-
-                        val lp = uiState.diagnostics.liveProgress
-                        if (uiState.diagnostics.isScanning && lp.isRescanMode) {
-                            val totalMissing = lp.expectedMissingCount.coerceAtLeast(1)
-                            val frac = (lp.missingLockedCount.toFloat() / totalMissing)
-                                .coerceIn(0f, 1f)
-                            LinearProgressIndicator(
-                                progress = { frac },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            val statusText =
-                                if (!lp.liveSyncLocked) {
-                                    "Calibrating sync…"
-                                } else {
-                                    "Missing locked: ${lp.missingLockedCount} / " +
-                                        "${lp.expectedMissingCount} " +
-                                        "(${lp.missingPartialCount} partial) • " +
-                                        "Anchors: ${lp.anchorsLockedCount}/${lp.anchorsTotalCount}"
-                                }
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
+    DisposableEffect(lifecycleOwner, hasCamera) {
+        val obs =
+            LifecycleEventObserver { _, e ->
+                if (!hasCamera) return@LifecycleEventObserver
+                when (e) {
+                    Lifecycle.Event.ON_RESUME -> viewModel.onResume()
+                    Lifecycle.Event.ON_PAUSE -> viewModel.onPause()
+                    else -> Unit
                 }
             }
-        }
-
-        // Live / Replay Camera Viewport + 360° Coverage Ring
-        ScanPreviewCard(
-            diagnostics = uiState.diagnostics,
-            isMergeTargetSelected = uiState.mergeTargetProfile != null
-        )
-
-        // Reconstruction progress card (immediately visible below preview)
-        if (uiState.isReconstructing) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = uiState.reconStage?.label ?: "Reconstructing…",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    LinearProgressIndicator(
-                        progress = { uiState.reconProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "${(uiState.reconProgress * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Error card
-        uiState.errorMessage?.let { msg ->
-            Card(
-                colors =
-                CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = msg,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
-        }
-
-        // Scan Controls
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Record Raw Session",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Save frames + poses to app storage for offline replay",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.recordRawSession,
-                        onCheckedChange = viewModel::setRecordRawSession,
-                        enabled = !uiState.diagnostics.isScanning && !uiState.isReconstructing,
-                        modifier = Modifier.testTag("scan_record_switch")
-                    )
-                }
-
-                ExperimentToggle(
-                    title = "Calibrate LED Brightness (experiment)",
-                    subtitle = "Before encoding, dim each flash color until LEDs stop saturating",
-                    checked = uiState.experiments.brightnessCalibration,
-                    onCheckedChange = viewModel::setBrightnessCalibration,
-                    enabled = !uiState.diagnostics.isScanning && !uiState.isReconstructing,
-                    testTag = "scan_brightness_calibration_switch"
-                )
-                ExperimentToggle(
-                    title = "Short-Exposure Captures (experiment)",
-                    subtitle = "Record extra -2/-4 EV frames every second alongside ARCore",
-                    checked = uiState.experiments.shortExposureCapture,
-                    onCheckedChange = viewModel::setShortExposureCapture,
-                    enabled = !uiState.diagnostics.isScanning && !uiState.isReconstructing,
-                    testTag = "scan_short_exposure_switch"
-                )
-
-                if (!uiState.diagnostics.isScanning && !uiState.isReconstructing) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val hasCam =
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                if (hasCam) {
-                                    viewModel.startArCoreScan()
-                                } else {
-                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            },
-                            modifier =
-                            Modifier
-                                .weight(1f)
-                                .testTag("scan_start_arcore_button")
-                        ) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("ARCore Scan")
-                        }
-
-                        FilledTonalButton(
-                            onClick = viewModel::startDemoScan,
-                            modifier =
-                            Modifier
-                                .weight(1f)
-                                .testTag("scan_start_demo_button")
-                        ) {
-                            Icon(Icons.Filled.PlayCircleOutline, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Demo Scan")
-                        }
-                    }
-                } else if (uiState.diagnostics.isScanning) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = viewModel::stopAndReconstruct,
-                            modifier =
-                            Modifier
-                                .weight(1f)
-                                .testTag("scan_stop_button")
-                        ) {
-                            Icon(Icons.Filled.Stop, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop & Reconstruct")
-                        }
-                        OutlinedButton(onClick = viewModel::cancelScan) {
-                            Text("Cancel")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Post-scan preview & save
-        uiState.result?.let { recon ->
-            val displayCloud = uiState.mergeResult?.mergedCloud ?: recon.cloud
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text =
-                        if (uiState.mergeResult != null) {
-                            "Rescan Merged"
-                        } else {
-                            "Reconstruction Complete"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    Tree3DPreviewCanvas(
-                        cloud = displayCloud,
-                        colorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
-                        modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
-                    )
-
-                    LedStripStatusBar(cloud = displayCloud)
-
-                    uiState.mergeResult?.let { mr ->
-                        Text(
-                            text =
-                            "Merged +${mr.newlyMeasuredCount} newly measured LEDs " +
-                                "(${mr.commonAnchorCount} shared anchors, " +
-                                "align RMS ${String.format(
-                                    Locale.US,
-                                    "%.1f",
-                                    mr.alignmentRmsCm
-                                )} cm)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    uiState.mergeError?.let { mErr ->
-                        Text(
-                            text = "Could not merge with target profile: $mErr",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    Text(
-                        text =
-                        "Measured: ${displayCloud.measuredCount}/${displayCloud.ledCount} LEDs " +
-                            "• Interpolated: ${displayCloud.interpolatedCount} " +
-                            "• Unseen: ${displayCloud.unseenCount} " +
-                            "• Sync delay: ${
-                                String.format(Locale.US, "%.0f", recon.stats.syncDelayMs)
-                            } ms",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    val saved = uiState.savedProfile
-                    if (saved != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Saved and activated as \"${saved.name}\"",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    } else {
-                        val target = uiState.mergeTargetProfile
-                        if (target != null && uiState.mergeResult != null) {
-                            Button(
-                                onClick = {
-                                    viewModel.applyMergeToExistingProfile()
-                                    onTreeSaved()
-                                },
-                                modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scan_update_merged_profile_button")
-                            ) {
-                                Icon(Icons.Filled.Save, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Update \"${target.name}\" Profile")
-                            }
-                            OutlinedButton(
-                                onClick = { showSaveDialog = true },
-                                modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scan_save_profile_button")
-                            ) {
-                                Text("Save as New Profile")
-                            }
-                        } else {
-                            Button(
-                                onClick = { showSaveDialog = true },
-                                modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scan_save_profile_button")
-                            ) {
-                                Icon(Icons.Filled.Save, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Save Tree Profile")
-                            }
-                        }
-                    }
-                }
-            }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            viewModel.onPause()
         }
     }
 
-    if (showSaveDialog) {
-        AlertDialog(
-            onDismissRequest = { showSaveDialog = false },
-            title = { Text("Save Tree Profile") },
-            text = {
-                OutlinedTextField(
-                    value = treeNameInput,
-                    onValueChange = { treeNameInput = it },
-                    label = { Text("Profile Name") },
-                    singleLine = true,
-                    modifier = Modifier.testTag("save_profile_name_input")
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.saveReconstructedProfile(treeNameInput)
-                        showSaveDialog = false
-                        onTreeSaved()
-                    },
-                    modifier = Modifier.testTag("confirm_save_profile_button")
-                ) {
-                    Text("Save & Activate")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ScanPreviewCard(
-    diagnostics: ScanLiveDiagnostics,
-    isMergeTargetSelected: Boolean = false
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val boxModifier =
-                if (diagnostics.isReplayMode) {
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .height(320.dp)
-                }
-            Box(
-                modifier =
-                boxModifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0B1018))
-            ) {
-                val frame = diagnostics.latestFrame
-                val rotateCw90 = !diagnostics.isReplayMode
-                val imageBitmap =
-                    remember(frame, rotateCw90) {
-                        frame?.let { grayscaleToImageBitmap(it, rotateCw90 = rotateCw90) }
-                    }
-
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (imageBitmap != null && frame != null) {
-                        val dispW = imageBitmap.width.toFloat().coerceAtLeast(1f)
-                        val dispH = imageBitmap.height.toFloat().coerceAtLeast(1f)
-                        val scale = kotlin.math.min(size.width / dispW, size.height / dispH)
-                        val drawW = (dispW * scale).toInt().coerceAtLeast(1)
-                        val drawH = (dispH * scale).toInt().coerceAtLeast(1)
-                        val offX = ((size.width - drawW) * 0.5f).toInt()
-                        val offY = ((size.height - drawH) * 0.5f).toInt()
-
-                        drawImage(
-                            image = imageBitmap,
-                            dstOffset = IntOffset(offX, offY),
-                            dstSize = IntSize(drawW, drawH)
-                        )
-                        val sx = drawW / dispW
-                        val sy = drawH / dispH
-                        val fh = frame.height.toFloat()
-                        for (blob in diagnostics.latestBlobs) {
-                            val bu =
-                                if (rotateCw90) {
-                                    (fh - 1f - blob.v.toFloat())
-                                } else {
-                                    blob.u.toFloat()
-                                }
-                            val bv = if (rotateCw90) blob.u.toFloat() else blob.v.toFloat()
-                            drawCircle(
-                                color = Color(0xFF4ADE80),
-                                radius = 6f,
-                                center = Offset(offX + bu * sx, offY + bv * sy),
-                                style = Stroke(width = 2f)
-                            )
-                        }
-                    }
-
-                    // 360° angular coverage ring overlay (top-right corner HUD)
-                    val ringDiameter = size.minDimension * 0.24f
-                    val ringTopLeft = Offset(size.width - ringDiameter - 16f, 16f)
-                    val bins = diagnostics.coverageBins
-                    val stepDeg = 360f / bins.size.coerceAtLeast(1)
-                    for (i in bins.indices) {
-                        drawArc(
-                            color =
-                            if (bins[i]) {
-                                Color(0xFF4ADE80)
-                            } else {
-                                Color.White.copy(alpha = 0.24f)
-                            },
-                            startAngle = -90f + i * stepDeg,
-                            sweepAngle = stepDeg * 0.78f,
-                            useCenter = false,
-                            topLeft = ringTopLeft,
-                            size = Size(ringDiameter, ringDiameter),
-                            style = Stroke(width = 6f)
-                        )
-                    }
-                }
-
-                if (imageBitmap == null) {
-                    Text(
-                        text =
-                        if (diagnostics.isScanning) {
-                            "Waiting for camera frames…"
-                        } else {
-                            "Start an ARCore or Demo scan to map your tree"
-                        },
-                        color = Color.White.copy(alpha = 0.75f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-
-                if (diagnostics.isScanning && !diagnostics.isReplayMode) {
-                    val lp = diagnostics.liveProgress
-                    val accel = if (lp.usingGpuAcceleration) "GPU" else "CPU"
-                    val pillText =
-                        when {
-                            lp.isRescanMode && !lp.liveSyncLocked -> "Calibrating sync… • $accel"
-                            lp.isRescanMode ->
-                                "Sync ✓ • ${lp.missingLockedCount}/${lp.expectedMissingCount} " +
-                                    "missing • ${lp.activeGroupCount}g • $accel"
-                            lp.decodedCycles > 0 ->
-                                "Locked: ${lp.totalLockedLeds} • " +
-                                    "Partial: ${lp.missingPartialCount} • " +
-                                    "${lp.activeGroupCount}g • $accel"
-                            else -> "$accel live ready"
-                        }
-                    Text(
-                        text = pillText,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier =
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                // HUD metrics bar at bottom
-                Row(
-                    modifier =
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val healthColor =
-                        if (diagnostics.trackingHealth == TrackingHealth.TRACKING) {
-                            Color(0xFF4ADE80)
-                        } else {
-                            Color(0xFFFBBF24)
-                        }
-                    Text(
-                        text = diagnostics.statusMessage,
-                        color = healthColor,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        text =
-                        "${diagnostics.frameCount}f • ${
-                            String.format(Locale.US, "%.0f", diagnostics.fps)
-                        } fps • ${diagnostics.blobCount} blobs",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-            val lp = diagnostics.liveProgress
-            if (!lp.isRescanMode && !isMergeTargetSelected) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RescanLegendItem(Color(0xFFFF0000), "Unseen")
-                    RescanLegendItem(Color(0xFFE600FF), "Move for 3D")
-                    RescanLegendItem(Color(0xFF00C853), "Locked")
-                    RescanLegendItem(Color(0xFF475569), "Done (off)")
-                }
-                if (diagnostics.isScanning &&
-                    !diagnostics.isReplayMode &&
-                    lp.expectedMissingCount > 0
-                ) {
-                    val frac =
-                        (lp.totalLockedLeds.toFloat() / lp.expectedMissingCount.coerceAtLeast(1))
-                            .coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { frac },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text =
-                        if (!lp.liveSyncLocked) {
-                            "Calibrating sync…"
-                        } else {
-                            "Locked: ${lp.totalLockedLeds}/${lp.expectedMissingCount} " +
-                                "(${lp.missingPartialCount} partial) • ${lp.activeGroupCount}g"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Text(
-                text = "Stand ~1.5-2 m back and walk slowly around accessible sides (partial " +
-                    "wall scans work fine) until most LEDs are locked or done, usually " +
-                    "60-90 s, then tap Stop & Reconstruct.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-private fun grayscaleToImageBitmap(
-    frame: GrayscaleFrame,
-    rotateCw90: Boolean = false
-): ImageBitmap {
-    val srcW = frame.width
-    val srcH = frame.height
-    val dstW = if (rotateCw90) srcH else srcW
-    val dstH = if (rotateCw90) srcW else srcH
-    val argb = IntArray(dstW * dstH)
-    if (!rotateCw90) {
-        for (i in argb.indices) {
-            val y = frame.luma[i].toInt() and 0xFF
-            argb[i] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
-        }
-    } else {
-        for (sy in 0 until srcH) {
-            val rowOff = sy * srcW
-            val dx = srcH - 1 - sy
-            for (sx in 0 until srcW) {
-                val y = frame.luma[rowOff + sx].toInt() and 0xFF
-                argb[sx * dstW + dx] = (0xFF shl 24) or (y shl 16) or (y shl 8) or y
-            }
-        }
-    }
-    return android.graphics.Bitmap.createBitmap(
-        argb,
-        dstW,
-        dstH,
-        android.graphics.Bitmap.Config.ARGB_8888
-    ).asImageBitmap()
-}
-
-@Composable
-private fun ExperimentToggle(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            modifier = Modifier.testTag(testTag)
-        )
-    }
-}
-
-@Composable
-private fun RescanLegendItem(color: Color, label: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    var details by remember { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxSize().testTag("scan_screen")) {
         Box(
+            modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!hasCamera) {
+                Button(
+                    onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.testTag("scan_grant_camera")
+                ) {
+                    Text("Grant camera permission")
+                }
+            } else {
+                Box(
+                    Modifier.fillMaxHeight().aspectRatio(
+                        9f / 16f,
+                        matchHeightConstraintsFirst = true
+                    )
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply {
+                                holder.addCallback(
+                                    object : SurfaceHolder.Callback {
+                                        override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+                                        override fun surfaceChanged(
+                                            h: SurfaceHolder,
+                                            f: Int,
+                                            w: Int,
+                                            ht: Int
+                                        ) {
+                                            viewModel.setPreviewSurface(h.surface, w, ht)
+                                        }
+
+                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                            viewModel.setPreviewSurface(null, 0, 0)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    LedOverlay(state, Modifier.fillMaxSize())
+                    if (details) Hud(state, Modifier.align(Alignment.TopStart).padding(6.dp))
+                    state.live?.let {
+                        if (state.scanning) {
+                            ScanBanner(
+                                it,
+                                Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Column(
             modifier =
             Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (state.wledLabel == null && !state.scanning) {
+                Text(
+                    "Connect to the tree's WLED controller to scan: the tree's LEDs play a colour " +
+                        "code that identifies each one.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("scan_no_wled")
+                )
+                OutlinedButton(
+                    onClick = onOpenConnect,
+                    modifier = Modifier.testTag("scan_open_connect")
+                ) {
+                    Text("Go to Connect")
+                }
+            }
+            ScanControls(state, viewModel)
+            state.error?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (state.solving) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("scan_solving")
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Solving 3D positions… (up to a minute)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            state.result?.let { r ->
+                ResultCard(
+                    result = r,
+                    onSave = { name -> if (viewModel.saveResult(name) != null) onTreeSaved() },
+                    onDiscard = viewModel::discardResult
+                )
+            }
+            if (!state.scanning && state.result == null && !state.solving) {
+                Text(
+                    "Walk slowly all the way around the tree, keeping the whole tree in view. " +
+                        "White dots are identified LEDs; yellow rings mark LEDs that still need a view.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = state.keepRawRecording,
+                    onCheckedChange = viewModel::setKeepRawRecording,
+                    enabled = !state.scanning,
+                    modifier = Modifier.testTag("scan_keep_raw")
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Keep raw recording (for desktop replay)",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = details, onCheckedChange = { details = it })
+                Spacer(Modifier.width(8.dp))
+                Text("Show camera details", style = MaterialTheme.typography.bodySmall)
+            }
+            Takes(state, viewModel)
+        }
+    }
+}
+
+@Composable
+private fun ScanControls(state: ScanUiState, vm: ScanViewModel) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (state.scanning) {
+            Button(
+                onClick = vm::stopScan,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error
+                ),
+                modifier = Modifier.testTag("scan_stop")
+            ) { Text("Stop  %.0f s".format(state.elapsedSec)) }
+        } else {
+            Button(
+                onClick = vm::startScan,
+                enabled =
+                state.previewing &&
+                    state.wledLabel != null &&
+                    !state.finishing &&
+                    !state.solving &&
+                    state.result == null,
+                modifier = Modifier.testTag("scan_start")
+            ) { Text("Start scan") }
+        }
+        Column {
+            Text(state.status, style = MaterialTheme.typography.bodyMedium)
+            state.wledLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun ResultCard(result: ScanResult, onSave: (String) -> Unit, onDiscard: () -> Unit) {
+    var name by remember(result) {
+        mutableStateOf(
+            "Tree " + SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(Date())
         )
-        Text(text = label, style = MaterialTheme.typography.labelSmall)
+    }
+    Card(Modifier.fillMaxWidth().testTag("scan_result")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val cloud = result.cloud
+            if (cloud != null) {
+                Text(
+                    "Placed ${cloud.measuredCount} of ${result.ledCount} LEDs" +
+                        (result.treeHeightM?.let { " · tree %.2f m tall".format(it) } ?: ""),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                if (result.notPlaced.isNotEmpty()) {
+                    val shown = result.notPlaced.take(12).joinToString(", ")
+                    Text(
+                        "Interpolated from neighbours: $shown" +
+                            if (result.notPlaced.size > 12) ", …" else "",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            Text(result.summary, style = MaterialTheme.typography.bodySmall)
+            if (cloud != null) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tree name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("scan_tree_name")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (cloud != null) {
+                    Button(
+                        onClick = { onSave(name.trim().ifEmpty { "Tree" }) },
+                        modifier = Modifier.testTag("scan_save")
+                    ) { Text("Save tree") }
+                }
+                OutlinedButton(onClick = onDiscard, modifier = Modifier.testTag("scan_discard")) {
+                    Text("Discard")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hud(state: ScanUiState, modifier: Modifier) {
+    val lines =
+        listOf(
+            "cam %.0f fps  proc %.0f fps  %.1f ms".format(
+                state.camFps,
+                state.procFps,
+                state.procMs
+            ),
+            "blobs %d".format(state.blobs),
+            "LED steps %d  late %.1f ms".format(state.ledSteps, state.ledMaxLateMs)
+        )
+    Text(
+        lines.joinToString("\n"),
+        color = Color.White,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        modifier = modifier.background(Color(0x99000000)).padding(4.dp)
+    )
+}
+
+@Composable
+private fun LedOverlay(state: ScanUiState, modifier: Modifier) {
+    Canvas(modifier) {
+        // Identified LEDs: small filled white dots.
+        for (d in state.identifiedDots) {
+            drawCircle(
+                Color.White,
+                radius = 2.5f,
+                center = Offset(
+                    d.x * size.width,
+                    d.y * size.height
+                )
+            )
+        }
+        // Not yet captured LEDs, placed between their identified strand neighbours: yellow rings.
+        val pxScale = size.width / 1080f
+        for (h in state.hintDots) {
+            drawCircle(
+                Color(1f, 0.85f, 0f),
+                radius = (h.size * pxScale).coerceIn(10f, 80f),
+                center = Offset(h.x * size.width, h.y * size.height),
+                style = Stroke(4f)
+            )
+        }
+    }
+}
+
+/** Live progress: captured LEDs and image speed. */
+@Composable
+private fun ScanBanner(s: LiveColorScan.Snapshot, modifier: Modifier) {
+    val fast = s.speedPxPerSec > SPEED_LIMIT_PX_S
+    val text =
+        buildString {
+            append("%d / %d captured".format(s.captured, s.ledCount))
+            if (s.weak > 0) append(" · %d need more views".format(s.weak))
+            if (s.unseen > 0) append(" · %d not found".format(s.unseen))
+            if (fast) append("\nSLOW DOWN")
+            if (!s.latencyLocked) append("\nsyncing with the tree…")
+            if (s.backlog > 30) append("\nphone is falling behind (%d frames)".format(s.backlog))
+        }
+    Text(
+        text,
+        color = Color.White,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        modifier =
+        modifier
+            .background(if (fast) Color(0xCCB00020) else Color(0x99000000))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("scan_banner")
+    )
+}
+
+/**
+ * Image speed warning. At 2 ms exposure the decode yield collapsed above ~300 px/s (6.22); at
+ * the scan's 1 ms it held from 0.44 (100-200 px/s) to 0.38 (450-700 px/s) on 2026-12-10 (6.24).
+ */
+private const val SPEED_LIMIT_PX_S = 600.0
+
+@Composable
+private fun Takes(state: ScanUiState, vm: ScanViewModel) {
+    if (state.takes.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.testTag("scan_takes_toggle")) {
+        Text((if (open) "Hide" else "Show") + " raw recordings (${state.takes.size})")
+    }
+    if (!open) return
+    Text(
+        "Pull with: adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -",
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.sp
+    )
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    pendingDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete recording?") },
+            text = { Text(name) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteTake(name)
+                    pendingDelete = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+        )
+    }
+    for (t in state.takes) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t.name, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "%.0f MB".format(t.sizeBytes / 1048576.0) +
+                        (t.durationSec?.let { " · %.0f s".format(it) } ?: ""),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            IconButton(onClick = { pendingDelete = t.name }, enabled = !state.scanning) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete ${t.name}")
+            }
+        }
     }
 }

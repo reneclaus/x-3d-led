@@ -13,12 +13,12 @@ This project runs inside a Linux devcontainer hosted on WSL2. This guide documen
 | **Gradle** | `~/.local/bin/gradle` (`8.11.1`) | Bootstrapping `./gradlew` wrapper & building Android modules |
 | **Android CLI** | `~/.local/bin/android` | Project scaffolding, SDK/device/emulator workflows, Compose preview rendering & Android docs search |
 | **ktlint** | `~/.local/bin/ktlint` | Kotlin formatter & style linter |
-| **Python 3.12 + `uv`** | `/workspaces/x-3d-led/.venv` | Synthetic recording simulator, evaluation harness, mock WLED server |
+| **Python 3.12 + `uv`** | `/workspaces/x-3d-led/.venv` | Colour-scan reference pipeline, take reader, mock WLED server |
 | **Python Libraries** | Managed via `pyproject.toml` | `numpy`, `scipy`, `opencv-python-headless`, `matplotlib`, `aiohttp`, `pytest`, `ruff` |
 
 ### Storage for Large or Temporary Files
 
-`/wsl_storage/one-wire-hub` is on a separate SSD attached exclusively to WSL2. Put large or temporary files there: simulator sessions, benchmark outputs, profiler recordings, scan captures. It is faster than the workspace disk, and it doesn't compete with the Windows host for SSD access.
+`/wsl_storage/one-wire-hub` is on a separate SSD attached exclusively to WSL2. Put large or temporary files there: scan takes pulled from the phone, solve outputs, profiler recordings. It is faster than the workspace disk, and it doesn't compete with the Windows host for SSD access.
 
 Avoid `/tmp` for anything large. In this devcontainer it is a `tmpfs`, so files there use RAM and can push the machine into swapping.
 
@@ -38,7 +38,7 @@ Dependencies are declared in [`pyproject.toml`](../pyproject.toml) and installed
 # Sync / update Python dependencies
 uv sync --no-install-project
 
-# Run simulator tests (once Phase 2 is implemented)
+# Run Python tests
 .venv/bin/pytest
 
 # Lint / format Python code
@@ -48,9 +48,9 @@ uv sync --no-install-project
 
 ### Android Gradle Local Configuration
 
-When the `android/` Gradle project is initialized in Phase 1, `ANDROID_HOME=/opt/android-sdk` is already set in the environment (and `android/local.properties`, which is gitignored, can also declare `sdk.dir=/opt/android-sdk`).
+`ANDROID_HOME=/opt/android-sdk` is set in the environment (and `android/local.properties`, which is gitignored, can also declare `sdk.dir=/opt/android-sdk`).
 
-Standard commands (once `android/` is scaffolded in Phase 1):
+Standard commands:
 
 ```bash
 cd android
@@ -69,7 +69,7 @@ cd android
 
 ## Running on a Physical Android Device from WSL2
 
-All core unit tests and Compose UI tests run **headlessly in the devcontainer** without needing a phone or emulator. When you want to test ARCore, live camera capture, or real WLED hardware on your Android phone from WSL2:
+All core unit tests and Compose UI tests run **headlessly in the devcontainer** without needing a phone or emulator. When you want to test the scan (camera, GPU pipeline) or real WLED hardware on your Android phone from WSL2:
 
 ### Option A: Android Wireless Debugging (Recommended on WSL2 — No USB Drivers Needed)
 Requires Android 11+ and phone + Windows host on the same Wi-Fi network:
@@ -115,4 +115,4 @@ If you prefer a wired USB connection in WSL2:
 
 Because of this:
 - **Primary CI & local app test runner**: **Robolectric + Jetpack Compose UI tests** (`:app:testDebugUnitTest`) — fast, deterministic, zero KVM/emulator dependency.
-- **Hardware / ARCore testing**: Physical Android phone via **Wireless ADB** (which also tests real ARCore tracking and real Wi-Fi WLED latency, neither of which an emulator accurately reproduces).
+- **Hardware / scan testing**: Physical Android phone via **Wireless ADB** (the camera pipeline and real Wi-Fi WLED latency cannot be reproduced on an emulator).

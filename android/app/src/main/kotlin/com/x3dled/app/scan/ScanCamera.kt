@@ -1,0 +1,187 @@
+package com.x3dled.app.scan
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.util.Range
+import android.view.Surface
+import com.x3dled.core.colorscan.ColorScanSettings
+
+/**
+ * Camera2 control for the colour scan: the back camera in a standard session at the scan's
+ * frame rate with manual exposure and ISO, continuous autofocus, daylight white balance and no
+ * stabilisation, feeding one surface (the GPU pipeline). What the camera actually did is in
+ * each capture result.
+ */
+class ScanCamera(context: Context) {
+    private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val thread = HandlerThread("ScanCamera").apply { start() }
+    private val handler = Handler(thread.looper)
+
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+
+    @Volatile var resultListener: ((TotalCaptureResult) -> Unit)? = null
+
+    @Volatile var error: String? = null
+        private set
+
+    val cameraId: String = pickBackCamera()
+
+    val characteristics: CameraCharacteristics = manager.getCameraCharacteristics(cameraId)
+
+    private fun pickBackCamera(): String =
+        manager.cameraIdList.firstOrNull {
+            manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        } ?: manager.cameraIdList.first()
+
+    /** Opens the camera (if needed) and starts streaming into [target]; [onReady] gets an error or null. */
+    @SuppressLint("MissingPermission")
+    fun open(target: Surface, settings: ColorScanSettings, onReady: (String?) -> Unit) {
+        handler.post {
+            closeSessionOnThread()
+            error = null
+            val dev = device
+            if (dev != null) {
+                createSession(dev, target, settings, onReady)
+                return@post
+            }
+            try {
+                manager.openCamera(
+                    cameraId,
+                    object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            device = camera
+                            createSession(camera, target, settings, onReady)
+                        }
+
+                        override fun onDisconnected(camera: CameraDevice) {
+                            camera.close()
+                            device = null
+                            fail("Camera disconnected", onReady)
+                        }
+
+                        override fun onError(camera: CameraDevice, err: Int) {
+                            camera.close()
+                            device = null
+                            fail("Camera error $err", onReady)
+                        }
+                    },
+                    handler
+                )
+            } catch (t: Throwable) {
+                fail("openCamera: ${t.message}", onReady)
+            }
+        }
+    }
+
+    private fun fail(msg: String, onReady: (String?) -> Unit) {
+        error = msg
+        Log.e(TAG, msg)
+        onReady(msg)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun createSession(
+        dev: CameraDevice,
+        target: Surface,
+        settings: ColorScanSettings,
+        onReady: (String?) -> Unit
+    ) {
+        val cb =
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) {
+                    session = s
+                    onReady(startRepeating(s, dev, target, settings))
+                }
+
+                override fun onConfigureFailed(s: CameraCaptureSession) {
+                    fail("Camera session configuration failed", onReady)
+                }
+            }
+        try {
+            dev.createCaptureSession(listOf(target), cb, handler)
+        } catch (t: Throwable) {
+            fail("createSession: ${t.message}", onReady)
+        }
+    }
+
+    private fun startRepeating(
+        s: CameraCaptureSession,
+        dev: CameraDevice,
+        target: Surface,
+        settings: ColorScanSettings
+    ): String? =
+        try {
+            val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+            b.addTarget(target)
+            b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(settings.fps, settings.fps))
+            b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, settings.exposureUs * 1000L)
+            b.set(CaptureRequest.SENSOR_SENSITIVITY, settings.iso)
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / settings.fps)
+            // Fixed white balance so LED colours stay comparable across frames.
+            b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT)
+            b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+            s.setRepeatingRequest(
+                b.build(),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        resultListener?.invoke(result)
+                    }
+                },
+                handler
+            )
+            null
+        } catch (t: Throwable) {
+            val msg = "Capture request failed: ${t.message}"
+            error = msg
+            Log.e(TAG, msg, t)
+            msg
+        }
+
+    fun close() {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        handler.post {
+            closeSessionOnThread()
+            device?.close()
+            device = null
+            latch.countDown()
+        }
+        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun closeSessionOnThread() {
+        runCatching { session?.stopRepeating() }
+        runCatching { session?.close() }
+        session = null
+    }
+
+    fun release() {
+        close()
+        thread.quitSafely()
+    }
+
+    private companion object {
+        const val TAG = "ScanCamera"
+    }
+}

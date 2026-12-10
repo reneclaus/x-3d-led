@@ -4,11 +4,11 @@ import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
-import com.x3dled.core.colorscan.LabTakeReplay
+import com.x3dled.core.colorscan.TakeReplay
 import java.io.File
 
 /**
- * Runs the Kotlin colour-scan pipeline on capture-lab takes (several are merged into one
+ * Runs the Kotlin colour-scan pipeline on recorded scan takes (several are merged into one
  * reconstruction) and writes `{led: [x, y, z]}` JSON in the SfM frame (arbitrary scale), for
  * parity checks against `python -m sim.colorscan`.
  *
@@ -51,14 +51,13 @@ object ColorScanMain {
         val identLogs = ArrayList<List<LongArray>>()
         val scoredLogs = ArrayList<Map<Int, Int>>()
         for ((ti, dir) in takes.withIndex()) {
-            val replay = LabTakeReplay(dir)
+            val replay = TakeReplay(dir)
             sensorOrientation = replay.sensorOrientation
-            ledCount = maxOf(ledCount, LabTakeReplay.ledCount(dir))
+            ledCount = maxOf(ledCount, TakeReplay.ledCount(dir))
             val session = ColorScanSession(
-                LabTakeReplay.ledCount(dir),
+                TakeReplay.ledCount(dir),
                 ColorScanSession.Config(
                     decoder = ColorCodeDecoder.Config(countTrackWindows = dump != null),
-                    trackerMaxGap = if (replay.highSpeed) 6 else 3,
                     logIdentifications = dump != null
                 )
             )

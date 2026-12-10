@@ -5,7 +5,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -29,8 +28,6 @@ import com.x3dled.app.X3dLedApplication
 import com.x3dled.app.di.AppContainer
 import com.x3dled.app.ui.connect.ConnectScreen
 import com.x3dled.app.ui.connect.ConnectViewModel
-import com.x3dled.app.ui.lab.LabScreen
-import com.x3dled.app.ui.lab.LabViewModel
 import com.x3dled.app.ui.play.PlayScreen
 import com.x3dled.app.ui.play.PlayViewModel
 import com.x3dled.app.ui.scan.ScanScreen
@@ -42,8 +39,7 @@ enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
     Connect("connect", "Connect", Icons.Filled.Wifi),
     Scan("scan", "Scan", Icons.Filled.CameraAlt),
     Play("play", "Play", Icons.Filled.PlayArrow),
-    Trees("trees", "Trees", Icons.Filled.Park),
-    Lab("lab", "Lab", Icons.Filled.Science)
+    Trees("trees", "Trees", Icons.Filled.Park)
 }
 
 @Composable
@@ -111,7 +107,8 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     }
                 ScanScreen(
                     viewModel = vm,
-                    onTreeSaved = { navigateToTab(AppTab.Play) }
+                    onTreeSaved = { navigateToTab(AppTab.Play) },
+                    onOpenConnect = { navigateToTab(AppTab.Connect) }
                 )
             }
             composable(AppTab.Play.route) {
@@ -134,21 +131,7 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                             playbackController = container.playbackController
                         )
                     }
-                TreesScreen(
-                    viewModel = vm,
-                    onRescanProfile = { navigateToTab(AppTab.Scan) }
-                )
-            }
-            composable(AppTab.Lab.route) {
-                val vm: LabViewModel =
-                    viewModel(key = "lab") {
-                        LabViewModel(
-                            appContext = container.appContext,
-                            wledRepository = container.wledRepository,
-                            treeProfileStore = container.treeProfileStore
-                        )
-                    }
-                LabScreen(viewModel = vm)
+                TreesScreen(viewModel = vm)
             }
         }
     }

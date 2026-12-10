@@ -198,6 +198,21 @@ class ColorScanTest {
     }
 
     @Test
+    fun fillGapsInterpolatesInsideAndExtrapolatesAtTheEnds() {
+        val m = HashMap<Int, com.x3dled.core.model.LedPoint>()
+        for (i in listOf(2, 3, 4, 6, 7, 8)) {
+            m[i] = com.x3dled.core.model.LedPoint(i, 0.1 * i, 0.0, 0.0, status = com.x3dled.core.model.LedStatus.MEASURED)
+        }
+        val pts = ColorScanTreeFrame.fillGaps(30, m)
+        assertEquals(30, pts.size)
+        assertEquals(com.x3dled.core.model.LedStatus.INTERPOLATED, pts[5].status)
+        assertEquals(0.5, pts[5].x, 1e-9)
+        assertEquals(0.0, pts[0].x, 1e-9)
+        assertEquals(2.4, pts[24].x, 1e-9)
+        assertEquals(com.x3dled.core.model.LedStatus.UNSEEN, pts[25].status)
+    }
+
+    @Test
     fun worldFromCameraMatchesGravity() {
         val q = doubleArrayOf(0.3, -0.5, 0.2)
         val w = sqrt(1 - q.sumOf { it * it })
@@ -316,7 +331,7 @@ class ColorScanTest {
 
     @Test
     fun blobLayoutUsesHaloColourAndFallsBackWhenSaturated() {
-        val fields = com.x3dled.core.lab.LabRecordIo.BLOB_FIELDS
+        val fields = TakeIo.BLOB_FIELDS
         val layout = ColorScanSession.BlobLayout(fields)
         assertTrue(layout.hasHalo)
         val data = FloatArray(2 * layout.stride)

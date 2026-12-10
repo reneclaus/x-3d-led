@@ -4,7 +4,7 @@ import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.recon.TreeNormalizer
+import com.x3dled.core.model.TreeNormalizer
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin

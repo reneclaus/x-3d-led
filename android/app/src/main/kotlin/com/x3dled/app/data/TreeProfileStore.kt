@@ -4,10 +4,7 @@ import android.content.Context
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
-import com.x3dled.core.model.RoomPlane
-import com.x3dled.core.model.SurfaceKind
-import com.x3dled.core.model.Vec3
-import com.x3dled.core.recon.TreeNormalizer
+import com.x3dled.core.model.TreeNormalizer
 import java.io.File
 import java.util.UUID
 import kotlin.math.PI
@@ -50,26 +47,6 @@ class TreeProfileStore(private val context: Context) {
 
     private val _activeProfile = MutableStateFlow(resolveInitialActive(_profiles.value))
     val activeProfile: StateFlow<TreeProfile> = _activeProfile.asStateFlow()
-
-    private val _pendingMergeProfileId = MutableStateFlow<String?>(null)
-    val pendingMergeProfileId: StateFlow<String?> = _pendingMergeProfileId.asStateFlow()
-
-    fun requestMergeForProfile(id: String?) {
-        _pendingMergeProfileId.value = id
-    }
-
-    fun updateProfileCloud(id: String, cloud: LedCloud): TreeProfile? = synchronized(lock) {
-        val current = _profiles.value.firstOrNull { it.id == id } ?: return null
-        if (current.isDemo) return null
-        val updated =
-            current.copy(
-                createdAtEpochMs = System.currentTimeMillis(),
-                cloud = cloud.copy(treeId = id)
-            )
-        writeProfileFile(updated)
-        refreshState(selectId = id)
-        updated
-    }
 
     fun saveProfile(name: String, cloud: LedCloud): TreeProfile = synchronized(lock) {
         val cleanName = name.trim().ifEmpty { "Scanned Tree" }
@@ -177,34 +154,10 @@ class TreeProfileStore(private val context: Context) {
                         reprojectionErrorPx = 0.25
                     )
                 }
-            val demoPlanes =
-                listOf(
-                    RoomPlane(
-                        kind = SurfaceKind.FLOOR,
-                        polygon =
-                        listOf(
-                            Vec3(-1.1, -1.1, 0.0),
-                            Vec3(1.1, -1.1, 0.0),
-                            Vec3(1.1, 1.1, 0.0),
-                            Vec3(-1.1, 1.1, 0.0)
-                        )
-                    ),
-                    RoomPlane(
-                        kind = SurfaceKind.WALL,
-                        polygon =
-                        listOf(
-                            Vec3(-1.1, 0.95, 0.0),
-                            Vec3(1.1, 0.95, 0.0),
-                            Vec3(1.1, 0.95, 2.1),
-                            Vec3(-1.1, 0.95, 2.1)
-                        )
-                    )
-                )
             val cloud =
                 TreeNormalizer.normalize(
                     treeId = DEMO_TREE_ID,
-                    points = rawPoints,
-                    roomPlanes = demoPlanes
+                    points = rawPoints
                 )
             return TreeProfile(
                 id = DEMO_TREE_ID,

@@ -1,6 +1,6 @@
 """Colour symbols and the halo-chromaticity classifier.
 
-Symbols: 0 = off, 1 = red, 2 = green, 3 = blue (the capture lab's CODE_RGB uses 1..3).
+Symbols: 0 = off, 1 = red, 2 = green, 3 = blue (the scan's RGB code uses 1..3).
 A blob's colour is taken from its unsaturated above-half-level pixels ("halo"): the clipped core
 reads white whatever the LED colour. Chromaticity = (r, g) / (r + g + b).
 """

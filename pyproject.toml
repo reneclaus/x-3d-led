@@ -1,14 +1,13 @@
 [project]
 name = "x-3d-led-sim"
 version = "0.1.0"
-description = "Synthetic 3D Christmas tree LED recording simulator, mock WLED server, and algorithm evaluation toolkit for x-3d-led"
+description = "Colour-scan reference pipeline, synthetic takes, take reader and mock WLED server for x-3d-led"
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.10",
     "matplotlib>=3.9",
     "numpy>=2.1",
     "opencv-python-headless>=4.10",
-    "pillow>=10.4",
     "scipy>=1.14",
 ]
 

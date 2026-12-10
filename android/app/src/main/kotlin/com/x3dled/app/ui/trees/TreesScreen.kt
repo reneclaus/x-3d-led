@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -51,11 +50,7 @@ import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 
 @Composable
-fun TreesScreen(
-    viewModel: TreesViewModel,
-    onRescanProfile: (TreeProfile) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
+fun TreesScreen(viewModel: TreesViewModel, modifier: Modifier = Modifier) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var renamingProfile by remember { mutableStateOf<TreeProfile?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -144,19 +139,6 @@ fun TreesScreen(
                                     else -> "Connect WLED to Show"
                                 }
                             )
-                        }
-                        if (!inspected.isDemo) {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.requestRescanMerge(inspected.id)
-                                    onRescanProfile(inspected)
-                                },
-                                modifier = Modifier.testTag("trees_rescan_button")
-                            ) {
-                                Icon(Icons.Filled.AddAPhoto, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Rescan Missing")
-                            }
                         }
                     }
                 }

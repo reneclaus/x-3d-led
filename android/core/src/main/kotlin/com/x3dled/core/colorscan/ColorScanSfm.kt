@@ -16,10 +16,12 @@ import kotlin.random.Random
  *    triangulation angle (capped at 8 deg) wins.
  * 2. Until nothing registers: PnP (DLT in RANSAC, then Gauss-Newton) for keyframes with >= 8
  *    known LEDs, accepted with >= max(8, 50%) inliers; triangulate LEDs seen by >= 2 registered
- *    keyframes (widest baseline, angle >= [Config.minTriAngleDeg], median error <= triPx);
- *    bundle-adjust when the registered set grows by 30%.
+ *    keyframes (random view pairs with angle >= [Config.minTriAngleDeg], keeping the point most
+ *    views agree with within triPx); bundle-adjust when the registered set grows by 30%.
  * 3. Final bundle adjustment, drop LEDs with median residual > finalPx and single observations
  *    > 2 x finalPx, adjust again.
+ * 4. [Config.strandAssist]: re-place narrow-view and split-view LEDs with a prior from their
+ *    strand neighbours (DECISIONS.md 6.25).
  *
  * Convention: x_cam = R X + t. Scale and frame are arbitrary (first keyframe of the initial pair
  * at the origin, its baseline to the second = 1). Not thread-safe.

@@ -30,7 +30,7 @@ check "android CLI" android --version
 check "Python (.venv)" /workspaces/x-3d-led/.venv/bin/python --version
 check "pytest (.venv)" /workspaces/x-3d-led/.venv/bin/pytest --version
 check "ruff (.venv)" /workspaces/x-3d-led/.venv/bin/ruff --version
-check "Python sim libs" /workspaces/x-3d-led/.venv/bin/python -c "import numpy, scipy, cv2, matplotlib, aiohttp, PIL; print(f'numpy={numpy.__version__}, scipy={scipy.__version__}, cv2={cv2.__version__}, aiohttp={aiohttp.__version__}')"
+check "Python sim libs" /workspaces/x-3d-led/.venv/bin/python -c "import numpy, scipy, cv2, matplotlib, aiohttp; print(f'numpy={numpy.__version__}, scipy={scipy.__version__}, cv2={cv2.__version__}, aiohttp={aiohttp.__version__}')"
 
 echo ""
 echo "=== Android SDK Packages ==="

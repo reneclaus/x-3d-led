@@ -72,25 +72,3 @@ class RgbBuffer(val ledCount: Int) {
         other.bytes.copyInto(bytes)
     }
 }
-
-/**
- * Platform-independent 8-bit grayscale camera image buffer (`0..255` unsigned luma).
- */
-class GrayscaleFrame(val width: Int, val height: Int, val luma: ByteArray) {
-    init {
-        require(width > 0 && height > 0) { "Dimensions must be positive" }
-        require(luma.size == width * height) {
-            "Expected ${width * height} luma bytes, got ${luma.size}"
-        }
-    }
-
-    fun getLuma(x: Int, y: Int): Int = luma[y * width + x].toInt() and 0xFF
-
-    fun computeMeanLuma(): Double {
-        var sum = 0L
-        for (b in luma) {
-            sum += (b.toInt() and 0xFF)
-        }
-        return sum.toDouble() / luma.size.toDouble()
-    }
-}

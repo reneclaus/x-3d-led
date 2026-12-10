@@ -2,42 +2,41 @@
 
 ## High-Level System Overview
 
-`x-3d-led` is structured around a strict separation between **platform-independent core logic** (`android/core`), the **Android UI & sensor host** (`android/app`), and the **local simulation & evaluation toolkit** (`sim/`).
+`x-3d-led` separates **platform-independent core logic** (`android/core`), the **Android UI and sensor host** (`android/app`) and the **Python reference and test tooling** (`sim/`).
 
 ```mermaid
 flowchart LR
     subgraph Phone["Android App (:app)"]
-        UI["Jetpack Compose UI<br/>(Connect, Scan HUD, 3D Preview, Animations)"]
-        AR["ARCore / Camera2<br/>(6-DoF Pose + Frames)"]
+        UI["Jetpack Compose UI<br/>(Connect, Scan, Play, Trees)"]
+        Cam["Camera2 1080p60 + GPU blob detection<br/>(ScanCamera, ScanGlPipeline)"]
+        IMU["Game rotation vector<br/>(ScanImuRecorder)"]
         NSD["Android NSD<br/>(mDNS Discovery)"]
-        Store["Local Profile Store<br/>(Saved LedCloud JSON)"]
+        Store["Tree profiles<br/>(LedCloud JSON)"]
     end
 
-    subgraph Core["Shared Kotlin Core (:core, Pure JVM)"]
+    subgraph Core["Shared Kotlin Core (:core, pure JVM)"]
         WledClient["WLED Client<br/>(HTTP JSON + UDP DDP)"]
-        Codec["LED Temporal Codec<br/>& Sync Calibrator"]
-        Recon["3D Reconstruction<br/>(Detect -> Track -> Triangulate -> BA -> Strand Prior)"]
-        Anim["3D Animation Engine<br/>(30-60 FPS RGB Generator)"]
+        Scan["Colour scan<br/>(code, track, decode, SfM, tree frame)"]
+        Anim["3D Animation Engine"]
     end
 
-    subgraph External["Hardware OR Local Simulator"]
-        WLED["Physical WLED Controller<br/>(~500 LEDs on LAN)"]
-        Sim["Python Simulator & Mock WLED<br/>(sim/)"]
+    subgraph External["Hardware or local mock"]
+        WLED["WLED controller<br/>(LED string on the tree)"]
+        Mock["sim/wled_mock.py"]
     end
 
     UI --> WledClient
     UI --> Anim
-    AR --> Recon
+    Cam --> Scan
+    IMU --> Scan
+    Scan -->|"RGB code frames"| WledClient
+    Scan --> Store
     NSD --> UI
-    UI --> Store
-    Codec --> WledClient
-    Codec --> Recon
-    Recon --> Store
+    Store --> Anim
     Anim --> WledClient
 
     WledClient <-->|"HTTP :80 + UDP DDP :4048"| WLED
-    WledClient <-->|"HTTP + UDP DDP (Local Testing)"| Sim
-    Sim -.->|"ScanSession JSON + Frames"| Recon
+    WledClient <-->|"HTTP + UDP DDP (local testing)"| Mock
 ```
 
 ---
@@ -45,29 +44,32 @@ flowchart LR
 ## Module Structure
 
 ### 1. `android/core` (Pure Kotlin / JVM Module)
-Zero Android framework dependencies (`android.*`). Compiles and runs directly on JDK 17 in seconds.
+No Android framework dependencies. Builds and tests on JDK 17 in seconds; also runs the desktop replay CLI.
 
 | Package | Responsibility |
 |---|---|
-| `com.x3dled.core.model` | Immutable data structures (`LedCloud`, `LedPoint`, `CameraPose`, `CameraIntrinsics`, `ScanSession`, `RgbBuffer`, `WledDevice`). |
-| `com.x3dled.core.wled` | `WledHttpClient` (JSON info/state), `DdpClient` (UDP DDP packetizer/sender), `WledTransport` interface for mocking. |
-| `com.x3dled.core.scan` | Sync latency calibrator, LED temporal codebook encoder/decoder, 2D blob detector, short-window tracker. |
-| `com.x3dled.core.recon` | Multi-view ray triangulation, RANSAC + Huber IRLS, bundle adjustment refinement, strand-continuity outlier filter & interpolation, tree-frame normalization. |
-| `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, 3D noise/color helpers, and built-in 3D animations. |
+| `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `Vec3`, `RgbBuffer`, WLED models. |
+| `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode), `DdpPacketizer`, `WledTransport` for tests. |
+| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve`, `ColorScanTreeFrame` (metres, z up, gap filling), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
+| `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, palettes, 3D noise and the built-in animations. |
+| `com.x3dled.core.cli` | `ColorScanMain` (replay recorded takes: `./gradlew :core:runColorScan`), WLED and animation smoke tests. |
 
 ### 2. `android/app` (Android Application Module)
-- **Target / Compile SDK**: API 35 (`Android 15`), **Min SDK**: API 26 (`Android 8.0`, broad ARCore compatibility).
-- **UI**: Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels.
-- **Camera & Pose**:
-  - `FramePoseSource` interface abstracts camera frames + 6-DoF poses + timestamps.
-  - `ArCoreFramePoseSource` (production): runs ARCore in shared-camera mode (the app opens the Camera2 device and capture session; ARCore owns the repeating request and auto-exposure) and pulls grayscale frames, `CameraIntrinsics`, world `Pose` and per-frame exposure/ISO. See DECISIONS.md 6.19.
-  - `ReplayFramePoseSource` (testing & debugging): replays a recorded or simulated `ScanSession` through the exact same ViewModel and UI pipeline!
-- **3D Viewer**: Lightweight interactive 3D point-cloud renderer in Compose `Canvas` (orthographic/perspective projection, touch-drag yaw/pitch rotation, depth-sorted glowing LED dots) — zero native OpenGL setup overhead and fully testable under Robolectric.
+- **Target / Compile SDK**: API 35, **Min SDK**: API 26.
+- **UI**: Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Tabs: Connect, Scan, Play, Trees.
+- **Scan (`com.x3dled.app.scan`)**:
+  - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop; saves the result as a tree profile; optionally writes the raw recording.
+  - `ScanCamera`: Camera2 session with manual exposure.
+  - `ScanGlPipeline`: OES camera texture → GLES 3.1 compute blob detection → blobs, plus the portrait preview.
+  - `ScanLedDriver`: sends the RGB code over DDP at 30 Hz (white aiming frames when idle).
+  - `ScanImuRecorder`: game rotation vector (gravity, coverage) and, when recording, raw IMU.
+  - `LiveColorScan`: feeds a `ColorScanSession` on a worker thread and runs the solve.
+- **Trees and playback**: `TreeProfileStore` (JSON profiles plus the demo tree), `PlaybackController` with `AnimationPlaybackService` (foreground service streaming DDP).
+- **3D Viewer**: `Tree3DPreviewCanvas`, a Compose `Canvas` point-cloud renderer (drag to orbit, zoom, reference floor), testable under Robolectric.
 
-### 3. `sim/` (Python Simulator, Mock WLED & Evaluation Suite)
-- **Synthetic Tree & Recording Simulator**: Models 3D trees, branch occlusion, handheld shake, ARCore drift, sync delays, rolling shutter, bloom, and reflections; outputs `ScanSession` bundles.
-- **Evaluation CLI**: Compares Kotlin `:core` reconstructed `LedCloud` against ground truth and produces error metrics and diagnostic 3D plots.
-- **Mock WLED Server**: Emulates a real WLED device over localhost HTTP + UDP DDP, with an optional live 3D visualizer.
+### 3. `sim/` (Python Reference and Test Tooling)
+- **`sim/colorscan`**: Python reference of the scan pipeline (colour model, tracker, decoder, SfM with SciPy bundle adjustment), synthetic takes, the raw-take reader (`take_io`) and a CLI that solves one or several recorded takes: `python -m sim.colorscan TAKE…`.
+- **Mock WLED Server** (`sim/wled_mock.py`): emulates a WLED device over HTTP + UDP DDP, with an optional live 3D viewer of a generated tree (`sim/tree_generator.py`).
 
 ---
 
@@ -80,9 +82,9 @@ Zero Android framework dependencies (`android.*`). Compiles and runs directly on
 ### Control & Capabilities (HTTP JSON API)
 - `GET http://<host>/json/info`
   - Reads `leds.count` (e.g., `500`), `name`, `ver`, `mac`, `udpport`.
-  - Validates LED count before starting scan or animation playback.
+  - The LED count sets the scan's code length and the animation frame size.
 - `POST http://<host>/json/state`
-  - Powers on strip (`{"on": true, "bri": 255}`), configures scan brightness (e.g., moderate brightness during scan to avoid camera bloom), and disables/restores live override (`{"lor": 0}`) cleanly when done.
+  - Enables live mode for DDP streaming and releases the live override (`{"lor": 0}`) when done.
 
 ### Real-Time Per-LED Streaming (UDP DDP — Port `4048`)
 Why **DDP (Distributed Display Protocol)** instead of WLED's older UDP `DRGB` (port `21324`) or HTTP JSON?
@@ -94,13 +96,13 @@ Why **DDP (Distributed Display Protocol)** instead of WLED's older UDP `DRGB` (p
     - **Packet 1**: offset `0`, length `1440`, `PUSH = 0` (LEDs `0..479`)
     - **Packet 2**: offset `1440`, length `60`, `PUSH = 1` (LEDs `480..499`, latches entire frame atomically on WLED)
 - **Performance**: 2 UDP packets/frame -> easily sustains **30–60 FPS** over Wi-Fi with minimal CPU and latency.
-- **Scan-Mode Frame Updates**: Using DDP during scanning as well ensures uniform low-latency (<15 ms LAN) pattern updates for all 500 LEDs simultaneously.
+- **Scan code frames**: the scan sends its RGB code over DDP too. A frame shows on all LEDs at once about 23–35 ms after it is sent; the decoder calibrates that latency itself.
 
 ---
 
 ## Core Data Models & Interchange Format
 
-To enable seamless offline replay and cross-language testing between `sim/` (Python) and `android/core` (Kotlin), both share a versioned JSON schema:
+Tree profiles store an `LedCloud`; scans can also keep their raw streams for desktop replay.
 
 ### `LedCloud` (Saved Tree Map)
 ```json
@@ -127,44 +129,19 @@ To enable seamless offline replay and cross-language testing between `sim/` (Pyt
 }
 ```
 
-### `ScanSession` (Simulator Output & On-Device Debug Recording)
-```json
-{
-  "schemaVersion": 1,
-  "ledCount": 500,
-  "intrinsics": {
-    "width": 640,
-    "height": 480,
-    "fx": 520.0,
-    "fy": 520.0,
-    "cx": 320.0,
-    "cy": 240.0
-  },
-  "codec": {
-    "type": "SPARSE_ECC_V1",
-    "slotDurationMs": 120,
-    "codeLength": 16,
-    "groupCount": 4
-  },
-  "wledEvents": [
-    { "sentTimestampMs": 1000.0, "slotIndex": 0, "phase": "CALIBRATION" }
-  ],
-  "frames": [
-    {
-      "frameIndex": 0,
-      "timestampMs": 1016.7,
-      "pose": {
-        "tx": 0.0, "ty": -2.1, "tz": 1.1,
-        "qx": 0.707, "qy": 0.0, "qz": 0.0, "qw": 0.707
-      },
-      "imagePath": "frames/00000.png",
-      "meanLuma": 18.4
-    }
-  ]
-}
-```
+`status` is `MEASURED` (placed by the scan), `INTERPOLATED` (placed along the strand between or past measured neighbours) or `UNSEEN`.
 
-Having a single `ScanSession` format means:
-1. `sim/` can generate synthetic sessions with full ground truth for automated benchmarking.
-2. The Kotlin `:core` pipeline ingests `ScanSession` directly in JVM unit tests and CLI benchmarks.
-3. Real scans recorded on an Android phone can be pulled via `adb pull` and replayed locally to debug tricky living-room captures.
+### Raw Scan Recording (take)
+With "Keep raw recording" on, a scan writes `files/scans/scan_<yyyyMMdd_HHmmss>/` on the phone:
+
+| File | Contents |
+|---|---|
+| `meta.json` | Schema `x3dled-take-v1`: `ColorScanSettings`, camera characteristics (stream size, sensor orientation, intrinsics, distortion, active array), WLED info/state/cfg, IMU sensors, blob field names, and a summary written at stop. |
+| `blobs.bin` | Every processed frame's blobs (13 floats each), little-endian (`TakeIo`). |
+| `wled.bin` | Send times and RGB bytes of every LED code step. |
+| `capture.csv` | Per frame: sensor timestamp, exposure, ISO, rolling-shutter skew, focus, AE/AF/AWB state, white-balance gains, intrinsics, crop. |
+| `imu.csv` | Gyroscope, accelerometer and game rotation vector. |
+| `events.csv` | Scan start and stop. |
+| `colorscan.json`, `colorscan_cloud.json` | Written after the solve: decode stats, SfM points and tree-frame alignment; the tree-frame `LedCloud`. |
+
+Pull a take with `adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -` and replay it with `./gradlew :core:runColorScan --args="<take> --tree-out cloud.json"` or `python -m sim.colorscan <take>`. Takes recorded by the earlier capture lab (`files/lab/lab_*`) use the same files and replay the same way.

@@ -1,0 +1,852 @@
+package com.x3dled.app.scan
+
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import com.x3dled.app.data.TreeProfile
+import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.wled.ConnectionState
+import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.colorscan.ColorScanSettings
+import com.x3dled.core.colorscan.TakeIo
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedStatus
+import java.io.BufferedWriter
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/** A point on the portrait preview (0..1 coordinates); [size] is a radius in sensor pixels. */
+data class ScanDot(val x: Float, val y: Float, val size: Float)
+
+/** A raw recording kept on the phone for desktop replay. */
+data class ScanTakeInfo(val name: String, val sizeBytes: Long, val durationSec: Double?)
+
+/** Outcome of the 3D solve after a scan, until it is saved or discarded. */
+data class ScanResult(
+    val cloud: LedCloud?,
+    val summary: String,
+    val identified: Int,
+    val ledCount: Int,
+    /** LEDs without a measured position (they are interpolated in [cloud]). */
+    val notPlaced: List<Int>,
+    val treeHeightM: Double?
+)
+
+data class ScanUiState(
+    val status: String = "Camera closed",
+    val error: String? = null,
+    val previewing: Boolean = false,
+    val scanning: Boolean = false,
+    val finishing: Boolean = false,
+    val solving: Boolean = false,
+    val elapsedSec: Double = 0.0,
+    val camFps: Double = 0.0,
+    val procFps: Double = 0.0,
+    val procMs: Float = 0f,
+    val blobs: Int = 0,
+    val ledSteps: Long = 0,
+    val ledMaxLateMs: Double = 0.0,
+    /** Connected WLED controller ("name · N LEDs"), or null: scanning needs one. */
+    val wledLabel: String? = null,
+    /** Live decode numbers while scanning. */
+    val live: LiveColorScan.Snapshot? = null,
+    /** Latest frame's identified LEDs. */
+    val identifiedDots: List<ScanDot> = emptyList(),
+    /** Where not-yet-captured LEDs should be. */
+    val hintDots: List<ScanDot> = emptyList(),
+    val result: ScanResult? = null,
+    val message: String? = null,
+    val keepRawRecording: Boolean = true,
+    val takes: List<ScanTakeInfo> = emptyList()
+)
+
+/**
+ * Runs the colour scan (DECISIONS.md 6.22-6.26): Camera2 -> [ScanGlPipeline] (blobs, preview),
+ * the WLED colour code from [ScanLedDriver], the game rotation vector from [ScanImuRecorder],
+ * all fed to a [LiveColorScan] that decodes while the user walks and solves 3D on stop. With
+ * [ScanUiState.keepRawRecording] the take's raw streams are also written under `files/scans`
+ * (blobs.bin, wled.bin, capture.csv, imu.csv, events.csv, meta.json) for desktop replay with
+ * `ColorScanMain`.
+ */
+class ScanController(
+    private val appContext: Context,
+    private val wledRepository: WledRepository,
+    private val treeProfileStore: TreeProfileStore,
+    private val settings: ColorScanSettings = ColorScanSettings()
+) {
+    /** Own scope so [release] still runs after the owning ViewModel's scope is cancelled. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val prefs = appContext.getSharedPreferences("scan", Context.MODE_PRIVATE)
+
+    private val _state =
+        MutableStateFlow(ScanUiState(keepRawRecording = prefs.getBoolean(KEY_KEEP_RAW, true)))
+    val state: StateFlow<ScanUiState> = _state.asStateFlow()
+
+    private val opMutex = Mutex()
+    private var pipeline: ScanGlPipeline? = null
+    private var camera: ScanCamera? = null
+    private var driver: ScanLedDriver? = null
+    private val imu = ScanImuRecorder(appContext)
+    private var statsJob: Job? = null
+
+    // Current scan.
+    @Volatile private var scanning = false
+
+    @Volatile private var live: LiveColorScan? = null
+    private var scanStartNs = 0L
+    private var takeDir: File? = null
+    private var writer: ExecutorService? = null
+    private var blobWriter: TakeIo.BlobWriter? = null
+    private var wledWriter: TakeIo.WledWriter? = null
+    private var captureOut: BufferedWriter? = null
+    private var eventsOut: BufferedWriter? = null
+    private var meta: JsonObject? = null
+
+    @Volatile private var captureCount = 0L
+
+    // Live stats from capture results.
+    @Volatile private var lastResultNs = 0L
+
+    @Volatile private var camFpsEma = 0.0
+
+    @Volatile private var firstResult: (() -> Unit)? = null
+    private var lastProcCount = 0L
+    private var lastStatsNs = 0L
+
+    private var pendingPreview: Triple<android.view.Surface, Int, Int>? = null
+
+    val takesDir: File get() = File(appContext.filesDir, "scans").apply { mkdirs() }
+
+    // ------------------------------------------------------------------ preview
+
+    fun startPreview() {
+        scope.launch {
+            opMutex.withLock {
+                if (_state.value.previewing) return@withLock
+                try {
+                    val p =
+                        pipeline
+                            ?: ScanGlPipeline(settings.streamWidth, settings.streamHeight).also {
+                                it.start()
+                                pipeline = it
+                            }
+                    p.blobThreshold = settings.blobThreshold
+                    pendingPreview?.let { (sf, pw, ph) -> p.setPreviewSurface(sf, pw, ph) }
+                    val cam = camera ?: newCamera().also { camera = it }
+                    cam.resultListener = { onCaptureResult(it) }
+                    p.sensorOrientation =
+                        cam.characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                    _state.update { it.copy(status = "Opening camera…", error = null) }
+                    val err = openCamera(cam, p)
+                    if (err != null) {
+                        _state.update { it.copy(status = "Camera error", error = err) }
+                        return@withLock
+                    }
+                    startLedDriver()
+                    _state.update { it.copy(previewing = true, status = "Ready") }
+                    startStats()
+                    refreshTakes()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "startPreview", t)
+                    _state.update { it.copy(status = "Error", error = t.message) }
+                }
+            }
+        }
+    }
+
+    /** The camera list is briefly empty while the camera service restarts (e.g. after a reinstall). */
+    private suspend fun newCamera(): ScanCamera {
+        val mgr = appContext.getSystemService(
+            Context.CAMERA_SERVICE
+        ) as android.hardware.camera2.CameraManager
+        repeat(20) {
+            if (mgr.cameraIdList.isNotEmpty()) return@repeat
+            _state.update { it.copy(status = "Waiting for camera service…") }
+            delay(500)
+        }
+        return ScanCamera(appContext)
+    }
+
+    private suspend fun openCamera(cam: ScanCamera, p: ScanGlPipeline): String? {
+        val done = CompletableDeferred<String?>()
+        // The first capture result also proves the session is running, in case the configure
+        // callback is late.
+        firstResult = { done.complete(null) }
+        cam.open(p.cameraSurface, settings) { done.complete(it) }
+        // done carries null for success, and withTimeoutOrNull's own null means timeout: map
+        // success to "" inside the timeout so the two can't be confused.
+        val res = (
+            withTimeoutOrNull(15_000) {
+                done.await() ?: ""
+            } ?: "Camera open timed out"
+            ).ifEmpty { null }
+        firstResult = null
+        return res
+    }
+
+    fun stopPreview() {
+        scope.launch {
+            if (scanning) stopScanInternal()
+            opMutex.withLock {
+                statsJob?.cancel()
+                camera?.close()
+                stopLedDriver()
+                _state.update { it.copy(previewing = false, status = "Camera closed") }
+            }
+        }
+    }
+
+    fun setPreviewSurface(surface: android.view.Surface?, w: Int, h: Int) {
+        pipeline?.setPreviewSurface(surface, w, h)
+        pendingPreview = if (surface != null) Triple(surface, w, h) else null
+    }
+
+    private fun connectedWled(): ConnectionState.Connected? =
+        (wledRepository.connectionState.value as? ConnectionState.Connected)?.takeIf {
+            !it.device.isDemo
+        }
+
+    private fun startLedDriver() {
+        val st = connectedWled()
+        if (st == null) {
+            _state.update { it.copy(wledLabel = null) }
+            return
+        }
+        if (driver == null) {
+            val client = wledRepository.currentClient()
+            scope.launch(Dispatchers.IO) { client?.enableLiveStream() }
+            driver =
+                ScanLedDriver(st.device.host, st.device.ddpPort, st.info.ledCount, settings).also {
+                    it.start()
+                }
+        }
+        _state.update { it.copy(wledLabel = "${st.info.name} · ${st.info.ledCount} LEDs") }
+    }
+
+    private suspend fun stopLedDriver() {
+        val d = driver ?: return
+        driver = null
+        d.stop()
+        withContext(Dispatchers.IO) { wledRepository.currentClient()?.releaseLiveOverride() }
+    }
+
+    fun setKeepRawRecording(keep: Boolean) {
+        prefs.edit().putBoolean(KEY_KEEP_RAW, keep).apply()
+        _state.update { it.copy(keepRawRecording = keep) }
+    }
+
+    // ------------------------------------------------------------------ scanning
+
+    fun startScan() {
+        scope.launch {
+            opMutex.withLock {
+                if (scanning || !_state.value.previewing) return@withLock
+                try {
+                    startScanInternal()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "startScan", t)
+                    _state.update { it.copy(error = "Start failed: ${t.message}") }
+                }
+            }
+        }
+    }
+
+    private suspend fun startScanInternal() {
+        val p = pipeline ?: return
+        val cam = camera ?: return
+        val d = driver
+        val st = connectedWled()
+        if (d == null || st == null) {
+            _state.update { it.copy(error = "Connect to the tree's WLED controller first.") }
+            return
+        }
+        val ledCount = st.info.ledCount
+        scanStartNs = SystemClock.elapsedRealtimeNanos()
+        captureCount = 0
+        val sc =
+            LiveColorScan(ledCount, cam.characteristics, p.width, p.height, settings.fps.toDouble())
+        live = sc
+        val keepRaw = _state.value.keepRawRecording
+        val dir =
+            if (keepRaw) {
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                File(takesDir, "scan_$stamp").apply { mkdirs() }
+            } else {
+                null
+            }
+        takeDir = dir
+        if (dir != null) {
+            writer = Executors.newSingleThreadExecutor { Thread(it, "ScanWriter") }
+            eventsOut =
+                File(dir, "events.csv").bufferedWriter().also { it.write("tNs,type,detail\n") }
+            captureOut =
+                File(dir, "capture.csv").bufferedWriter().also {
+                    it.write(
+                        "tNs,frameNumber,exposureNs,iso,frameDurationNs,rollingShutterSkewNs,focusDiopters," +
+                            "oisMode,aeMode,aeState,afState,awbState,evComp,gainR,gainGe,gainGo,gainB," +
+                            "fx,fy,cx,cy,skew,cropX,cropY,cropW,cropH\n"
+                    )
+                }
+            blobWriter = TakeIo.BlobWriter(File(dir, "blobs.bin"), p.width, p.height)
+            wledWriter = TakeIo.WledWriter(File(dir, "wled.bin"), ledCount)
+            meta = buildMeta(dir.name, cam, st, fetchWledJson())
+            writeMeta(dir, meta!!)
+        }
+        p.blobSink = { fb ->
+            sc.onFrame(fb)
+            submit {
+                blobWriter?.write(
+                    fb.timestampNs,
+                    fb.frameSeq,
+                    fb.nWritten,
+                    fb.nDetected,
+                    fb.procMs,
+                    fb.blobs
+                )
+            }
+        }
+        imu.grvListener = sc::onGameRotationVector
+        imu.start(dir?.let { File(it, "imu.csv") })
+        scanning = true
+        d.stepListener = sc::onStepSent
+        d.startCode(wledWriter)
+        event("scan", "start ${dir?.name ?: "(not recorded)"}")
+        _state.update {
+            it.copy(
+                scanning = true,
+                status = "Scanning",
+                message = null,
+                error = null,
+                result = null
+            )
+        }
+    }
+
+    fun stopScan() {
+        scope.launch { stopScanInternal() }
+    }
+
+    /** Runs [task] on the writer thread; drops it once the take is closing. */
+    private fun submit(task: () -> Unit) {
+        try {
+            writer?.execute { runCatching(task).onFailure { Log.w(TAG, "write failed", it) } }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        }
+    }
+
+    private suspend fun stopScanInternal() {
+        opMutex.withLock {
+            if (!scanning) return@withLock
+            scanning = false
+            _state.update { it.copy(finishing = true, status = "Finishing…") }
+            val d = driver
+            d?.stopCode()
+            d?.stepListener = null
+            event("scan", "stop")
+            val p = pipeline
+            p?.detachSink()
+            val sc = live
+            live = null
+            if (sc != null) withContext(Dispatchers.Default) { sc.finish() }
+            val imuCounts = imu.stop()
+            imu.grvListener = null
+            val w = writer
+            writer = null
+            w?.execute {
+                runCatching { blobWriter?.close() }
+                runCatching { captureOut?.close() }
+                runCatching { wledWriter?.close() }
+            }
+            w?.shutdown()
+            withContext(Dispatchers.IO) { w?.awaitTermination(10, TimeUnit.SECONDS) }
+            blobWriter = null
+            captureOut = null
+            wledWriter = null
+            val durationSec = (SystemClock.elapsedRealtimeNanos() - scanStartNs) / 1e9
+            synchronized(this) {
+                runCatching { eventsOut?.close() }
+                eventsOut = null
+            }
+            val dir = takeDir
+            val m = meta
+            if (dir != null && m != null) {
+                val summary =
+                    buildJsonObject {
+                        put("durationSec", durationSec)
+                        put("captureResults", captureCount)
+                        put("processedFrames", p?.processedFrames ?: 0)
+                        put("ledSteps", d?.sentSteps ?: 0)
+                        put("ledMaxLateMs", d?.maxLateMs ?: 0.0)
+                        put("ledError", d?.error ?: "")
+                        put("cameraError", camera?.error ?: "")
+                        put("pipelineError", p?.error ?: "")
+                        put(
+                            "imuSamples",
+                            buildJsonObject {
+                                imuCounts.forEach { (k, v) -> put(k, v) }
+                            }
+                        )
+                    }
+                writeMeta(dir, JsonObject(m + ("summary" to summary)))
+            }
+            meta = null
+            _state.update { it.copy(scanning = false, finishing = false, status = "Ready") }
+            refreshTakes()
+            if (sc != null) solve(sc, dir)
+        }
+    }
+
+    /**
+     * Runs the 3D solve of a finished scan. With a raw recording, writes colorscan.json (decode
+     * stats, SfM-frame points, tree alignment) and colorscan_cloud.json (tree-frame LedCloud)
+     * next to it.
+     */
+    private fun solve(sc: LiveColorScan, dir: File?) {
+        scope.launch {
+            _state.update { it.copy(solving = true, result = null, message = null) }
+            val result =
+                try {
+                    val stats = sc.stats()
+                    val solved = sc.solve()
+                    val r = solved.result
+                    val al = solved.alignment
+                    val cloud = solved.cloud
+                    if (dir != null) {
+                        val extra =
+                            buildJsonObject {
+                                put("take", dir.name)
+                                put(
+                                    "decode",
+                                    buildJsonObject {
+                                        stats.forEach { (k, v) ->
+                                            when (v) {
+                                                is Number -> put(k, v)
+                                                is Boolean -> put(k, v)
+                                                else -> put(k, v.toString())
+                                            }
+                                        }
+                                    }
+                                )
+                                if (al != null) {
+                                    put(
+                                        "treeFrame",
+                                        buildJsonObject {
+                                            put(
+                                                "up",
+                                                buildJsonArray {
+                                                    al.up.forEach { add(JsonPrimitive(it)) }
+                                                }
+                                            )
+                                            put("upMethod", al.upMethod)
+                                            put("scaleMetresPerUnit", al.scale)
+                                            put("scaleMethod", al.scaleMethod)
+                                        }
+                                    )
+                                }
+                            }
+                        File(
+                            dir,
+                            "colorscan.json"
+                        ).writeText(
+                            prettyJson.encodeToString(JsonObject.serializer(), r.toJson(extra))
+                        )
+                        if (cloud != null) {
+                            File(
+                                dir,
+                                "colorscan_cloud.json"
+                            ).writeText(
+                                LedCloud.jsonFormat.encodeToString(LedCloud.serializer(), cloud)
+                            )
+                        }
+                    }
+                    val ledCount = stats["ledCount"] as Int
+                    val height =
+                        cloud?.leds?.filter {
+                            it.status == LedStatus.MEASURED
+                        }?.map { it.z }?.sorted()?.let { zs ->
+                            if (zs.isEmpty()) {
+                                null
+                            } else {
+                                zs[
+                                    (zs.size * 0.99).toInt().coerceAtMost(
+                                        zs.size - 1
+                                    )
+                                ]
+                            }
+                        }
+                    ScanResult(
+                        cloud = cloud,
+                        summary = r.summary(),
+                        identified = stats["identifiedLeds"] as Int,
+                        ledCount = ledCount,
+                        notPlaced = (0 until ledCount).filter { it !in r.points },
+                        treeHeightM = height
+                    )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "solve", t)
+                    ScanResult(null, "3D solve failed: ${t.message}", 0, 0, emptyList(), null)
+                }
+            _state.update { it.copy(solving = false, result = result) }
+            refreshTakes()
+        }
+    }
+
+    /** Saves the solved tree as a new profile and makes it the active tree. */
+    fun saveResult(name: String): TreeProfile? {
+        val cloud = _state.value.result?.cloud ?: return null
+        val profile = treeProfileStore.saveProfile(name, cloud)
+        _state.update {
+            it.copy(
+                result = null,
+                message = "Saved \"${profile.name}\" (${cloud.measuredCount} measured, ${cloud.interpolatedCount} interpolated)"
+            )
+        }
+        return profile
+    }
+
+    fun discardResult() {
+        _state.update { it.copy(result = null) }
+    }
+
+    private fun event(type: String, detail: String) {
+        val t = SystemClock.elapsedRealtimeNanos()
+        Log.i(TAG, "event $type: $detail")
+        synchronized(this) {
+            eventsOut?.let {
+                runCatching {
+                    it.write("$t,$type,\"${detail.replace("\"", "'")}\"\n")
+                    it.flush()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ capture results
+
+    private fun onCaptureResult(r: TotalCaptureResult) {
+        firstResult?.invoke()
+        val ts = r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        if (lastResultNs > 0 && ts > lastResultNs) {
+            val inst = 1e9 / (ts - lastResultNs)
+            camFpsEma = if (camFpsEma == 0.0) inst else 0.95 * camFpsEma + 0.05 * inst
+        }
+        lastResultNs = ts
+        live?.onCaptureResult(r)
+        if (!scanning || captureOut == null) return
+        captureCount++
+        val line = captureLine(r, ts)
+        submit { captureOut?.write(line) }
+    }
+
+    private fun captureLine(r: TotalCaptureResult, ts: Long): String {
+        val gains = r.get(CaptureResult.COLOR_CORRECTION_GAINS)
+        val intr = r.get(CaptureResult.LENS_INTRINSIC_CALIBRATION)
+        val crop = r.get(CaptureResult.SCALER_CROP_REGION)
+        fun f(x: Any?) = x?.toString() ?: ""
+        return listOf(
+            ts, r.frameNumber,
+            f(
+                r.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            ),
+            f(r.get(CaptureResult.SENSOR_SENSITIVITY)),
+            f(
+                r.get(CaptureResult.SENSOR_FRAME_DURATION)
+            ),
+            f(r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW)),
+            f(
+                r.get(CaptureResult.LENS_FOCUS_DISTANCE)
+            ),
+            f(r.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)),
+            f(r.get(CaptureResult.CONTROL_AE_MODE)), f(r.get(CaptureResult.CONTROL_AE_STATE)),
+            f(r.get(CaptureResult.CONTROL_AF_STATE)), f(r.get(CaptureResult.CONTROL_AWB_STATE)),
+            f(r.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)),
+            f(gains?.red), f(gains?.greenEven), f(gains?.greenOdd), f(gains?.blue),
+            f(
+                intr?.getOrNull(0)
+            ),
+            f(
+                intr?.getOrNull(1)
+            ),
+            f(intr?.getOrNull(2)), f(intr?.getOrNull(3)), f(intr?.getOrNull(4)),
+            f(crop?.left), f(crop?.top), f(crop?.width()), f(crop?.height())
+        ).joinToString(",") + "\n"
+    }
+
+    // ------------------------------------------------------------------ stats
+
+    private fun startStats() {
+        statsJob?.cancel()
+        statsJob =
+            scope.launch {
+                while (isActive) {
+                    val p = pipeline
+                    val now = SystemClock.elapsedRealtimeNanos()
+                    val procCount = p?.processedFrames ?: 0L
+                    val procFps = if (lastStatsNs >
+                        0
+                    ) {
+                        (procCount - lastProcCount) * 1e9 / (now - lastStatsNs)
+                    } else {
+                        0.0
+                    }
+                    lastProcCount = procCount
+                    lastStatsNs = now
+                    val snap = live?.snapshot
+                    val identified = ArrayList<ScanDot>()
+                    val hints = ArrayList<ScanDot>()
+                    if (snap != null && p != null) {
+                        for (k in 0 until snap.identifiedUv.size / 2) {
+                            identified.add(
+                                toPortrait(
+                                    p,
+                                    snap.identifiedUv[2 * k],
+                                    snap.identifiedUv[
+                                        2 *
+                                            k +
+                                            1
+                                    ],
+                                    4f
+                                )
+                            )
+                        }
+                        for (k in 0 until snap.hints.size / 3) {
+                            val u = snap.hints[3 * k]
+                            val v = snap.hints[3 * k + 1]
+                            if (u < 0 || v < 0 || u > p.width || v > p.height) continue
+                            hints.add(toPortrait(p, u, v, snap.hints[3 * k + 2]))
+                        }
+                    }
+                    val d = driver
+                    val err = p?.error ?: camera?.error ?: d?.error
+                    _state.update {
+                        it.copy(
+                            elapsedSec = if (scanning) (now - scanStartNs) / 1e9 else 0.0,
+                            camFps = camFpsEma,
+                            procFps = procFps,
+                            procMs = p?.lastProcMs ?: 0f,
+                            blobs = p?.latest?.nWritten ?: 0,
+                            ledSteps = d?.sentSteps ?: 0,
+                            ledMaxLateMs = d?.maxLateMs ?: 0.0,
+                            live = snap,
+                            identifiedDots = identified,
+                            hintDots = hints,
+                            error = it.error ?: err ?: snap?.error
+                        )
+                    }
+                    delay(200)
+                }
+            }
+    }
+
+    /** Sensor pixel -> portrait preview coordinates (the preview is the sensor image rotated). */
+    private fun toPortrait(p: ScanGlPipeline, u: Float, v: Float, size: Float): ScanDot {
+        val rot270 = p.sensorOrientation == 270
+        return ScanDot(
+            x = if (rot270) v / p.height else 1f - v / p.height,
+            y = if (rot270) 1f - u / p.width else u / p.width,
+            size = size
+        )
+    }
+
+    // ------------------------------------------------------------------ files
+
+    fun refreshTakes() {
+        scope.launch(Dispatchers.IO) {
+            val list =
+                takesDir.listFiles()?.filter {
+                    it.isDirectory
+                }?.sortedByDescending { it.name }?.map { dir ->
+                    val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    val dur =
+                        runCatching {
+                            val j = Json.parseToJsonElement(
+                                File(dir, "meta.json").readText()
+                            ).jsonObject
+                            (
+                                j["summary"]?.jsonObject?.get(
+                                    "durationSec"
+                                ) as? JsonPrimitive
+                                )?.content?.toDouble()
+                        }.getOrNull()
+                    ScanTakeInfo(dir.name, size, dur)
+                }.orEmpty()
+            _state.update { it.copy(takes = list) }
+        }
+    }
+
+    fun deleteTake(name: String) {
+        scope.launch(Dispatchers.IO) {
+            if (scanning && takeDir?.name == name) return@launch
+            File(takesDir, name).deleteRecursively()
+            refreshTakes()
+        }
+    }
+
+    private suspend fun fetchWledJson(): Map<String, JsonElement> {
+        val client = wledRepository.currentClient() ?: return emptyMap()
+        val out = LinkedHashMap<String, JsonElement>()
+        for ((key, path) in listOf(
+            "info" to "/json/info",
+            "state" to "/json/state",
+            "cfg" to "/json/cfg"
+        )) {
+            val raw =
+                withContext(Dispatchers.IO) { client.fetchRawJson(path) }.getOrNull() ?: continue
+            out[key] = runCatching { Json.parseToJsonElement(raw) }.getOrElse { JsonPrimitive(raw) }
+        }
+        return out
+    }
+
+    private fun buildMeta(
+        name: String,
+        cam: ScanCamera,
+        st: ConnectionState.Connected,
+        wledJson: Map<String, JsonElement>
+    ): JsonObject {
+        val ch = cam.characteristics
+        val intr = ch.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
+        val active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val pixel = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        return buildJsonObject {
+            put("schema", "x3dled-take-v1")
+            put("name", name)
+            put("startElapsedNs", scanStartNs)
+            put("startWallMs", System.currentTimeMillis())
+            put(
+                "device",
+                buildJsonObject {
+                    put("manufacturer", Build.MANUFACTURER)
+                    put("model", Build.MODEL)
+                    put("sdk", Build.VERSION.SDK_INT)
+                }
+            )
+            put("settings", Json.encodeToJsonElement(ColorScanSettings.serializer(), settings))
+            put(
+                "camera",
+                buildJsonObject {
+                    put("id", cam.cameraId)
+                    put("streamWidth", settings.streamWidth)
+                    put("streamHeight", settings.streamHeight)
+                    put("fps", settings.fps)
+                    put("sensorOrientation", ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: -1)
+                    put(
+                        "timestampSource",
+                        ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ?: -1
+                    )
+                    put(
+                        "activeArray",
+                        "${active?.left},${active?.top},${active?.width()},${active?.height()}"
+                    )
+                    put("pixelArray", "${pixel?.width}x${pixel?.height}")
+                    put(
+                        "intrinsicCalibration",
+                        buildJsonArray {
+                            intr?.forEach { add(JsonPrimitive(it)) }
+                        }
+                    )
+                    put(
+                        "distortion",
+                        buildJsonArray {
+                            if (Build.VERSION.SDK_INT >= 28) {
+                                ch.get(CameraCharacteristics.LENS_DISTORTION)?.forEach {
+                                    add(JsonPrimitive(it))
+                                }
+                            }
+                        }
+                    )
+                }
+            )
+            put(
+                "wled",
+                buildJsonObject {
+                    put("host", st.device.host)
+                    put("ddpPort", st.device.ddpPort)
+                    put("ledCount", st.info.ledCount)
+                    wledJson.forEach { (k, v) -> put(k, v) }
+                }
+            )
+            put("imu", buildJsonObject { imu.describe().forEach { (k, v) -> put(k, v) } })
+            put(
+                "files",
+                buildJsonObject {
+                    put("blobs", "blobs.bin (TakeIo)")
+                    put(
+                        "blobFields",
+                        buildJsonArray {
+                            TakeIo.BLOB_FIELDS.forEach { add(JsonPrimitive(it)) }
+                        }
+                    )
+                    put("wled", "wled.bin (TakeIo)")
+                    put("capture", "capture.csv")
+                    put("imu", "imu.csv")
+                    put("events", "events.csv")
+                    put(
+                        "colorscan",
+                        "colorscan.json (decode stats + 3D solve), colorscan_cloud.json (tree map)"
+                    )
+                }
+            )
+        }
+    }
+
+    private fun writeMeta(dir: File, obj: JsonObject) {
+        File(dir, "meta.json").writeText(prettyJson.encodeToString(JsonObject.serializer(), obj))
+    }
+
+    fun release() {
+        scope.launch {
+            if (scanning) stopScanInternal()
+            opMutex.withLock {
+                statsJob?.cancel()
+                stopLedDriver()
+                camera?.release()
+                camera = null
+                pipeline?.release()
+                pipeline = null
+                _state.update { it.copy(previewing = false, status = "Camera closed") }
+            }
+            scope.cancel()
+        }
+    }
+
+    private companion object {
+        const val TAG = "ScanController"
+        const val KEY_KEEP_RAW = "keepRawRecording"
+        val prettyJson = Json { prettyPrint = true }
+    }
+}

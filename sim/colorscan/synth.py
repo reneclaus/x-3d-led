@@ -1,7 +1,7 @@
 """Synthetic colour-scan takes for tests: a generated tree, a camera walking an arc around it,
 always-on random RGB symbols, pinhole projection, occlusion, colour noise and dropped detections.
 
-The output is a ``Take`` like a real capture-lab take (sensor timestamps, exposure, 1080p
+The output is a ``Take`` like a recorded scan take (sensor timestamps, exposure, 1080p
 intrinsics, send times, symbols, per-frame blobs ``u, v, r, g, b``), so the whole pipeline runs
 on it unchanged.
 """
@@ -91,5 +91,5 @@ def synth_take(cfg: SynthConfig | None = None) -> tuple[Take, np.ndarray]:
         name='synthetic', meta={'camera': {'highSpeed': False, 'fps': cfg.fps}},
         frame_t_ns=frame_t, frame_exposure_ns=np.full(n_frames, cfg.exposure_ms * 1e6),
         frame_K=np.repeat(K[None], n_frames, axis=0), dist=np.zeros(5), skew_ns=0.0,
-        high_speed=False, blobs=blobs, send_ns=send, symbols=symbols, source='synthetic')
+        blobs=blobs, send_ns=send, symbols=symbols, source='synthetic')
     return take, P

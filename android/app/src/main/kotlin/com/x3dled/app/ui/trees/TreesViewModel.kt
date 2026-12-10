@@ -32,7 +32,7 @@ data class TreesUiState(
 
 /**
  * ViewModel managing saved tree profiles, demo tree selection, 3D/linear strip inspection,
- * physical WLED status LED verification, rescan-merge initiation, rename, delete, and JSON export.
+ * physical WLED status LED verification, rename, delete, and JSON export.
  */
 class TreesViewModel(
     private val store: TreeProfileStore,
@@ -94,11 +94,6 @@ class TreesViewModel(
         if (showingStatusState.value) {
             startShowingStatusOnTree()
         }
-    }
-
-    fun requestRescanMerge(id: String) {
-        stopShowingStatusOnTree()
-        store.requestMergeForProfile(id)
     }
 
     fun toggleShowStatusOnTree() {

@@ -16,8 +16,8 @@ dependencies {
 
     testImplementation(platform(libs.junit5.bom))
     testImplementation(libs.junit5.jupiter)
-    // RescanGuidanceTest and AnimationEngineTest use JUnit 4 annotations; without the vintage
-    // engine the JUnit Platform silently skips them.
+    // AnimationEngineTest and ColorCodePatternTest use JUnit 4 annotations; without the
+    // vintage engine the JUnit Platform silently skips them.
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit5.vintage)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -32,12 +32,6 @@ tasks.register<JavaExec>("runWledSmoke") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.x3dled.core.cli.WledSmokeMain")
-}
-
-tasks.register<JavaExec>("runReconstruct") {
-    group = "application"
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.ReconstructMain")
 }
 
 tasks.register<JavaExec>("runAnimSmoke") {

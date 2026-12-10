@@ -368,3 +368,23 @@ This document records architectural and minor design decisions made during imple
   - Offline, ray spread from the IMU predicts reconstruction quality: under 3° LEDs were not placed, and 3–10° covers the 3–6 cm errors.
   - On these two walks the new rule flags about the same LEDs as the time rule (11 and 28 against 9 and 25, catching the same unplaced LEDs), because the user kept walking. It matters when someone lingers in one place.
 - **Not changed**: the decode itself. Long tracks with a single accepted window carry most of the wrong labels, but the rate of 3D-inconsistent views does not depend on a track's accepted/scored ratio, so there is no cheap decode-side filter. The remaining misses need views (coverage guidance), or a geometry-guided second decode that projects each missing LED's interpolated position into the frames and scores the blobs found there against its code.
+
+### 6.26 Colour Scan Replaces the ARCore Scan; Lab Tab Removed (2026-12-10)
+- **Third live scan**: `lab_20261210_105600_colorscan`, pulled next to the first two. 597/600 identified, 834/837 keyframes registered, 597 LEDs placed (3 strand-assisted; 336, 508 and 509 not placed). Against the two-take reference (6.25), which it is not part of: 0.10 cm median, worst 3.4 cm (LED 320). Desktop replay matches the phone's own solve (0.01 cm median).
+- **Switch-over**: after three scans the colour scan is the app's only scan mode.
+  - The Scan tab is the former Lab live scan without presets. Settings are fixed in `ColorScanSettings` (1080p60, 1 ms, ISO 400, 30 Hz code, level 110, green gain 0.55).
+  - The flow is Start, walk, Stop, solve on the phone, then name and save the tree or discard it. Without a WLED connection, Start is disabled and the screen links to the Connect tab.
+  - Live feedback is unchanged: white dots for identified LEDs, yellow rings for LEDs that still need views, and counts with a slow-down warning. Camera and LED timing numbers are behind "Show camera details".
+  - **Keep raw recording** (on by default, remembered) writes the take to `files/scans/scan_<stamp>/` in the format the Lab used (`TakeIo`, meta schema `x3dled-take-v1`), so takes still replay with `:core:runColorScan` and `sim.colorscan`. With it off, nothing is written to disk.
+- **Removed**:
+  - ARCore: the dependency, manifest entry, ProGuard rules and the instrumented tests.
+  - The ARCore scan pipeline: `core/scan` (codec, sync calibration, tracker), `core/recon` (triangulator, bundle adjuster, guided matcher, cloud merger, strand prior), the `ScanSession` and camera models, `ReconstructMain`, the old Scan screen and orchestrator, and `GlBlobExtractor`.
+  - The Lab tab: presets, the exposure sweep, the video encoder, distance marks, and the binary and timing patterns.
+  - The simulator for the old pipeline: `camera_sim`, `codec`, `faults`, `evaluate`, `run_benchmarks`. Also the offline video re-detection in `sim/colorscan`, because scans no longer record video.
+  - Room planes in `LedCloud`. Profiles saved with them still load, because unknown keys are ignored; the 3D preview draws a plain reference floor.
+- **Kept or moved**:
+  - `TreeNormalizer` moved to `core/model`.
+  - Gap filling, which `StrandPriorProcessor` used to do, is now `ColorScanTreeFrame.fillGaps`. Gaps of up to 8 LEDs get Catmull-Rom, longer ones are linear, and up to 16 steps are extrapolated past either end; anything beyond is `UNSEEN`.
+  - `LabRecordIo` became `TakeIo`, `LabTakeReplay` became `TakeReplay`, `LabPatternGenerator` became `ColorCodePattern`, and `sim/lab_read.py` became `sim/colorscan/take_io.py`.
+- **Dropped for now**: "Rescan Missing" on the Trees tab. Its `CloudMerger` merged ARCore point clouds. The colour-scan equivalent is a joint solve with the earlier take's keyframes (two takes together placed 598/600, 6.25), which needs the keyframes stored with the profile.
+- **Phone data**: earlier ARCore recordings (`files/recordings`) and Lab takes (`files/lab`) are left on the phone; the app no longer lists them.

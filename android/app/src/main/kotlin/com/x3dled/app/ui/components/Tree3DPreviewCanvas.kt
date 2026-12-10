@@ -38,9 +38,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
-import com.x3dled.core.model.RoomPlane
-import com.x3dled.core.model.SurfaceKind
-import com.x3dled.core.model.Vec3
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -60,8 +57,8 @@ private data class ProjectedLed(
 
 /**
  * Interactive depth-sorted 3D point cloud viewer built on Compose [Canvas].
- * Supports touch drag-to-orbit (`azimuth`, `elevation`), zoom controls, toggleable room
- * floor/wall framing (`cloud.roomPlanes` + subtle default floor grid), high-contrast status colors,
+ * Supports touch drag-to-orbit (`azimuth`, `elevation`), zoom controls, a toggleable reference
+ * floor (square + grid at z = 0), high-contrast status colors,
  * and live per-LED RGB animation colors.
  */
 @Composable
@@ -123,28 +120,8 @@ fun Tree3DPreviewCanvas(
 
             // 1. Draw floor and wall reference framing behind the LEDs
             if (showRoom) {
-                val hasFloor = cloud.roomPlanes.any { it.kind == SurfaceKind.FLOOR }
-                val planesToDraw =
-                    if (hasFloor) {
-                        cloud.roomPlanes
-                    } else {
-                        listOf(DEFAULT_FLOOR_PLANE) + cloud.roomPlanes
-                    }
-
-                // Draw floor planes before walls so walls cleanly border the floor
-                val sortedPlanes = planesToDraw.sortedBy {
-                    if (it.kind ==
-                        SurfaceKind.FLOOR
-                    ) {
-                        0
-                    } else {
-                        1
-                    }
-                }
-                for (plane in sortedPlanes) {
-                    val projectedVerts =
-                        plane.polygon.mapNotNull { v -> projectPoint(v.x, v.y, v.z) }
-                    if (projectedVerts.size < 3) continue
+                val projectedVerts = FLOOR_CORNERS.mapNotNull { (x, y) -> projectPoint(x, y, 0.0) }
+                if (projectedVerts.size == FLOOR_CORNERS.size) {
                     val path =
                         Path().apply {
                             moveTo(projectedVerts[0].first, projectedVerts[0].second)
@@ -153,18 +130,16 @@ fun Tree3DPreviewCanvas(
                             }
                             close()
                         }
-                    val fillColor =
-                        when (plane.kind) {
-                            SurfaceKind.FLOOR -> Color(0xFF1E293B).copy(alpha = 0.45f)
-                            SurfaceKind.WALL -> Color(0xFF38BDF8).copy(alpha = 0.11f)
-                        }
-                    val strokeColor =
-                        when (plane.kind) {
-                            SurfaceKind.FLOOR -> Color(0xFF64748B).copy(alpha = 0.55f)
-                            SurfaceKind.WALL -> Color(0xFF38BDF8).copy(alpha = 0.42f)
-                        }
-                    drawPath(path = path, color = fillColor, style = Fill)
-                    drawPath(path = path, color = strokeColor, style = Stroke(width = 1.6f))
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF1E293B).copy(alpha = 0.45f),
+                        style = Fill
+                    )
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF64748B).copy(alpha = 0.55f),
+                        style = Stroke(width = 1.6f)
+                    )
                 }
 
                 // Subtle reference floor grid lines at z = 0
@@ -312,14 +287,5 @@ fun Tree3DPreviewCanvas(
     }
 }
 
-private val DEFAULT_FLOOR_PLANE =
-    RoomPlane(
-        kind = SurfaceKind.FLOOR,
-        polygon =
-        listOf(
-            Vec3(-1.0, -1.0, 0.0),
-            Vec3(1.0, -1.0, 0.0),
-            Vec3(1.0, 1.0, 0.0),
-            Vec3(-1.0, 1.0, 0.0)
-        )
-    )
+/** 2 m x 2 m reference floor square at z = 0 under the tree. */
+private val FLOOR_CORNERS = listOf(-1.0 to -1.0, 1.0 to -1.0, 1.0 to 1.0, -1.0 to 1.0)
