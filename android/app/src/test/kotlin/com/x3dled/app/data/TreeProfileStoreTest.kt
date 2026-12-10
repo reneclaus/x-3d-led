@@ -2,12 +2,14 @@ package com.x3dled.app.data
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,4 +60,63 @@ class TreeProfileStoreTest {
         assertTrue(reloaded.delete(saved.id))
         assertEquals(TreeProfileStore.DEMO_TREE_ID, reloaded.activeProfile.value.id)
     }
+
+    @Test
+    fun keepsScanKeyframesForRescan() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val cloud =
+            LedCloud(
+                treeId = "temp",
+                ledCount = 2,
+                leds =
+                listOf(
+                    LedPoint(0, 0.1, 0.0, 0.1, status = LedStatus.MEASURED),
+                    LedPoint(1, 0.0, 0.1, 0.5, status = LedStatus.INTERPOLATED)
+                )
+            )
+        val plain = store.saveProfile("No views", cloud)
+        assertFalse(store.hasScanData(plain.id))
+        store.requestRescan(plain.id)
+        assertNull(store.rescanTarget.value)
+
+        val kfs = keyframes(takes = 1, needViews = setOf(1))
+        val saved = store.saveProfile("Porch Fir", cloud, kfs)
+        assertEquals(1, saved.scanCount)
+        assertTrue(store.hasScanData(saved.id))
+        assertEquals(setOf(1), store.loadKeyframes(saved.id)!!.needViews)
+        store.requestRescan(saved.id)
+        assertEquals(saved.id, store.rescanTarget.value)
+
+        val rescanned = cloud.copy(leds = cloud.leds.map { it.copy(status = LedStatus.MEASURED) })
+        val updated = store.updateFromRescan(
+            saved.id,
+            rescanned,
+            keyframes(takes = 2, needViews = emptySet())
+        )!!
+        assertEquals("Porch Fir", updated.name)
+        assertEquals(2, updated.scanCount)
+        assertEquals(2, updated.cloud.measuredCount)
+        assertEquals(2, TreeProfileStore(ctx).loadKeyframes(saved.id)!!.takes)
+
+        assertTrue(store.delete(saved.id))
+        assertFalse(store.hasScanData(saved.id))
+        assertNull(store.rescanTarget.value)
+    }
+
+    private fun keyframes(takes: Int, needViews: Set<Int>) = ScanKeyframes(
+        ledCount = 2,
+        fxPixels = 1400.0,
+        sensorOrientation = 90,
+        takes = takes,
+        keyframes = listOf(
+            ScanKeyframes.Keyframe(
+                0L,
+                intArrayOf(0, 1),
+                doubleArrayOf(0.1, 0.2, -0.1, 0.0),
+                null
+            )
+        ),
+        needViews = needViews
+    )
 }

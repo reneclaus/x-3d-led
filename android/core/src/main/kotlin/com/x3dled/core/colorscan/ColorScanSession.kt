@@ -31,6 +31,11 @@ class ColorScanSession(
          * below 3 degrees were not placed, below 10 degrees placed up to 6 cm off.
          */
         val captureSpreadDeg: Double = 12.0,
+        /**
+         * LEDs that already have enough views from earlier scans of this tree (a rescan): they
+         * count as captured from the start, so the coverage guidance points at the rest.
+         */
+        val priorCaptured: Set<Int> = emptySet(),
         /** Keep [identLog] (desktop diagnosis). */
         val logIdentifications: Boolean = false
     )
@@ -190,6 +195,7 @@ class ColorScanSession(
     /** [UNSEEN], [WEAK] (identified, too few views yet) or [CAPTURED]. */
     fun coverage(led: Int): Int =
         when {
+            led in config.priorCaptured -> CAPTURED
             ledKeyframes[led] == 0 && identifiedWindows[led] == 0 -> UNSEEN
             ledKeyframes[led] >= config.captureKeyframes &&
                 (

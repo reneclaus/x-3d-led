@@ -32,6 +32,10 @@ class ScanViewModel(
 
     fun saveResult(name: String): TreeProfile? = controller.saveResult(name)
 
+    fun updateRescannedTree(): TreeProfile? = controller.updateRescannedTree()
+
+    fun cancelRescan() = controller.cancelRescan()
+
     fun discardResult() = controller.discardResult()
 
     fun setKeepRawRecording(keep: Boolean) = controller.setKeepRawRecording(keep)

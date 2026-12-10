@@ -50,7 +50,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 |---|---|
 | `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `Vec3`, `RgbBuffer`, WLED models. |
 | `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode), `DdpPacketizer`, `WledTransport` for tests. |
-| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve`, `ColorScanTreeFrame` (metres, z up, gap filling), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
+| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve`, `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
 | `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, palettes, 3D noise and the built-in animations. |
 | `com.x3dled.core.cli` | `ColorScanMain` (replay recorded takes: `./gradlew :core:runColorScan`), WLED and animation smoke tests. |
 
@@ -58,13 +58,13 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 - **Target / Compile SDK**: API 35, **Min SDK**: API 26.
 - **UI**: Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Tabs: Connect, Scan, Play, Trees.
 - **Scan (`com.x3dled.app.scan`)**:
-  - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop; saves the result as a tree profile; optionally writes the raw recording.
+  - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop (with the tree's earlier keyframes for a rescan); saves a new tree profile or updates the rescanned one; optionally writes the raw recording.
   - `ScanCamera`: Camera2 session with manual exposure.
   - `ScanGlPipeline`: OES camera texture → GLES 3.1 compute blob detection → blobs, plus the portrait preview.
   - `ScanLedDriver`: sends the RGB code over DDP at 30 Hz (white aiming frames when idle).
   - `ScanImuRecorder`: game rotation vector (gravity, coverage) and, when recording, raw IMU.
   - `LiveColorScan`: feeds a `ColorScanSession` on a worker thread and runs the solve.
-- **Trees and playback**: `TreeProfileStore` (JSON profiles plus the demo tree), `PlaybackController` with `AnimationPlaybackService` (foreground service streaming DDP).
+- **Trees and playback**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `PlaybackController` with `AnimationPlaybackService` (foreground service streaming DDP).
 - **3D Viewer**: `Tree3DPreviewCanvas`, a Compose `Canvas` point-cloud renderer (drag to orbit, zoom, reference floor), testable under Robolectric.
 
 ### 3. `sim/` (Python Reference and Test Tooling)

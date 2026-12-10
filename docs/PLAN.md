@@ -41,6 +41,8 @@ in [DECISIONS.md](DECISIONS.md).
 - [x] Strand-assisted placement and IMU view-spread coverage.
 - [x] Three real scans of the 600-LED tree: 594–597 LEDs placed, worst error under 3.5 cm
   against a two-take reference.
+- [x] Rescan: trees keep their scans' keyframes; a rescan's guidance points at the LEDs that
+  still need views and the new scan is solved together with the earlier ones (DECISIONS 6.27).
 
 ### Trees and Animations
 - [x] Multi-tree profiles (`TreeProfileStore`) with a built-in demo tree, rename, delete, JSON
@@ -58,9 +60,7 @@ in [DECISIONS.md](DECISIONS.md).
    LEDs that still need views.
 2. **Phone solve time**: measure the solve on the phone after the 6.25 speed-ups (about 70 s
    before) and move it off the critical path if needed.
-3. **Rescan into an existing profile**: re-solve jointly with the previous take's keyframes (the
-   merged two-take solve placed 598/600), instead of the old point-cloud merge.
-4. **Geometry-guided second decode** for the last few missing LEDs: project each missing LED's
+3. **Geometry-guided second decode** for the last few missing LEDs: project each missing LED's
    interpolated position into the frames and score the blobs there against its code.
-5. **LED scheduling** (deferred Phase 2): only if a real A/B shows that dimming identified LEDs
+4. **LED scheduling** (deferred Phase 2): only if a real A/B shows that dimming identified LEDs
    helps without losing pose features.

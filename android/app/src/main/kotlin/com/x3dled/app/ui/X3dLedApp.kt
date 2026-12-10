@@ -131,7 +131,7 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                             playbackController = container.playbackController
                         )
                     }
-                TreesScreen(viewModel = vm)
+                TreesScreen(viewModel = vm, onRescan = { navigateToTab(AppTab.Scan) })
             }
         }
     }

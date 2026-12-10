@@ -136,6 +136,21 @@ Coverage, shown live as counts and yellow rings:
 - **`TreeNormalizer`**: z = 0 at the 2nd percentile height, x/y centred on the median of the
   upper 70% of LEDs, and cylindrical coordinates (`r`, `theta`, `zNorm`) for the animations.
 
+## 9. Rescan
+
+A saved tree keeps the decoded keyframes of its scans (`ScanKeyframes`, `<id>.kfs` next to the
+profile: LED ids, normalised image coordinates and gravity per keyframe, about 0.7 MB per scan).
+"Rescan" on the Trees tab makes the next scan add to them:
+
+- LEDs the earlier solve placed from their own views count as captured from the start, so the
+  counts and yellow rings point only at the LEDs that still need views (not placed or
+  strand-assisted).
+- On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
+  multi-take desktop solve. Both walks see mostly the same LEDs, so they register into one frame
+  without any point-cloud alignment. The result replaces the tree's map and its keyframes.
+- At most 2400 keyframes (about three scans) are kept: the earlier scans are thinned evenly, the
+  new one is kept whole. Solve time grows with keyframes, about 1.5x a single scan for a rescan.
+
 ## Accuracy (real tree, 600 LEDs)
 
 | Scan | Placed | Agreement |
@@ -143,6 +158,7 @@ Coverage, shown live as counts and yellow rings:
 | 2026-12-10 take 1 (79 s) | 596 | worst 1.3 cm against the two-take reference |
 | 2026-12-10 take 2 (91 s) | 594 | worst 2.9 cm |
 | 2026-12-10 take 3 | 597 | median 0.1 cm, worst 3.4 cm (not part of the reference) |
+| take 1, rescanned with take 3 | 599 | median 0.06 cm, worst 3.5 cm |
 
 The reference is the joint solve of takes 1 and 2 (598 LEDs). The old ARCore-based Tree6 profile
 was off by more than 8 cm on 3.5% of the LEDs, where the colour scans agree with each other.

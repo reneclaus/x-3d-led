@@ -27,12 +27,14 @@ data class TreesUiState(
     val inspectedProfile: TreeProfile? = null,
     val exportedJson: String? = null,
     val isWledConnected: Boolean = false,
-    val isShowingStatusOnTree: Boolean = false
+    val isShowingStatusOnTree: Boolean = false,
+    /** The inspected tree keeps its scans' keyframes, so a rescan can add views to it. */
+    val canRescanInspected: Boolean = false
 )
 
 /**
  * ViewModel managing saved tree profiles, demo tree selection, 3D/linear strip inspection,
- * physical WLED status LED verification, rename, delete, and JSON export.
+ * physical WLED status LED verification, rescan, rename, delete, and JSON export.
  */
 class TreesViewModel(
     private val store: TreeProfileStore,
@@ -67,7 +69,8 @@ class TreesViewModel(
                 inspectedProfile = inspected,
                 exportedJson = exported,
                 isWledConnected = conn is ConnectionState.Connected,
-                isShowingStatusOnTree = showing
+                isShowingStatusOnTree = showing,
+                canRescanInspected = !inspected.isDemo && store.hasScanData(inspected.id)
             )
         }.stateIn(
             scope = viewModelScope,
@@ -94,6 +97,12 @@ class TreesViewModel(
         if (showingStatusState.value) {
             startShowingStatusOnTree()
         }
+    }
+
+    /** Makes the next scan add views to this tree (the caller then opens the Scan tab). */
+    fun requestRescan(id: String) {
+        stopShowingStatusOnTree()
+        store.requestRescan(id)
     }
 
     fun toggleShowStatusOnTree() {

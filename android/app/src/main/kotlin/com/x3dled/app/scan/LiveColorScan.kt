@@ -7,10 +7,10 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import com.x3dled.core.colorscan.ColorScanSession
-import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
-import com.x3dled.core.model.LedCloud
+import com.x3dled.core.colorscan.TreeSolve
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -30,7 +30,9 @@ class LiveColorScan(
     private val streamW: Int,
     private val streamH: Int,
     /** Video frame rate, for the image-speed readout. */
-    private val fps: Double
+    private val fps: Double,
+    /** A rescan: the tree's earlier keyframes, solved together with this take's. */
+    private val previous: ScanKeyframes? = null
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -53,9 +55,22 @@ class LiveColorScan(
         val error: String? = null
     )
 
-    private class FrameMeta(val tNs: Long, val exposureNs: Long, val skewNs: Long, val intr: FloatArray?)
+    private class FrameMeta(
+        val tNs: Long,
+        val exposureNs: Long,
+        val skewNs: Long,
+        val intr: FloatArray?
+    )
 
-    private val session = ColorScanSession(ledCount)
+    private val session =
+        ColorScanSession(
+            ledCount,
+            ColorScanSession.Config(
+                priorCaptured = previous?.let { p ->
+                    (0 until p.ledCount).toSet() - p.needViews
+                }.orEmpty()
+            )
+        )
     private val layout = ColorScanSession.BlobLayout(TakeIo.BLOB_FIELDS)
     private val exec =
         Executors.newSingleThreadExecutor {
@@ -96,7 +111,9 @@ class LiveColorScan(
         activeH = active?.height()?.toDouble() ?: 3472.0
         androidDist =
             if (Build.VERSION.SDK_INT >= 28) {
-                characteristics.get(CameraCharacteristics.LENS_DISTORTION)?.map { it.toDouble() }?.toDoubleArray()
+                characteristics.get(CameraCharacteristics.LENS_DISTORTION)?.map {
+                    it.toDouble()
+                }?.toDoubleArray()
             } else {
                 null
             }
@@ -172,9 +189,23 @@ class LiveColorScan(
     private fun orientationAt(t: Long): DoubleArray? {
         synchronized(grvT) {
             if (grvT.isEmpty()) return null
-            var j = grvT.binarySearch(t).let { if (it < 0) -it - 1 else it }.coerceIn(0, grvT.size - 1)
+            var j = grvT.binarySearch(t).let {
+                if (it <
+                    0
+                ) {
+                    -it - 1
+                } else {
+                    it
+                }
+            }.coerceIn(0, grvT.size - 1)
             if (j > 0 && abs(grvT[j - 1] - t) < abs(grvT[j] - t)) j--
-            return if (abs(grvT[j] - t) < 50_000_000L) ColorScanTreeFrame.worldFromCamera(grvV[j], sensorOrientation) else null
+            return if (abs(grvT[j] - t) <
+                50_000_000L
+            ) {
+                ColorScanTreeFrame.worldFromCamera(grvV[j], sensorOrientation)
+            } else {
+                null
+            }
         }
     }
 
@@ -189,12 +220,22 @@ class LiveColorScan(
                 )
             } else {
                 // No calibration: nominal ~70 degree horizontal field of view.
-                ColorScanSession.Intrinsics(1.43 * streamW / 2, 1.43 * streamW / 2, streamW / 2.0, streamH / 2.0)
+                ColorScanSession.Intrinsics(
+                    1.43 * streamW / 2,
+                    1.43 * streamW / 2,
+                    streamW / 2.0,
+                    streamH / 2.0
+                )
             }
         fxSum += k.fx
         fxCount++
         val frame = layout.toFrame(
-            fb.timestampNs, m?.exposureNs ?: 1_000_000L, m?.skewNs ?: 0L, fb.blobs, fb.nWritten, k,
+            fb.timestampNs,
+            m?.exposureNs ?: 1_000_000L,
+            m?.skewNs ?: 0L,
+            fb.blobs,
+            fb.nWritten,
+            k,
             orientationAt(fb.timestampNs)
         )
         val res = session.onFrame(frame)
@@ -240,23 +281,27 @@ class LiveColorScan(
         exec.awaitTermination(30, TimeUnit.SECONDS)
     }
 
-    class Solved(
-        val result: ColorScanSolve.Result,
-        val alignment: ColorScanTreeFrame.Alignment?,
-        /** Tree-frame cloud (metres, z up, gaps filled) when the solve succeeded. */
-        val cloud: LedCloud?
-    )
-
-    /** After [finish]: SfM on the decoded keyframes (tens of seconds on the phone). */
-    fun solve(neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M): Solved {
+    /**
+     * After [finish]: SfM on this take's keyframes, together with [previous] for a rescan (tens of
+     * seconds on the phone, more for a rescan).
+     */
+    fun solve(
+        neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M
+    ): TreeSolve {
         val fx = if (fxCount > 0) fxSum / fxCount else 1.43 * streamW / 2
-        val r = ColorScanSolve.solve(session.keyframes(), fx)
-        if (!r.ok || r.points.size < 10) return Solved(r, null, null)
         val gravity = HashMap<Long, DoubleArray>()
         synchronized(grvT) {
             if (grvT.isNotEmpty()) {
                 for ((id, t) in session.keyframeTimes()) {
-                    var j = grvT.binarySearch(t).let { if (it < 0) -it - 1 else it }.coerceIn(0, grvT.size - 1)
+                    var j = grvT.binarySearch(t).let {
+                        if (it <
+                            0
+                        ) {
+                            -it - 1
+                        } else {
+                            it
+                        }
+                    }.coerceIn(0, grvT.size - 1)
                     if (j > 0 && abs(grvT[j - 1] - t) < abs(grvT[j] - t)) j--
                     if (abs(grvT[j] - t) < 50_000_000L) {
                         gravity[id] = ColorScanTreeFrame.gravityUpCamera(grvV[j], sensorOrientation)
@@ -264,26 +309,30 @@ class LiveColorScan(
                 }
             }
         }
-        val upCam = doubleArrayOf(if (sensorOrientation == 270) 1.0 else -1.0, 0.0, 0.0)
-        val al = ColorScanTreeFrame.align(r, upCam, neighbourSpacingM, gravity)
-        val cloud = ColorScanTreeFrame.toLedCloud(r, al, session.ledCount, "colorscan")
-        return Solved(r, al, cloud)
+        val take = session.keyframes()
+        val kfs =
+            previous?.plusTake(take, gravity, fx)
+                ?: ScanKeyframes.firstTake(session.ledCount, sensorOrientation, take, gravity, fx)
+        return TreeSolve.solve(kfs, neighbourSpacingM)
     }
 
     /** Decoder statistics for the take's colorscan.json. */
-    fun stats(): Map<String, Any> =
-        mapOf(
-            "identifiedLeds" to session.identifiedLedCount,
-            "ledCount" to session.ledCount,
-            "latencyMs" to session.decoder.latencyMs,
-            "latencyLocked" to session.decoder.latencyLocked,
-            "windowsAccepted" to session.decoder.windowsAccepted,
-            "windowsScored" to session.decoder.windowsScored,
-            "frames" to frames,
-            "captured" to session.coverageCounts()[ColorScanSession.CAPTURED],
-            "notCaptured" to (0 until session.ledCount).filter { session.coverage(it) != ColorScanSession.CAPTURED }.joinToString(","),
-            "error" to (failed ?: "")
-        )
+    fun stats(): Map<String, Any> = mapOf(
+        "identifiedLeds" to session.identifiedLedCount,
+        "ledCount" to session.ledCount,
+        "latencyMs" to session.decoder.latencyMs,
+        "latencyLocked" to session.decoder.latencyLocked,
+        "windowsAccepted" to session.decoder.windowsAccepted,
+        "windowsScored" to session.decoder.windowsScored,
+        "frames" to frames,
+        "captured" to session.coverageCounts()[ColorScanSession.CAPTURED],
+        "notCaptured" to
+            (0 until session.ledCount).filter {
+                session.coverage(it) !=
+                    ColorScanSession.CAPTURED
+            }.joinToString(","),
+        "error" to (failed ?: "")
+    )
 
     private companion object {
         const val TAG = "LiveColorScan"

@@ -12,7 +12,9 @@ import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.colorscan.ColorScanSettings
+import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
+import com.x3dled.core.colorscan.TreeSolve
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import java.io.BufferedWriter
@@ -63,7 +65,24 @@ data class ScanResult(
     val ledCount: Int,
     /** LEDs without a measured position (they are interpolated in [cloud]). */
     val notPlaced: List<Int>,
-    val treeHeightM: Double?
+    val treeHeightM: Double?,
+    /** Every scan's keyframes behind [cloud], stored with the profile for the next rescan. */
+    val keyframes: ScanKeyframes? = null,
+    /** Set for a rescan: the tree it adds views to. */
+    val rescan: RescanTarget? = null
+)
+
+/** A saved tree the next scan adds views to (Trees tab, "Rescan"). */
+data class RescanTarget(
+    val treeId: String,
+    val name: String,
+    val ledCount: Int,
+    /** Scans already solved into the tree. */
+    val scans: Int,
+    /** LEDs measured in the tree's current map. */
+    val measured: Int,
+    /** LEDs that still need views: not placed, or placed with their strand neighbours' help. */
+    val needViews: Int
 )
 
 data class ScanUiState(
@@ -91,7 +110,9 @@ data class ScanUiState(
     val result: ScanResult? = null,
     val message: String? = null,
     val keepRawRecording: Boolean = true,
-    val takes: List<ScanTakeInfo> = emptyList()
+    val takes: List<ScanTakeInfo> = emptyList(),
+    /** Set when this scan will be solved together with a saved tree's earlier scans. */
+    val rescan: RescanTarget? = null
 )
 
 /**
@@ -101,6 +122,10 @@ data class ScanUiState(
  * [ScanUiState.keepRawRecording] the take's raw streams are also written under `files/scans`
  * (blobs.bin, wled.bin, capture.csv, imu.csv, events.csv, meta.json) for desktop replay with
  * `ColorScanMain`.
+ *
+ * A rescan ([TreeProfileStore.rescanTarget], DECISIONS.md 6.27) loads the tree's stored
+ * [ScanKeyframes]: LEDs it already has views of count as captured from the start, and the solve
+ * runs on the old and new keyframes together.
  */
 class ScanController(
     private val appContext: Context,
@@ -149,6 +174,42 @@ class ScanController(
     private var lastStatsNs = 0L
 
     private var pendingPreview: Triple<android.view.Surface, Int, Int>? = null
+
+    /** The rescan target's stored keyframes, loaded when the target is set. */
+    @Volatile private var rescanKeyframes: ScanKeyframes? = null
+
+    init {
+        scope.launch {
+            treeProfileStore.rescanTarget.collect { id -> loadRescanTarget(id) }
+        }
+    }
+
+    private suspend fun loadRescanTarget(id: String?) {
+        val profile = id?.let { t -> treeProfileStore.profiles.value.firstOrNull { it.id == t } }
+        val kfs = profile?.let {
+            withContext(Dispatchers.IO) { treeProfileStore.loadKeyframes(it.id) }
+        }
+        rescanKeyframes = kfs
+        val target =
+            if (profile != null && kfs != null) {
+                RescanTarget(
+                    treeId = profile.id,
+                    name = profile.name,
+                    ledCount = kfs.ledCount,
+                    scans = kfs.takes,
+                    measured = profile.cloud.measuredCount,
+                    needViews = kfs.needViews.size
+                )
+            } else {
+                null
+            }
+        _state.update { it.copy(rescan = target) }
+    }
+
+    /** Back to scanning a new tree. */
+    fun cancelRescan() {
+        treeProfileStore.requestRescan(null)
+    }
 
     val takesDir: File get() = File(appContext.filesDir, "scans").apply { mkdirs() }
 
@@ -296,10 +357,29 @@ class ScanController(
             return
         }
         val ledCount = st.info.ledCount
+        val rescan = _state.value.rescan
+        val previous = rescanKeyframes?.takeIf { rescan != null }
+        if (previous != null && previous.ledCount != ledCount) {
+            _state.update {
+                it.copy(
+                    error =
+                    "\"${rescan!!.name}\" was scanned with ${previous.ledCount} LEDs, but the controller " +
+                        "has $ledCount. Scan it as a new tree instead."
+                )
+            }
+            return
+        }
         scanStartNs = SystemClock.elapsedRealtimeNanos()
         captureCount = 0
         val sc =
-            LiveColorScan(ledCount, cam.characteristics, p.width, p.height, settings.fps.toDouble())
+            LiveColorScan(
+                ledCount,
+                cam.characteristics,
+                p.width,
+                p.height,
+                settings.fps.toDouble(),
+                previous
+            )
         live = sc
         val keepRaw = _state.value.keepRawRecording
         val dir =
@@ -324,7 +404,7 @@ class ScanController(
                 }
             blobWriter = TakeIo.BlobWriter(File(dir, "blobs.bin"), p.width, p.height)
             wledWriter = TakeIo.WledWriter(File(dir, "wled.bin"), ledCount)
-            meta = buildMeta(dir.name, cam, st, fetchWledJson())
+            meta = buildMeta(dir.name, cam, st, fetchWledJson(), rescan)
             writeMeta(dir, meta!!)
         }
         p.blobSink = { fb ->
@@ -427,16 +507,16 @@ class ScanController(
             meta = null
             _state.update { it.copy(scanning = false, finishing = false, status = "Ready") }
             refreshTakes()
-            if (sc != null) solve(sc, dir)
+            if (sc != null) solve(sc, dir, _state.value.rescan)
         }
     }
 
     /**
-     * Runs the 3D solve of a finished scan. With a raw recording, writes colorscan.json (decode
-     * stats, SfM-frame points, tree alignment) and colorscan_cloud.json (tree-frame LedCloud)
-     * next to it.
+     * Runs the 3D solve of a finished scan (together with the tree's earlier scans for a
+     * [rescan]). With a raw recording, writes colorscan.json (decode stats, SfM-frame points,
+     * tree alignment) and colorscan_cloud.json (tree-frame LedCloud) next to it.
      */
-    private fun solve(sc: LiveColorScan, dir: File?) {
+    private fun solve(sc: LiveColorScan, dir: File?, rescan: RescanTarget?) {
         scope.launch {
             _state.update { it.copy(solving = true, result = null, message = null) }
             val result =
@@ -444,78 +524,24 @@ class ScanController(
                     val stats = sc.stats()
                     val solved = sc.solve()
                     val r = solved.result
-                    val al = solved.alignment
                     val cloud = solved.cloud
-                    if (dir != null) {
-                        val extra =
-                            buildJsonObject {
-                                put("take", dir.name)
-                                put(
-                                    "decode",
-                                    buildJsonObject {
-                                        stats.forEach { (k, v) ->
-                                            when (v) {
-                                                is Number -> put(k, v)
-                                                is Boolean -> put(k, v)
-                                                else -> put(k, v.toString())
-                                            }
-                                        }
-                                    }
-                                )
-                                if (al != null) {
-                                    put(
-                                        "treeFrame",
-                                        buildJsonObject {
-                                            put(
-                                                "up",
-                                                buildJsonArray {
-                                                    al.up.forEach { add(JsonPrimitive(it)) }
-                                                }
-                                            )
-                                            put("upMethod", al.upMethod)
-                                            put("scaleMetresPerUnit", al.scale)
-                                            put("scaleMethod", al.scaleMethod)
-                                        }
-                                    )
-                                }
-                            }
-                        File(
-                            dir,
-                            "colorscan.json"
-                        ).writeText(
-                            prettyJson.encodeToString(JsonObject.serializer(), r.toJson(extra))
-                        )
-                        if (cloud != null) {
-                            File(
-                                dir,
-                                "colorscan_cloud.json"
-                            ).writeText(
-                                LedCloud.jsonFormat.encodeToString(LedCloud.serializer(), cloud)
-                            )
-                        }
-                    }
+                    if (dir != null) writeSolve(dir, stats, solved, rescan)
                     val ledCount = stats["ledCount"] as Int
                     val height =
                         cloud?.leds?.filter {
                             it.status == LedStatus.MEASURED
-                        }?.map { it.z }?.sorted()?.let { zs ->
-                            if (zs.isEmpty()) {
-                                null
-                            } else {
-                                zs[
-                                    (zs.size * 0.99).toInt().coerceAtMost(
-                                        zs.size - 1
-                                    )
-                                ]
-                            }
-                        }
+                        }?.map { it.z }?.sorted()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { zs -> zs[(zs.size * 0.99).toInt().coerceAtMost(zs.size - 1)] }
                     ScanResult(
                         cloud = cloud,
                         summary = r.summary(),
                         identified = stats["identifiedLeds"] as Int,
                         ledCount = ledCount,
                         notPlaced = (0 until ledCount).filter { it !in r.points },
-                        treeHeightM = height
+                        treeHeightM = height,
+                        keyframes = solved.keyframes,
+                        rescan = rescan
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "solve", t)
@@ -526,14 +552,89 @@ class ScanController(
         }
     }
 
+    private fun writeSolve(
+        dir: File,
+        stats: Map<String, Any>,
+        solved: TreeSolve,
+        rescan: RescanTarget?
+    ) {
+        val al = solved.alignment
+        val extra =
+            buildJsonObject {
+                put("take", dir.name)
+                if (rescan != null) {
+                    put("rescanOf", rescan.treeId)
+                    put("scansSolved", solved.keyframes.takes)
+                }
+                put(
+                    "decode",
+                    buildJsonObject {
+                        stats.forEach { (k, v) ->
+                            when (v) {
+                                is Number -> put(k, v)
+                                is Boolean -> put(k, v)
+                                else -> put(k, v.toString())
+                            }
+                        }
+                    }
+                )
+                if (al != null) {
+                    put(
+                        "treeFrame",
+                        buildJsonObject {
+                            put("up", buildJsonArray { al.up.forEach { add(JsonPrimitive(it)) } })
+                            put("upMethod", al.upMethod)
+                            put("scaleMetresPerUnit", al.scale)
+                            put("scaleMethod", al.scaleMethod)
+                        }
+                    )
+                }
+                put(
+                    "needViews",
+                    buildJsonArray {
+                        solved.keyframes.needViews.sorted().forEach { add(JsonPrimitive(it)) }
+                    }
+                )
+            }
+        val json = prettyJson.encodeToString(JsonObject.serializer(), solved.result.toJson(extra))
+        File(dir, "colorscan.json").writeText(json)
+        solved.cloud?.let { cloud ->
+            File(dir, "colorscan_cloud.json")
+                .writeText(LedCloud.jsonFormat.encodeToString(LedCloud.serializer(), cloud))
+        }
+    }
+
     /** Saves the solved tree as a new profile and makes it the active tree. */
     fun saveResult(name: String): TreeProfile? {
-        val cloud = _state.value.result?.cloud ?: return null
-        val profile = treeProfileStore.saveProfile(name, cloud)
+        val res = _state.value.result ?: return null
+        val cloud = res.cloud ?: return null
+        val profile = treeProfileStore.saveProfile(name, cloud, res.keyframes)
+        if (res.rescan != null) treeProfileStore.requestRescan(null)
         _state.update {
             it.copy(
                 result = null,
-                message = "Saved \"${profile.name}\" (${cloud.measuredCount} measured, ${cloud.interpolatedCount} interpolated)"
+                message =
+                "Saved \"${profile.name}\" (${cloud.measuredCount} measured, " +
+                    "${cloud.interpolatedCount} interpolated)"
+            )
+        }
+        return profile
+    }
+
+    /** A rescan: replaces the target tree's map with the joint solve. */
+    fun updateRescannedTree(): TreeProfile? {
+        val res = _state.value.result ?: return null
+        val cloud = res.cloud ?: return null
+        val target = res.rescan ?: return null
+        val kfs = res.keyframes ?: return null
+        val profile = treeProfileStore.updateFromRescan(target.treeId, cloud, kfs) ?: return null
+        treeProfileStore.requestRescan(null)
+        _state.update {
+            it.copy(
+                result = null,
+                message =
+                "Updated \"${profile.name}\": ${cloud.measuredCount} LEDs measured " +
+                    "(was ${target.measured}) from ${kfs.takes} scans"
             )
         }
         return profile
@@ -736,7 +837,8 @@ class ScanController(
         name: String,
         cam: ScanCamera,
         st: ConnectionState.Connected,
-        wledJson: Map<String, JsonElement>
+        wledJson: Map<String, JsonElement>,
+        rescan: RescanTarget?
     ): JsonObject {
         val ch = cam.characteristics
         val intr = ch.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
@@ -745,6 +847,16 @@ class ScanController(
         return buildJsonObject {
             put("schema", "x3dled-take-v1")
             put("name", name)
+            if (rescan != null) {
+                put(
+                    "rescanOf",
+                    buildJsonObject {
+                        put("treeId", rescan.treeId)
+                        put("name", rescan.name)
+                        put("scans", rescan.scans)
+                    }
+                )
+            }
             put("startElapsedNs", scanStartNs)
             put("startWallMs", System.currentTimeMillis())
             put(

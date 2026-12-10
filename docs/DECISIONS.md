@@ -388,3 +388,19 @@ This document records architectural and minor design decisions made during imple
   - `LabRecordIo` became `TakeIo`, `LabTakeReplay` became `TakeReplay`, `LabPatternGenerator` became `ColorCodePattern`, and `sim/lab_read.py` became `sim/colorscan/take_io.py`.
 - **Dropped for now**: "Rescan Missing" on the Trees tab. Its `CloudMerger` merged ARCore point clouds. The colour-scan equivalent is a joint solve with the earlier take's keyframes (two takes together placed 598/600, 6.25), which needs the keyframes stored with the profile.
 - **Phone data**: earlier ARCore recordings (`files/recordings`) and Lab takes (`files/lab`) are left on the phone; the app no longer lists them.
+
+### 6.27 Rescan as a Joint Solve with Stored Keyframes (2026-12-10)
+- **Why not merge point clouds**: two colour scans of the same tree, solved together, placed 598–599/600 LEDs with no alignment step, because both walks see mostly the same identified LEDs and register into one SfM frame. The old `CloudMerger` (6.4, 6.9, 6.18) needed gates against drift and branch shifts that this avoids.
+- **Stored with each scanned tree**: `ScanKeyframes` in `files/trees/<id>.kfs` (gzip). It holds each keyframe's LED ids, undistorted normalised coordinates and gravity-up, plus the LEDs that still need views (not placed, or placed by strand assist). Keyframe ids are `take * 1,000,000 + id`. About 0.7 MB per scan. Trees saved before this change have none, so Rescan is disabled for them.
+- **Flow**:
+  - Trees tab, Rescan: the Scan tab shows a banner with the tree's measured count and the LEDs that still need views; "Scan a new tree instead" cancels.
+  - During the scan, the LEDs the tree already has count as captured (`ColorScanSession.Config.priorCaptured`), so counts and yellow rings point at the rest.
+  - On stop, `TreeSolve` runs the SfM on the earlier and new keyframes together. The result offers "Update <tree>" (the profile keeps its id and name and gets the new map and keyframes), "Save as new tree" or Discard.
+  - A different LED count on the controller refuses the rescan.
+- **Budget**: at most 2400 keyframes (about three scans). Earlier scans are thinned evenly and the new one is kept whole.
+- **Desktop check** (`runColorScan --keyframes-in/--keyframes-out`):
+  - Take 1 stored, then rescanned with take 3: 599 LEDs placed, identical to solving both takes directly (0.00 cm median), and 0.06 cm median / 3.5 cm worst against the reference. Take 1 alone placed 596. SfM took 9 s against 6 s for one take.
+  - During the rescan replay, guidance flagged only LEDs 463 and 508.
+  - Adding take 2 (thinned to 2400 keyframes) also gives 599 LEDs with the same accuracy, in 9.4 s.
+- **Existing trees**: a keyframe file built from all three 2026-12-10 takes is at `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/three_takes.kfs` (599 LEDs). It can be copied next to a profile of that tree to make it rescannable.
+

@@ -27,6 +27,10 @@ adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -
 # Kotlin: decode + SfM + tree frame, exactly as on the phone
 cd android && ./gradlew :core:runColorScan --args="<take> [<take> ...] --out pts.json --tree-out cloud.json [--dump diag.json]"
 
+# Rescan on the desktop: store take A's keyframes, then add take B to them like the phone does
+cd android && ./gradlew :core:runColorScan --args="<takeA> --keyframes-out a.kfs"
+cd android && ./gradlew :core:runColorScan --args="<takeB> --keyframes-in a.kfs --tree-out ab.json"
+
 # Python reference; several takes are solved jointly, --truth scores against a reference
 .venv/bin/python -m sim.colorscan <take> [<take> ...] --truth truth.json
 
@@ -53,6 +57,8 @@ New takes are compared to it after a similarity alignment.
   - Tree frame: up and scale recovery, gravity from the rotation vector, gap filling.
   - Blob layout (halo colour fallback), intrinsics from the active array, coverage hints.
   - Code determinism and colour levels; take files round-trip through `TakeIo`/`TakeReplay`.
+  - Rescan (`ScanKeyframesTest`): a second synthetic walk places LEDs the first never saw,
+    keyframe files round-trip, earlier takes are thinned to the budget, prior coverage counts.
 - **Models**: `LedCloud` JSON (including legacy profiles with extra keys) and `TreeNormalizer`.
 - **Animations**: determinism, RGB bounds, degenerate clouds and frame time.
 
@@ -73,10 +79,11 @@ New takes are compared to it after a similarity alignment.
 **Robolectric (API 35) and Compose UI tests**: `./gradlew :app:testDebugUnitTest`.
 
 - `WledRepositoryTest`: HTTP and UDP against `MockWebServer` and a local socket.
-- `ConnectScreenTest`, `PlayScreenTest`, `PlayViewModelTest`, `TreesScreenTest`,
-  `TreeProfileStoreTest`, `AnimationPlaybackServiceTest`.
+- `ConnectScreenTest`, `PlayScreenTest`, `PlayViewModelTest`, `AnimationPlaybackServiceTest`.
 - `ScanScreenTest`: without camera permission or WLED, Start is disabled and the screen points
-  to Connect; the raw-recording switch persists.
+  to Connect; the raw-recording switch persists; a rescan shows its banner and can be cancelled.
+- `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored
+  keyframes; keyframes are saved, updated by a rescan and deleted with the tree.
 - `MainActivityTest`: the four tabs render and switch.
 
 Static checks: `./gradlew :app:assembleDebug :app:lintDebug`, and `ktlint` for style.

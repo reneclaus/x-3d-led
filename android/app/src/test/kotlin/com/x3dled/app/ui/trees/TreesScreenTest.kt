@@ -1,6 +1,8 @@
 package com.x3dled.app.ui.trees
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +14,7 @@ import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
@@ -81,5 +84,51 @@ class TreesScreenTest {
         composeRule.onNodeWithTag("tree_activate_${saved.id}").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(saved.id, store.activeProfile.value.id)
+        // Saved before scans kept their keyframes: no rescan.
+        composeRule.onNodeWithTag("trees_rescan_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun rescanButtonSelectsTheTreeAndOpensTheScan() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val saved =
+            store.saveProfile(
+                "Garden Spruce",
+                LedCloud(
+                    treeId = "c",
+                    ledCount = 2,
+                    leds = List(2) { LedPoint(it, 0.0, 0.0, it * 0.5, status = LedStatus.MEASURED) }
+                ),
+                ScanKeyframes(
+                    2,
+                    1400.0,
+                    90,
+                    1,
+                    listOf(ScanKeyframes.Keyframe(0L, intArrayOf(0, 1), DoubleArray(4), null))
+                )
+            )
+        val vm = TreesViewModel(store, repo, controller)
+        var opened = 0
+        composeRule.setContent {
+            X3dLedTheme {
+                TreesScreen(viewModel = vm, onRescan = { opened++ })
+            }
+        }
+        composeRule.onNodeWithText("Inspecting: Garden Spruce").assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            "trees_rescan_button"
+        ).performScrollTo().assertIsEnabled().performClick()
+        assertEquals(1, opened)
+        assertEquals(saved.id, store.rescanTarget.value)
     }
 }

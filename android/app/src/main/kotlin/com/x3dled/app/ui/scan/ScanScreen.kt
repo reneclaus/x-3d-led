@@ -63,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.x3dled.app.scan.LiveColorScan
+import com.x3dled.app.scan.RescanTarget
 import com.x3dled.app.scan.ScanResult
 import com.x3dled.app.scan.ScanUiState
 import java.text.SimpleDateFormat
@@ -199,6 +200,11 @@ fun ScanScreen(
                     Text("Go to Connect")
                 }
             }
+            state.rescan?.let { t ->
+                if (state.result == null && !state.solving) {
+                    RescanBanner(t, enabled = !state.scanning, onCancel = viewModel::cancelRescan)
+                }
+            }
             ScanControls(state, viewModel)
             state.error?.let {
                 Text(
@@ -216,7 +222,11 @@ fun ScanScreen(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Solving 3D positions… (up to a minute)",
+                        if (state.rescan != null) {
+                            "Solving 3D positions with the earlier scans… (up to two minutes)"
+                        } else {
+                            "Solving 3D positions… (up to a minute)"
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -225,13 +235,19 @@ fun ScanScreen(
                 ResultCard(
                     result = r,
                     onSave = { name -> if (viewModel.saveResult(name) != null) onTreeSaved() },
+                    onUpdate = { if (viewModel.updateRescannedTree() != null) onTreeSaved() },
                     onDiscard = viewModel::discardResult
                 )
             }
             if (!state.scanning && state.result == null && !state.solving) {
                 Text(
-                    "Walk slowly all the way around the tree, keeping the whole tree in view. " +
-                        "White dots are identified LEDs; yellow rings mark LEDs that still need a view.",
+                    if (state.rescan != null) {
+                        "Earlier views count, so walk to where the yellow rings are: they mark " +
+                            "LEDs that still need a view. White dots are identified LEDs."
+                    } else {
+                        "Walk slowly all the way around the tree, keeping the whole tree in view. " +
+                            "White dots are identified LEDs; yellow rings mark LEDs that still need a view."
+                    },
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -293,10 +309,46 @@ private fun ScanControls(state: ScanUiState, vm: ScanViewModel) {
 }
 
 @Composable
-private fun ResultCard(result: ScanResult, onSave: (String) -> Unit, onDiscard: () -> Unit) {
+private fun RescanBanner(target: RescanTarget, enabled: Boolean, onCancel: () -> Unit) {
+    Card(Modifier.fillMaxWidth().testTag("scan_rescan_banner")) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Rescan of \"${target.name}\"", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${target.measured} of ${target.ledCount} LEDs are measured from " +
+                    (
+                        if (target.scans ==
+                            1
+                        ) {
+                            "one earlier scan"
+                        } else {
+                            "${target.scans} earlier scans"
+                        }
+                        ) +
+                    "; ${target.needViews} still need views. This scan is solved together with " +
+                    (if (target.scans == 1) "it." else "them."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            TextButton(
+                onClick = onCancel,
+                enabled = enabled,
+                modifier = Modifier.testTag("scan_rescan_cancel")
+            ) { Text("Scan a new tree instead") }
+        }
+    }
+}
+
+@Composable
+private fun ResultCard(
+    result: ScanResult,
+    onSave: (String) -> Unit,
+    onUpdate: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    val rescan = result.rescan
     var name by remember(result) {
         mutableStateOf(
-            "Tree " + SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(Date())
+            rescan?.let { "${it.name} (rescan)" }
+                ?: ("Tree " + SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(Date()))
         )
     }
     Card(Modifier.fillMaxWidth().testTag("scan_result")) {
@@ -305,9 +357,13 @@ private fun ResultCard(result: ScanResult, onSave: (String) -> Unit, onDiscard: 
             if (cloud != null) {
                 Text(
                     "Placed ${cloud.measuredCount} of ${result.ledCount} LEDs" +
+                        (rescan?.let { " (was ${it.measured})" } ?: "") +
                         (result.treeHeightM?.let { " · tree %.2f m tall".format(it) } ?: ""),
                     style = MaterialTheme.typography.titleSmall
                 )
+                result.keyframes?.takeIf { rescan != null }?.let { k ->
+                    Text("Solved from ${k.takes} scans", style = MaterialTheme.typography.bodySmall)
+                }
                 if (result.notPlaced.isNotEmpty()) {
                     val shown = result.notPlaced.take(12).joinToString(", ")
                     Text(
@@ -327,12 +383,23 @@ private fun ResultCard(result: ScanResult, onSave: (String) -> Unit, onDiscard: 
                     modifier = Modifier.fillMaxWidth().testTag("scan_tree_name")
                 )
             }
+            if (cloud != null && rescan != null) {
+                Button(onClick = onUpdate, modifier = Modifier.testTag("scan_update")) {
+                    Text("Update \"${rescan.name}\"")
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (cloud != null) {
-                    Button(
-                        onClick = { onSave(name.trim().ifEmpty { "Tree" }) },
-                        modifier = Modifier.testTag("scan_save")
-                    ) { Text("Save tree") }
+                    val save = { onSave(name.trim().ifEmpty { "Tree" }) }
+                    if (rescan == null) {
+                        Button(onClick = save, modifier = Modifier.testTag("scan_save")) {
+                            Text("Save tree")
+                        }
+                    } else {
+                        OutlinedButton(onClick = save, modifier = Modifier.testTag("scan_save")) {
+                            Text("Save as new tree")
+                        }
+                    }
                 }
                 OutlinedButton(onClick = onDiscard, modifier = Modifier.testTag("scan_discard")) {
                     Text("Discard")

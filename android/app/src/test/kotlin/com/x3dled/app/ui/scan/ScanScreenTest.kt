@@ -13,8 +13,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.colorscan.ScanKeyframes
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedPoint
+import com.x3dled.core.model.LedStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,5 +65,45 @@ class ScanScreenTest {
         assertFalse(vm.state.value.keepRawRecording)
         val reopened = ScanViewModel(ctx, WledRepository(), TreeProfileStore(ctx))
         assertFalse(reopened.state.value.keepRawRecording)
+    }
+
+    @Test
+    fun rescanOfASavedTreeShowsItsProgressAndCanBeCancelled() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val cloud =
+            LedCloud(
+                treeId = "t",
+                ledCount = 3,
+                leds = List(3) { LedPoint(it, 0.0, 0.0, it * 0.1, status = LedStatus.MEASURED) }
+            )
+        val kfs =
+            ScanKeyframes(
+                ledCount = 3,
+                fxPixels = 1400.0,
+                sensorOrientation = 90,
+                takes = 1,
+                keyframes = listOf(
+                    ScanKeyframes.Keyframe(0L, intArrayOf(0, 1), DoubleArray(4), null)
+                ),
+                needViews = setOf(2)
+            )
+        val tree = store.saveProfile("Porch Fir", cloud, kfs)
+        val vm = ScanViewModel(ctx, WledRepository(), store)
+        store.requestRescan(tree.id)
+        composeRule.setContent {
+            X3dLedTheme {
+                ScanScreen(viewModel = vm, onTreeSaved = {}, onOpenConnect = {})
+            }
+        }
+        composeRule.waitUntil(5_000) { vm.state.value.rescan != null }
+        val target = vm.state.value.rescan!!
+        assertEquals(tree.id, target.treeId)
+        assertEquals(1, target.needViews)
+        composeRule.onNodeWithTag("scan_rescan_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_rescan_cancel").performScrollTo().performClick()
+        composeRule.waitUntil(5_000) { vm.state.value.rescan == null }
+        assertNull(store.rescanTarget.value)
+        composeRule.onNodeWithTag("scan_rescan_banner").assertDoesNotExist()
     }
 }

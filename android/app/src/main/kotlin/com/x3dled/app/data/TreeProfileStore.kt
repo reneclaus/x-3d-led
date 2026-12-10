@@ -1,6 +1,7 @@
 package com.x3dled.app.data
 
 import android.content.Context
+import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
@@ -22,12 +23,16 @@ data class TreeProfile(
     val name: String,
     val createdAtEpochMs: Long,
     val isDemo: Boolean = false,
-    val cloud: LedCloud
+    val cloud: LedCloud,
+    /** Scans solved together into [cloud]; their keyframes are kept for the next rescan. */
+    val scanCount: Int = 0
 )
 
 /**
  * Multi-tree profile repository persisting reconstructed [LedCloud] profiles in app storage
- * (`trees` JSON files in `filesDir`) alongside a built-in 500-LED virtual demo tree.
+ * (`trees` JSON files in `filesDir`) alongside a built-in 500-LED virtual demo tree. A scanned
+ * tree also keeps its scans' decoded keyframes (`<id>.kfs`, [ScanKeyframes]) so that a rescan
+ * can be solved together with them.
  */
 class TreeProfileStore(private val context: Context) {
     private val treesDir = File(context.filesDir, "trees").apply { mkdirs() }
@@ -48,21 +53,55 @@ class TreeProfileStore(private val context: Context) {
     private val _activeProfile = MutableStateFlow(resolveInitialActive(_profiles.value))
     val activeProfile: StateFlow<TreeProfile> = _activeProfile.asStateFlow()
 
-    fun saveProfile(name: String, cloud: LedCloud): TreeProfile = synchronized(lock) {
-        val cleanName = name.trim().ifEmpty { "Scanned Tree" }
-        val id = "tree-${UUID.randomUUID().toString().take(8)}"
-        val profile =
-            TreeProfile(
-                id = id,
-                name = cleanName,
-                createdAtEpochMs = System.currentTimeMillis(),
-                isDemo = false,
-                cloud = cloud.copy(treeId = id)
-            )
-        writeProfileFile(profile)
-        refreshState(selectId = id)
-        profile
+    private val _rescanTarget = MutableStateFlow<String?>(null)
+
+    /** The tree the next scan adds views to (set from the Trees tab), or null for a new tree. */
+    val rescanTarget: StateFlow<String?> = _rescanTarget.asStateFlow()
+
+    fun requestRescan(id: String?) {
+        _rescanTarget.value = id?.takeIf { hasScanData(it) }
     }
+
+    fun saveProfile(name: String, cloud: LedCloud, keyframes: ScanKeyframes? = null): TreeProfile =
+        synchronized(lock) {
+            val cleanName = name.trim().ifEmpty { "Scanned Tree" }
+            val id = "tree-${UUID.randomUUID().toString().take(8)}"
+            keyframes?.write(keyframesFile(id))
+            val profile =
+                TreeProfile(
+                    id = id,
+                    name = cleanName,
+                    createdAtEpochMs = System.currentTimeMillis(),
+                    isDemo = false,
+                    cloud = cloud.copy(treeId = id),
+                    scanCount = keyframes?.takes ?: 0
+                )
+            writeProfileFile(profile)
+            refreshState(selectId = id)
+            profile
+        }
+
+    /** Replaces a tree's map with a rescan's joint solve and keeps its keyframes for the next one. */
+    fun updateFromRescan(id: String, cloud: LedCloud, keyframes: ScanKeyframes): TreeProfile? =
+        synchronized(lock) {
+            val current = _profiles.value.firstOrNull { it.id == id } ?: return null
+            if (current.isDemo) return null
+            keyframes.write(keyframesFile(id))
+            val updated = current.copy(cloud = cloud.copy(treeId = id), scanCount = keyframes.takes)
+            writeProfileFile(updated)
+            refreshState(selectId = id)
+            updated
+        }
+
+    /** True when the tree keeps scan keyframes, so it can be rescanned. */
+    fun hasScanData(id: String): Boolean = keyframesFile(id).isFile
+
+    /** The tree's stored scan keyframes, or null (demo tree, older profiles, unreadable file). */
+    fun loadKeyframes(id: String): ScanKeyframes? = keyframesFile(id).takeIf {
+        it.isFile
+    }?.let { f -> runCatching { ScanKeyframes.read(f) }.getOrNull() }
+
+    private fun keyframesFile(id: String) = File(treesDir, "$id.kfs")
 
     fun setActive(id: String): Boolean = synchronized(lock) {
         val target = _profiles.value.firstOrNull { it.id == id } ?: return false
@@ -86,6 +125,8 @@ class TreeProfileStore(private val context: Context) {
         val target = _profiles.value.firstOrNull { it.id == id } ?: return false
         if (target.isDemo) return false
         File(treesDir, "${target.id}.json").delete()
+        keyframesFile(target.id).delete()
+        if (_rescanTarget.value == id) _rescanTarget.value = null
         val nextActive =
             if (_activeProfile.value.id == id) DEMO_TREE_ID else _activeProfile.value.id
         refreshState(selectId = nextActive)

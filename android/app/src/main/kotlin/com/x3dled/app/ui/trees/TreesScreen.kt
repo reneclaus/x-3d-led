@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -50,7 +51,11 @@ import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 
 @Composable
-fun TreesScreen(viewModel: TreesViewModel, modifier: Modifier = Modifier) {
+fun TreesScreen(
+    viewModel: TreesViewModel,
+    modifier: Modifier = Modifier,
+    onRescan: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var renamingProfile by remember { mutableStateOf<TreeProfile?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -140,6 +145,39 @@ fun TreesScreen(viewModel: TreesViewModel, modifier: Modifier = Modifier) {
                                 }
                             )
                         }
+                        if (!inspected.isDemo) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.requestRescan(inspected.id)
+                                    onRescan()
+                                },
+                                enabled = uiState.canRescanInspected,
+                                modifier = Modifier.testTag("trees_rescan_button")
+                            ) {
+                                Icon(Icons.Filled.AddAPhoto, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Rescan")
+                            }
+                        }
+                    }
+                    if (!inspected.isDemo) {
+                        Text(
+                            text =
+                            if (uiState.canRescanInspected) {
+                                "Rescan adds views to this tree: the new scan is solved together " +
+                                    "with the earlier " +
+                                    when (inspected.scanCount) {
+                                        0 -> "scans."
+                                        1 -> "one."
+                                        else -> "${inspected.scanCount}."
+                                    }
+                            } else {
+                                "Rescan needs a tree saved by the current scan; this one was " +
+                                    "saved before scans kept their views."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
