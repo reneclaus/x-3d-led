@@ -99,6 +99,45 @@ class ColorScanTest {
         for ((t, l) in ids) assertTrue(l.all { it == tracked[t] }, "track $t -> $l")
     }
 
+    @Test
+    fun decoderSkipsSteadyLights() {
+        // A sun glint holds one colour; LED 9's code is red throughout, so without the steady
+        // filter the glint would be taken for LED 9 (DECISIONS.md 6.31).
+        val leds = 300
+        val rnd = Random(3)
+        val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config(rowSkewFraction = 0.0))
+        val stepNs = 33_333_333L
+        val latency = 23_000_000L
+        val t0 = 1_000_000_000L
+        val tracked = IntArray(20) { 20 + it * 11 }
+        val glint = tracked.size
+        val sym = ArrayList<ByteArray>()
+        val ids = HashMap<Int, MutableList<Int>>()
+        var nextStep = 0L
+        val logp = DoubleArray(3 * (tracked.size + 1))
+        for (f in 0 until 600) {
+            val ft = t0 + (f * 1e9 / 59.94).toLong()
+            while (t0 - 50_000_000L + nextStep * stepNs <= ft) {
+                val s = ByteArray(leds) { if (it == 9) 1 else (1 + rnd.nextInt(3)).toByte() }
+                sym.add(s)
+                dec.onStepSent(nextStep, t0 - 50_000_000L + nextStep * stepNs, s)
+                nextStep++
+            }
+            val shown = ((ft - t0 + 50_000_000L - latency) / stepNs).toInt().coerceIn(0, sym.size - 1)
+            for (i in 0..tracked.size) {
+                val s = if (i == glint) 1 else sym[shown][tracked[i]].toInt()
+                for (c in 0 until 3) logp[3 * i + c] = if (c + 1 == s) ln(0.96) else ln(0.02)
+            }
+            val n = tracked.size + 1
+            val out = dec.onFrame(ft, 1_000_000L, 0L, n, FloatArray(n), IntArray(n) { it }, logp)
+            for (id in out) ids.getOrPut(id.trackId) { ArrayList() }.add(id.led)
+        }
+        assertTrue(glint !in ids, "glint identified as ${ids[glint]}")
+        assertTrue(dec.windowsSteady > 0)
+        assertTrue(ids.size >= 18, "identified ${ids.size} tracks")
+        for ((t, l) in ids) assertTrue(l.all { it == tracked[t] }, "track $t -> $l")
+    }
+
     /**
      * [onlyIn]: LED -> keyframes that see it (default all). [fake]: LED -> (keyframes, offset):
      * in those keyframes the LED's observation is of a point displaced by the offset (a

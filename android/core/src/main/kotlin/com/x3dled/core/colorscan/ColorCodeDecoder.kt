@@ -38,6 +38,13 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         /** Preferred latency when candidates tie (measured 23 ms at 60 fps, DECISIONS.md 6.22). */
         val defaultLatencyMs: Double = 23.0,
         val maxTrackIdleNs: Long = 1_000_000_000L,
+        /**
+         * A window whose steps are this many times the same colour class is not scored: a steady
+         * light (sun glints on the tree, 2026-12-10 afternoon) otherwise matches whichever LED's
+         * code had the most of that colour, with a margin right at [minMargin]. A code shows it
+         * in ~1/50,000 windows (two-symbol codes, 6.31: ~1/230).
+         */
+        val maxSameClass: Int = 14,
         /** Keep [trackWindowsScored] (desktop diagnosis; grows with every track). */
         val countTrackWindows: Boolean = false,
         val stepCapacity: Int = 8192
@@ -91,6 +98,10 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     var windowsScored = 0L
         private set
     var windowsAccepted = 0L
+        private set
+
+    /** Windows of the leading hypothesis skipped as a steady light ([Config.maxSameClass]). */
+    var windowsSteady = 0L
         private set
 
     /** Windows scored per track by the leading hypothesis (only with [Config.countTrackWindows]). */
@@ -182,6 +193,10 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
             windowsScored++
             if (config.countTrackWindows) trackWindowsScored.merge(trackId, 1, Int::plus)
         }
+        if (steady(acc)) {
+            if (h === leader()) windowsSteady++
+            return null
+        }
         // a window older than the retained schedule cannot be scored
         if (acc.steps[0] < firstStep) return null
         score.fill(0.0)
@@ -214,6 +229,18 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         h.accepted++
         h.marginSum += margin
         return Identification(trackId, best, margin, acc.steps[0], acc.steps[config.window - 1])
+    }
+
+    /** True when the window's steps are nearly all one colour class (a steady light, not a code). */
+    private fun steady(acc: TrackAcc): Boolean {
+        val n = IntArray(3)
+        for (s in 0 until config.window) {
+            val e0 = acc.ev[3 * s]
+            val e1 = acc.ev[3 * s + 1]
+            val e2 = acc.ev[3 * s + 2]
+            n[if (e0 >= e1 && e0 >= e2) 0 else if (e1 >= e2) 1 else 2]++
+        }
+        return maxOf(n[0], n[1], n[2]) >= config.maxSameClass
     }
 
     private fun expire(nowNs: Long) {

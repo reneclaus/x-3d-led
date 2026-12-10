@@ -42,7 +42,7 @@ class ScanLedDriver(
         private set
 
     /**
-     * Per-LED drive states during the code ([ColorCodePattern.FULL], DIM or OFF), read before
+     * Per-LED drive states during the code ([ColorCodePattern.FULL] or OFF), read before
      * every step; the [stepListener] gets the symbols as sent, off LEDs as 0.
      */
     @Volatile var ledStates: (() -> ByteArray?)? = null
@@ -127,7 +127,7 @@ class ScanLedDriver(
                 waitUntil(target)
                 synchronized(lock) {
                     if (code === c) {
-                        pattern.renderCode(step, rgb, ledStates?.invoke(), settings.anchorLevel)
+                        pattern.renderCode(step, rgb, ledStates?.invoke())
                         val t0 = SystemClock.elapsedRealtimeNanos()
                         send(socket, addr)
                         val t1 = SystemClock.elapsedRealtimeNanos()

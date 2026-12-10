@@ -173,11 +173,15 @@ class TreeSolve(
             val input = kfs.solveInput()
             val seeded = seed?.let { ColorScanSolve.solve(input, kfs.fxPixels, config, it) }
             val r =
-                if (seeded != null && seeded.ok && seeded.points.size >= seedMinPoints) {
+                if (seeded != null && seeded.ok && seeded.points.size >= seedMinPoints &&
+                    seeded.registered >= 0.8 * seeded.keyframes
+                ) {
                     seeded
                 } else {
                     val fresh = ColorScanSolve.solve(input, kfs.fxPixels, config)
-                    if (seeded != null && seeded.ok && seeded.points.size > fresh.points.size) seeded else fresh
+                    val better = seeded != null && seeded.ok &&
+                        (seeded.points.size > fresh.points.size || seeded.points.size == fresh.points.size && seeded.registered >= fresh.registered)
+                    if (better) seeded!! else fresh
                 }
             val need = (0 until kfs.ledCount).filter { it !in r.points || it in r.strandAssisted }.toSet()
             if (!r.ok || r.points.size < 10) return TreeSolve(r, null, null, kfs.withNeedViews(need))

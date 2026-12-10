@@ -6,7 +6,6 @@ import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.LiveMapper
 import com.x3dled.core.colorscan.ScanKeyframes
-import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TakeReplay
 import com.x3dled.core.colorscan.TreeSolve
 import java.io.File
@@ -44,7 +43,6 @@ object ColorScanMain {
         var liveOut: File? = null
         var anchorStride = LiveMapper.Config().anchorStride
         var simulateOff = false
-        var anchorDim = 1.0
         var latencyMs: Double? = null
         var priorCloud: File? = null
         var i = 0
@@ -65,9 +63,6 @@ object ColorScanMain {
                 i += 2
             } else if (args[i] == "--latency-ms") {
                 latencyMs = args[i + 1].toDouble()
-                i += 2
-            } else if (args[i] == "--anchor-dim") {
-                anchorDim = args[i + 1].toDouble()
                 i += 2
             } else if (args[i] == "--anchor-stride") {
                 anchorStride = args[i + 1].toInt()
@@ -138,23 +133,23 @@ object ColorScanMain {
             }
             val liveStats = LiveStats()
             if (simulateOff) {
-                val sim = OffSimulation.label(replay, newSession(), !noImu, dir, anchorDim)
-                println("${dir.name}: simulating LEDs off (anchor stride $anchorStride, anchors at $anchorDim, display latency ${sim.latencyMs} ms)")
+                val sim = OffSimulation.label(replay, newSession(), !noImu)
+                println("${dir.name}: simulating LEDs off (anchor stride $anchorStride, display latency ${sim.latencyMs} ms)")
                 replay.run(
                     session,
                     useImu = !noImu,
                     symbolsHook = { _, sendNs, sym -> for (l in 0 until ledCount) if (mapper!!.offSinceNs[l] <= sendNs) sym[l] = 0 },
                     frameFilter = { fi, f -> sim.filter(fi, f, mapper!!) }
                 ) { now, _ -> liveStats.step(mapper!!, session, now) }
-                println("  frames' blobs removed (LED off): ${sim.removed} of ${sim.total}, dimmed anchors below threshold ${sim.dimmedAway}")
+                println("  frames' blobs removed (LED off): ${sim.removed} of ${sim.total}")
             } else {
                 replay.run(session, useImu = !noImu) { now, _ -> if (mapper != null) liveStats.step(mapper, session, now) }
             }
             if (mapper != null) {
                 liveStats.finish(mapper, session)
                 liveStats.report(dir.name, mapper)
-                // as on the phone: only a first scan's final solve starts from the live map
-                if (firstTake == 0 && takes.size == 1) {
+                // as on the phone: the final solve of one take (a scan or a rescan) starts from its live map
+                if (takes.size == 1) {
                     seed = mapper.seedOrNull()
                     seedMinPoints = mapper.expectedPoints
                     if (seed == null) println("  live map too weak to seed the final solve")
@@ -171,7 +166,7 @@ object ColorScanMain {
             println(
                 "${dir.name}: identified ${session.identifiedLedCount} LEDs, latency " +
                     "${session.decoder.latencyMs} ms (locked ${session.decoder.latencyLocked}), " +
-                    "windows ${session.decoder.windowsAccepted}/${session.decoder.windowsScored}, " +
+                    "windows ${session.decoder.windowsAccepted}/${session.decoder.windowsScored} (steady ${session.decoder.windowsSteady}), " +
                     "keyframes ${take.size}"
             )
             val cov = session.coverageCounts()
@@ -345,15 +340,10 @@ private class LiveStats {
  */
 private class OffSimulation(
     private val labels: List<IntArray>,
-    val latencyMs: Double,
-    /** Per frame and blob: background-subtracted blurred peak and background (for dimming). */
-    private val signal: List<FloatArray>,
-    private val background: List<FloatArray>,
-    private val anchorDim: Double
+    val latencyMs: Double
 ) {
     var removed = 0L
     var total = 0L
-    var dimmedAway = 0L
 
     fun filter(fi: Int, f: ColorScanSession.Frame, mapper: LiveMapper): ColorScanSession.Frame {
         val lab = labels[fi]
@@ -361,18 +351,6 @@ private class OffSimulation(
         val dark = BooleanArray(f.n) { i ->
             val l = lab[i]
             l >= 0 && mapper.offSinceNs[l] != Long.MAX_VALUE && f.timeNs >= mapper.offSinceNs[l] + delay
-        }
-        // Localised anchors shown at [anchorDim]: gone when their blob falls below the detector's
-        // threshold (linear LED output: WLED does not gamma-correct realtime data).
-        if (anchorDim < 1.0) {
-            for (i in 0 until f.n) {
-                val l = lab[i]
-                if (l < 0 || dark[i] || !mapper.localized[l] || !mapper.isAnchor(l)) continue
-                if (background[fi][i] + anchorDim * signal[fi][i] < DETECT_THRESHOLD) {
-                    dark[i] = true
-                    dimmedAway++
-                }
-            }
         }
         // An off LED's glow on nearby foliage (unlabelled blobs) goes dark with it.
         val glowR2 = GLOW_PX * GLOW_PX
@@ -392,23 +370,14 @@ private class OffSimulation(
     companion object {
         const val STEP_NS = 33_333_333L
         const val GLOW_PX = 30f
-        const val DETECT_THRESHOLD = 40.0
 
         private fun sq(x: Float) = x * x
 
-        fun label(replay: TakeReplay, session: ColorScanSession, useImu: Boolean, dir: File, anchorDim: Double): OffSimulation {
+        fun label(replay: TakeReplay, session: ColorScanSession, useImu: Boolean): OffSimulation {
             val tracks = ArrayList<IntArray>()
             replay.run(session, useImu = useImu) { _, res -> tracks.add(res.trackIds) }
             val labels = tracks.map { ids -> IntArray(ids.size) { session.trackLed(ids[it])?.takeIf { l -> l >= 0 } ?: -1 } }
-            val (dims, frames) = File(dir, "blobs.bin").inputStream().use { TakeIo.readBlobs(it) }
-            val fields = replay.meta["files"]?.jsonObject?.get("blobFields")?.jsonArray?.map { it.jsonPrimitive.content }
-                ?: TakeIo.BLOB_FIELDS.take(dims[3])
-            val ip = fields.indexOf("blurPeak")
-            val ib = fields.indexOf("bg")
-            val stride = dims[3]
-            val sig = frames.map { fr -> FloatArray(fr.blobs.size / stride) { fr.blobs[it * stride + ip] - fr.blobs[it * stride + ib] } }
-            val bg = frames.map { fr -> FloatArray(fr.blobs.size / stride) { fr.blobs[it * stride + ib] } }
-            return OffSimulation(labels, session.decoder.latencyMs, sig, bg, anchorDim)
+            return OffSimulation(labels, session.decoder.latencyMs)
         }
     }
 }

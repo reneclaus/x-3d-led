@@ -45,8 +45,10 @@ in [DECISIONS.md](DECISIONS.md).
   still need views and the new scan is solved together with the earlier ones (DECISIONS 6.27).
 - [x] Live 3D map during the scan (incremental SfM on a background thread, a few percent of one
   core); the final solve starts from it (DECISIONS 6.28).
-- [x] Localised LEDs go dark except every 4th, which stays as a dimmed tracking anchor, so the
-  LEDs still to scan stand out (DECISIONS 6.29). To verify on the phone.
+- [x] Localised LEDs go dark except every 4th, which stays lit as a tracking anchor
+  (DECISIONS 6.29). Dimming the anchors did not help on the real tree and was removed (6.31).
+- [x] Sunlight glints no longer cause false identifications; rescans seed the joint solve from
+  the tree-started live map (DECISIONS 6.31).
 
 ### Trees and Animations
 - [x] Multi-tree profiles (`TreeProfileStore`) with a built-in demo tree, rename, delete, JSON
@@ -66,5 +68,8 @@ in [DECISIONS.md](DECISIONS.md).
    before) and move it off the critical path if needed.
 3. **Geometry-guided second decode** for the last few missing LEDs: project each missing LED's
    interpolated position into the frames and score the blobs there against its code.
-4. **LED scheduling** (deferred Phase 2): only if a real A/B shows that dimming identified LEDs
-   helps without losing pose features.
+4. **Error-correcting LED codes** (DECISIONS 6.31): replace the random code with a cyclic
+   ternary Golay code, and its 243-word dual subcode once few LEDs are lit (rescans, end of a
+   scan), so that tracks seen for only 11–12 steps can be identified. Simulated on real colour
+   evidence: a 12-step track is identified 78–90% of the time against 40–63% now. Needs a phone
+   scan to confirm.

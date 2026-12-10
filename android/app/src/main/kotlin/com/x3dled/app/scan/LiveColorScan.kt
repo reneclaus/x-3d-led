@@ -29,7 +29,7 @@ import kotlin.math.abs
  *
  * Keyframes go, about a second after capture (once their labels have settled), to a
  * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md 6.28);
- * LEDs it has localised are turned off and tracking anchors dimmed ([ledStates], 6.29). [solve] runs
+ * LEDs it has localised are turned off except tracking anchors ([ledStates], 6.29). [solve] runs
  * the final SfM once the take has stopped, starting from the live map.
  */
 class LiveColorScan(
@@ -435,10 +435,10 @@ class LiveColorScan(
         val kfs =
             previous?.plusTake(take, gravity, fx)
                 ?: ScanKeyframes.firstTake(session.ledCount, sensorOrientation, take, gravity, fx)
-        // A first scan starts from the live map (its poses and well-supported points): faster,
-        // and more complete when LEDs went dark during the walk. A rescan's joint solve runs
-        // from scratch, which was more accurate on the 2026-12-10 rescan (DECISIONS 6.30).
-        val m = mapper?.takeIf { !mapFailed && previous == null }
+        // Start from the live map (its poses and well-supported points; for a rescan it started
+        // from the tree's map): seconds instead of minutes, and registration from scratch is
+        // unreliable once LEDs have gone dark (DECISIONS 6.31).
+        val m = mapper?.takeIf { !mapFailed }
         return TreeSolve.solve(kfs, neighbourSpacingM, seed = m?.seedOrNull(), seedMinPoints = m?.expectedPoints ?: 0)
     }
 

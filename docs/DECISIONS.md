@@ -518,3 +518,29 @@ This document records architectural and minor design decisions made during imple
   - The tree saved from the first scan carries LED 492 at the wrong place. A new rescan replaces the map.
   - A first-scan solve from scratch, the fallback, registers only two-thirds of the keyframes on dark-LED takes. Batch PnP struggles with 13–14 LEDs per keyframe where the live map, registering in time order, does not.
 
+
+### 6.31 Afternoon Rescans: Sunlight False IDs, Seeded Rescan Solve, Dimming Removed, Code Options (2026-12-10)
+- **What happened**: two more rescans of the 13:22 tree, at 13:47 (48 s) and 13:49 (52 s), with afternoon sun falling near the tree. Takes and the resulting tree profile and keyframes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1347/`.
+  - After the first rescan, 22 LEDs still needed views; the phone solve took 57 s.
+  - The second rescan, filming the top, found no new LEDs. It left 63 LEDs needing views, and its phone solve took 148 s.
+- **Causes**:
+  1. **Sunlight**. Glints make blobs that hold one colour for seconds: 742 of 1086 long tracks in the second rescan, against 266 of 5390 in the morning's 10:56 take. Some matched an LED's code by chance right at the 10-nat margin. For example, several glints were taken for LED 416, whose real views were then outvoted.
+     - Fix: the decoder skips a window when at least 14 of its 16 steps have the same strongest channel (`ColorCodeDecoder.Config.maxSameClass`). A real three-colour code does that with probability about 2e-5 per window. It skipped 2,206–4,376 windows per afternoon take; no real LED lost its identification.
+  2. **The joint rescan solve from scratch** (chosen in 6.30) is unstable when most LEDs are dark. Batch PnP, ordered by how many known LEDs a keyframe sees, fails on keyframes that see only 13–40 LEDs. Replaying the first rescan from scratch registered 594 of 854 keyframes and placed 573 LEDs.
+     - Fix: a rescan's final solve is seeded from its live map, which since 6.30 starts from the tree's map. The seeded solve is kept only if it places at least 95% of the live-localised LEDs and registers at least 80% of the keyframes. Otherwise it is redone from scratch, and the better result is kept.
+     - Replayed as a chain with the steady filter: rescan 1 gives 597 LEDs with 843 of 844 keyframes registered, 99.7% within 3 cm of the reference, in 2.2 s on the desktop. Rescan 2 gives 598 LEDs, 99.7%, in 2.9 s. The 13:24 rescan gives 597 LEDs, 98.8%.
+  3. **LEDs seen too briefly**. Several LEDs that needed views were in the frame but were never decoded. LED 416 matched its code 100% but only for 15 clean steps (a window is 16). LED 498's tracks were at most 7 steps. LEDs 508 and 565 had no blob at their place.
+- **Dimming removed**. On the real tree a dimmed anchor's blob kept about 93% of its full-level signal (6.30), and the user saw no difference. Anchors are lit at full level again. `ColorScanSettings.anchorLevel`, the `DIM` drive state and `--anchor-dim` are gone. Localised non-anchors still go dark.
+- **Two-colour codes for the end of a scan** (user's proposal: green+white for anchors, red+white for the LEDs still to find). Simulated by decoding the 10:56 take's real colour evidence with codes restricted to two symbols:
+  - Anchors on green/blue identified 46–52% of windows, and red/blue 54–77%, against 88–95% with three colours. Two symbols carry about 1 bit per step against 1.58.
+  - White is not usable: there is no calibration for white at 1 ms exposure, and sun glints are close to white.
+  - Not adopted.
+- **Error-correcting codes** (user's question: use more of the code for error correction in rescans or when few LEDs remain). Simulated on the same real colour evidence, a track seen for only 12 steps is identified:
+  - Full scan: 40% with the random code, 78% with a cyclic ternary Golay code [11,6,5] (729 codewords).
+  - 190 LEDs lit: 63% random, 90% with its 243-word dual subcode [11,5,6].
+  - At 11 steps: 21% against 75% (full), and 47% against 87% (190 lit).
+  - Tracks of 16 steps or more: 91–92% against 87–88% (full), and 98–99% against 95–96% (endgame).
+  - Wrong identifications are 0.09% in all cases.
+  - Cyclic codes keep their minimum distance in a window that starts at any step. That lets the window shrink to 11–12 steps.
+  - Codewords that are nearly one colour throughout would trip the steady filter, so they are left out.
+  - Not implemented yet (PLAN Next 4). It changes `ColorCodePattern` and the decoder's window length, and needs a phone scan to validate.

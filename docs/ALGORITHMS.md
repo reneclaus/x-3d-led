@@ -162,29 +162,35 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
 - Accuracy at the moment of localisation: median 0.3 cm, 95th percentile 1.0 cm, worst 5.2 cm
   against the reference.
 
-### LEDs off and dimmed anchors (6.29)
+### LEDs off, anchors stay lit (6.29, 6.31)
 
 Once an LED is localised it only matters as a tracking feature:
 
-- Every 4th LED along the strand stays lit as an anchor, at 40% of the code level.
+- Every 4th LED along the strand stays lit as an anchor, at the full code level.
 - The other localised LEDs go dark: the driver sends symbol 0, which the decoder already scores
   as "off".
-- What is still lit at full level is exactly what still needs scanning.
-- In a rescan, LEDs the earlier scans placed start out dark, or dimmed if they are anchors.
+- In a rescan, LEDs the earlier scans placed start out dark, except anchors.
+- Anchors were dimmed to 40% at first so that the LEDs still to scan would stand out. On the
+  real tree a dimmed anchor's blob kept about 93% of its full-level signal, because blobs
+  saturate, and the user saw no difference, so dimming was removed (6.31).
 
 Replay simulation (`runColorScan --simulate-off`):
 
 - A first pass labels every blob.
 - A second pass removes the blobs of LEDs that are off, from one step plus the display latency
   after the decision, together with unlabelled glow within 30 px.
-- With `--anchor-dim`, it also removes dimmed anchor blobs that would fall below the detection
-  threshold (WLED does not gamma-correct realtime data, so output is linear).
 - Results:
-  - Anchor stride 2–6 at full level: 589–591 LEDs localised on take 1.
+  - Anchor stride 2–6: 589–591 LEDs localised on take 1.
   - Stride 8: registration breaks down (556 LEDs placed).
-  - Stride 4 with anchors at 35–50% matches full level (585–591 localised, 596–597 placed).
-    At 25% it starts to lose keyframes.
-  - Stride 6 with dimmed anchors loses LEDs or produces outliers.
+
+### Steady lights (6.31)
+
+Sunlight glinting off foliage, ornaments or wire makes blobs that hold one colour for seconds.
+A window of such a track can match an LED's code by chance at the acceptance margin, and the
+false identification then poisons that LED's views. The decoder skips a window (does not score
+it) when at least 14 of its 16 steps have the same strongest channel. A real three-colour code
+does that with probability about 2e-5 per window. Over the afternoon takes it skipped 2–4
+thousand windows per take, and no real LED lost its identification.
 
 ## 8. Tree Frame
 
@@ -209,9 +215,13 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
 
 - LEDs the earlier solve placed from their own views count as captured from the start, so the
   counts and yellow rings point only at the LEDs that still need views (not placed or
-  strand-assisted). On the tree they start dark, except dimmed anchors.
+  strand-assisted). On the tree they start dark, except anchors.
+- The live map starts from the tree's stored map, so the new walk registers from its first
+  keyframes even though most LEDs are dark.
 - On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
-  multi-take desktop solve. Both walks see mostly the same LEDs, so they register into one frame
+  multi-take desktop solve, seeded from the live map (6.31). If the seeded solve places fewer
+  than 95% of the live-localised LEDs or registers under 80% of the keyframes, it is redone
+  from scratch and the better of the two is kept. Both walks see mostly the same LEDs, so they register into one frame
   without any point-cloud alignment. The result replaces the tree's map and its keyframes.
 - At most 2400 keyframes (about three scans) are kept: the earlier scans are thinned evenly, the
   new one is kept whole. Solve time grows with keyframes, about 1.5x a single scan for a rescan.

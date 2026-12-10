@@ -96,14 +96,7 @@ class LiveMapperTest {
         for (i in 0 until n) assertEquals(m.localized[i] && i % 4 != 0, mask[i], "LED $i")
         assertTrue(m.offSinceNs[4] == Long.MAX_VALUE)
         val states = m.driveStates()
-        for (i in 0 until n) {
-            val want = when {
-                !m.localized[i] -> ColorCodePattern.FULL
-                i % 4 == 0 -> ColorCodePattern.DIM
-                else -> ColorCodePattern.OFF
-            }
-            assertEquals(want, states[i], "LED $i")
-        }
+        for (i in 0 until n) assertEquals(if (mask[i]) ColorCodePattern.OFF else ColorCodePattern.FULL, states[i], "LED $i")
     }
 
     @Test

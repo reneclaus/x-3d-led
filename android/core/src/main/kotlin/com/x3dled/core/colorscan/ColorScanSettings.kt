@@ -23,15 +23,9 @@ data class ColorScanSettings(
     val blobThreshold: Int = 40,
     /**
      * LEDs localised by the live map go dark except every n-th along the strand, which stay lit
-     * as tracking anchors (DECISIONS.md 6.29); 0 keeps every LED lit (all localised ones dimmed).
+     * as tracking anchors (DECISIONS.md 6.29); 0 keeps every LED lit.
      */
-    val anchorStride: Int = 4,
-    /**
-     * Drive level of localised anchors relative to [ColorLevels.level], so that LEDs still to
-     * be scanned stand out on the tree (6.29: tracking held down to 0.35 in replay; 0.25 began
-     * to lose keyframes).
-     */
-    val anchorLevel: Double = 0.4
+    val anchorStride: Int = 4
 )
 
 /** LED drive levels: peak channel value for a full-on symbol, per-channel gains. */

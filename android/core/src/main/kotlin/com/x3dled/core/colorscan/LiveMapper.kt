@@ -68,16 +68,10 @@ class LiveMapper(
     fun offMask(): BooleanArray = BooleanArray(ledCount) { ledOff(it) }
 
     /**
-     * Drive state per LED for [ColorCodePattern.renderCode]: localised LEDs off, localised anchors
-     * dimmed, the rest (still to be localised) at full level.
+     * Drive state per LED for [ColorCodePattern.renderCode]: localised LEDs off except anchors,
+     * the rest at full level.
      */
-    fun driveStates(): ByteArray = ByteArray(ledCount) {
-        when {
-            !localized[it] -> ColorCodePattern.FULL
-            isAnchor(it) -> ColorCodePattern.DIM
-            else -> ColorCodePattern.OFF
-        }
-    }
+    fun driveStates(): ByteArray = ByteArray(ledCount) { if (ledOff(it)) ColorCodePattern.OFF else ColorCodePattern.FULL }
 
     /** Metres per SfM unit, from the LED spacing (NaN until enough neighbours are placed). */
     var metresPerUnit = Double.NaN
