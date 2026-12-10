@@ -13,7 +13,10 @@ object AnimationRegistry {
             SnowfallTwinkleAnimation,
             VolumetricFireAnimation,
             RadarSweepAnimation,
-            Fireworks3DAnimation
+            Fireworks3DAnimation,
+            SnakeAnimation,
+            FlashlightAnimation,
+            SnowdriftAnimation
         )
 
     fun byId(id: String): LedAnimation = all.firstOrNull { it.id == id } ?: all.first()

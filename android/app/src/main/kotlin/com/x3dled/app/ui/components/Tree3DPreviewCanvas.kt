@@ -59,7 +59,7 @@ private data class ProjectedLed(
  * Interactive depth-sorted 3D point cloud viewer built on Compose [Canvas].
  * Supports touch drag-to-orbit (`azimuth`, `elevation`), zoom controls, a toggleable reference
  * floor (square + grid at z = 0), high-contrast status colors,
- * and live per-LED RGB animation colors.
+ * and live per-LED RGB animation colors. With [interactive] false it ignores touch (a plain display).
  */
 @Composable
 fun Tree3DPreviewCanvas(
@@ -67,7 +67,8 @@ fun Tree3DPreviewCanvas(
     modifier: Modifier = Modifier,
     colorMode: TreePreviewColorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
     liveRgbBytes: ByteArray? = null,
-    showControls: Boolean = true
+    showControls: Boolean = true,
+    interactive: Boolean = true
 ) {
     var azimuthRad by remember { mutableFloatStateOf(0.55f) }
     var elevationRad by remember { mutableFloatStateOf(0.28f) }
@@ -85,13 +86,20 @@ fun Tree3DPreviewCanvas(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF0B1018))
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    azimuthRad -= dragAmount.x * 0.008f
-                    elevationRad = (elevationRad + dragAmount.y * 0.006f).coerceIn(-1.2f, 1.3f)
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            azimuthRad -= dragAmount.x * 0.008f
+                            elevationRad =
+                                (elevationRad + dragAmount.y * 0.006f).coerceIn(-1.2f, 1.3f)
+                        }
+                    }
+                } else {
+                    Modifier
                 }
-            }
+            )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val leds = cloud.leds

@@ -32,8 +32,8 @@ class AnimationEngineTest {
     }
 
     @Test
-    fun allEightAnimationsAreDeterministicAndRespectBrightnessZero() {
-        assertEquals(8, AnimationRegistry.all.size)
+    fun allAnimationsAreDeterministicAndRespectBrightnessZero() {
+        assertEquals(11, AnimationRegistry.all.size)
         val cloud = makeSampleCloud(500)
         val bufA = RgbBuffer(500)
         val bufB = RgbBuffer(500)

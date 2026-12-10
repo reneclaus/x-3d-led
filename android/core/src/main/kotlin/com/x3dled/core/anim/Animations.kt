@@ -23,6 +23,13 @@ interface LedAnimation {
     val displayName: String
     val description: String
 
+    /** The parameters the Play screen's panel offers for this animation. */
+    val parameters: List<ParamSpec>
+        get() = ParamSpec.STANDARD
+
+    /** Drops any simulation state (stateful animations); called when the animation is started. */
+    fun reset() {}
+
     fun render(cloud: LedCloud, timeSec: Double, params: AnimationParams, outBuffer: RgbBuffer)
 }
 
@@ -363,6 +370,36 @@ object Fireworks3DAnimation : LedAnimation {
     override val id: String = "fireworks_3d"
     override val displayName: String = "3D Fireworks"
     override val description: String = "Periodic spherical bursts blooming throughout the volume."
+
+    override val parameters: List<ParamSpec> =
+        listOf(
+            ParamSpec.BRIGHTNESS,
+            ParamSpec.SPEED,
+            ParamSpec.SCALE,
+            ParamSpec.DENSITY,
+            ParamSpec(
+                "fireworkMaxSize",
+                "Max Firework Size",
+                "How far each burst expands before it fades.",
+                min = 0.15f,
+                max = 1.2f
+            ),
+            ParamSpec(
+                "fireworkFrequency",
+                "Firework Frequency",
+                "How many bursts launch per second.",
+                min = 0.3f,
+                max = 5f,
+                display = ParamDisplay.PER_SECOND
+            ),
+            ParamSpec(
+                "fireworkFadeWithSize",
+                "Fade as It Grows",
+                "Bursts dim as they expand instead of staying bright.",
+                kind = ParamKind.TOGGLE
+            ),
+            ParamSpec.PALETTE
+        )
 
     private const val MAX_ACTIVE_BURSTS = 12
 
