@@ -2,7 +2,17 @@ package com.x3dled.app.ui.play
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -33,16 +43,14 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,20 +71,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.app.wled.ConnectionState
+import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamKind
 import com.x3dled.core.anim.ParamSpec
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.RgbBuffer
 import java.util.Locale
 
 /**
- * The 3D animations page: a big, read-only render of the tree; a swipeable strip that cycles the
- * animations; swipe up for the selected animation's parameters; one Play / Stop button.
+ * The 3D animations page: a swipeable strip of panels (each a title over a read-only render of
+ * the tree) that slides as one; swipe up for the selected animation's parameters; one Play / Stop
+ * button.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val uiState by viewModel.screenState.collectAsStateWithLifecycle()
     val playback = uiState.playback
     val animations = uiState.animations
     val selectedIndex =
@@ -84,73 +95,194 @@ fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(initialPage = selectedIndex) { animations.size }
     var showParams by remember { mutableStateOf(false) }
 
-    // Swiping settles on a page -> that animation plays; selecting elsewhere moves the pager.
-    LaunchedEffect(pagerState.settledPage) {
-        viewModel.selectAnimation(animations[pagerState.settledPage].id)
+    // The animation changes as soon as a swipe passes halfway, not when it finishes settling.
+    LaunchedEffect(pagerState.currentPage) {
+        viewModel.selectAnimation(animations[pagerState.currentPage].id)
     }
     LaunchedEffect(selectedIndex) {
-        if (pagerState.settledPage != selectedIndex && !pagerState.isScrollInProgress) {
+        if (pagerState.currentPage != selectedIndex && !pagerState.isScrollInProgress) {
             pagerState.scrollToPage(selectedIndex)
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        StatusRow(uiState)
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatusRow(uiState)
 
-        Box(
-            modifier =
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = { if (total < -SWIPE_UP_PX) showParams = true },
-                        onDragCancel = { total = 0f },
-                        onVerticalDrag = { _, dy -> total += dy }
+            Box(
+                modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        var total = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragCancel = { total = 0f },
+                            onDragEnd = { total = 0f },
+                            onVerticalDrag = { _, dy ->
+                                total += dy
+                                // Open as soon as the finger has travelled far enough up.
+                                if (total < -SWIPE_UP_PX) {
+                                    total = 0f
+                                    showParams = true
+                                }
+                            }
+                        )
+                    }
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize().testTag("anim_pager")
+                ) { page ->
+                    AnimationPanel(
+                        animation = animations[page],
+                        viewModel = viewModel,
+                        cloud = uiState.activeProfile.cloud,
+                        live = animations[page].id == playback.selectedAnimationId
                     )
                 }
-        ) {
-            Tree3DPreviewCanvas(
-                cloud = uiState.activeProfile.cloud,
-                colorMode = TreePreviewColorMode.LIVE_RGB,
-                liveRgbBytes = playback.latestRgb,
-                showControls = false,
-                interactive = false,
-                modifier = Modifier.fillMaxSize().testTag("tree_canvas")
-            )
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize().testTag("anim_pager")
-            ) { page ->
-                AnimationTitle(animations[page])
+                PageDots(
+                    pagerState = pagerState,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
+                )
+                SwipeUpHint(
+                    onClick = { showParams = true },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
-            PageDots(
-                pagerState = pagerState,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
-            )
-            SwipeUpHint(
-                onClick = { showParams = true },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+
+            PlayStopButton(isPlaying = playback.isPlaying, onClick = viewModel::togglePlayStop)
+            Spacer(Modifier.height(2.dp))
         }
 
-        PlayStopButton(isPlaying = playback.isPlaying, onClick = viewModel::togglePlayStop)
-        Spacer(Modifier.height(2.dp))
-    }
-
-    if (showParams) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showParams = false },
-            sheetState = sheetState,
-            modifier = Modifier.testTag("params_sheet")
+        ParametersOverlay(
+            visible = showParams,
+            onDismiss = { showParams = false },
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             ParametersPanel(viewModel, uiState)
+        }
+    }
+}
+
+/**
+ * One page of the strip: the animation's title over the tree. The selected animation's page shows
+ * the live frames; the others show a still preview so they look right while sliding in.
+ */
+@Composable
+private fun AnimationPanel(
+    animation: LedAnimation,
+    viewModel: PlayViewModel,
+    cloud: LedCloud,
+    live: Boolean
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (live) {
+            val rgb by viewModel.liveRgb.collectAsStateWithLifecycle()
+            TreeView(cloud, rgb)
+        } else {
+            val still = remember(animation.id, cloud) { stillFrame(animation, cloud) }
+            TreeView(cloud, still)
+        }
+        AnimationTitle(animation)
+    }
+}
+
+@Composable
+private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
+    Tree3DPreviewCanvas(
+        cloud = cloud,
+        colorMode = TreePreviewColorMode.LIVE_RGB,
+        liveRgbBytes = rgb,
+        showControls = false,
+        interactive = false,
+        modifier = Modifier.fillMaxSize().testTag("tree_canvas")
+    )
+}
+
+/** A representative frame of [animation] with default parameters (it is not the playing one). */
+private fun stillFrame(animation: LedAnimation, cloud: LedCloud): ByteArray {
+    val buf = RgbBuffer(cloud.ledCount)
+    animation.render(cloud, 3.0, AnimationParams(), buf)
+    animation.reset()
+    return buf.bytes.copyOf()
+}
+
+/** The parameters panel: slides up over the page, closes by tapping outside or swiping down. */
+@Composable
+private fun ParametersOverlay(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    BackHandler(enabled = visible, onBack = onDismiss)
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(tween(180)) { it },
+            exit = slideOutVertically(tween(160)) { it },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                tonalElevation = 6.dp,
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.7f)
+                    .testTag("params_sheet")
+            ) {
+                Column {
+                    Box(
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                var total = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onVerticalDrag = { _, dy ->
+                                        total += dy
+                                        if (total > SWIPE_UP_PX) {
+                                            total = 0f
+                                            onDismiss()
+                                        }
+                                    }
+                                )
+                            }
+                            .clickable(onClick = onDismiss)
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 40.dp, height = 4.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    CircleShape
+                                )
+                        )
+                    }
+                    content()
+                }
+            }
         }
     }
 }

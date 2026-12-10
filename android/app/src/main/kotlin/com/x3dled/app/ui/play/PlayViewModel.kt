@@ -15,7 +15,10 @@ import com.x3dled.core.anim.ParamSpec
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlin.math.roundToInt
 
 data class PlayUiState(
     val activeProfile: TreeProfile,
@@ -55,6 +58,31 @@ class PlayViewModel(
                 playback = playbackController.state.value
             )
         )
+
+    /**
+     * [uiState] without the per-frame data (pixels, frame counter, FPS to the whole number), so
+     * the screen around the tree is recomposed only when something it shows actually changes.
+     */
+    val screenState: StateFlow<PlayUiState> =
+        uiState
+            .map {
+                it.copy(
+                    playback =
+                    it.playback.copy(
+                        latestRgb = null,
+                        frameSequence = 0L,
+                        measuredFps = it.playback.measuredFps.roundToInt().toDouble()
+                    )
+                )
+            }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, uiState.value)
+
+    /** The latest frame's pixels, for the tree canvas alone. */
+    val liveRgb: StateFlow<ByteArray?> =
+        playbackController.state
+            .map { it.latestRgb }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, playbackController.state.value.latestRgb)
 
     fun selectAnimation(animationId: String) {
         playbackController.selectAnimation(animationId)
