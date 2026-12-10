@@ -100,6 +100,52 @@ class LiveMapperTest {
     }
 
     @Test
+    fun gateListsTheFewLedsThatCanBeAtAnUnidentifiedBlob() {
+        // LED 101 is never identified by its code: it only shows up as unidentified blobs (short
+        // tracks). Once the map has its strand neighbours, its blobs get short candidate lists
+        // containing it, and the gated observations localise it.
+        val hidden = 101
+        val kfs = keyframes(falseLed = false).map { kf ->
+            val i = kf.leds.indexOf(hidden)
+            if (i < 0) return@map kf
+            val keep = kf.leds.indices.filter { it != i }
+            LiveMapper.Keyframe(
+                kf.id, kf.timeNs, IntArray(keep.size) { kf.leds[keep[it]] }, DoubleArray(2 * keep.size) { kf.xn[2 * keep[it / 2] + it % 2] },
+                intArrayOf(TRACK_BASE + kf.id.toInt() / 3), doubleArrayOf(kf.xn[2 * i], kf.xn[2 * i + 1])
+            )
+        }
+        val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 4))
+        var requests = 0
+        var withHidden = 0
+        var maxCandidates = 0
+        for (kf in kfs) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+            // once localised the LED is dark on the tree; here its blobs keep coming and get
+            // lists of the anchors near where it projects
+            val open = !m.localized[hidden]
+            val reqs = m.gateRequests()
+            for (q in reqs) {
+                maxCandidates = maxOf(maxCandidates, q.candidates.size)
+                if (!open) continue
+                assertEquals(TRACK_BASE + q.keyframeId.toInt() / 3, q.trackId)
+                requests++
+                if (hidden in q.candidates) withHidden++
+            }
+            // as the session would answer: the track decodes as the hidden LED
+            m.addGateResults(reqs.filter { hidden in it.candidates }.map { LiveMapper.GateResult(it.keyframeId, hidden, it.x, it.y) })
+        }
+        assertTrue(requests >= 10, "requests $requests")
+        assertTrue(withHidden >= 0.95 * requests, "$withHidden of $requests lists hold the LED")
+        assertTrue(maxCandidates <= 6)
+        assertTrue(m.localized[hidden], "LED $hidden localised from gated observations")
+        val p = m.point(hidden)!!
+        val ids = (0 until n).filter { m.localized[it] && it != hidden }
+        val errs = CsTestMath.alignedErrors(ids.map { m.point(it)!! } + listOf(p), ids.map { tree[it] } + listOf(tree[hidden]))
+        assertTrue(errs.last() < 0.02, "hidden LED error ${errs.last()}")
+    }
+
+    @Test
     fun finalSolveSeededFromTheLiveMapMatchesAFullSolve() {
         val m = LiveMapper(n, fx)
         val kfs = keyframes()
@@ -188,6 +234,7 @@ class LiveMapperTest {
 
     private companion object {
         const val FALSE_LED = 101
+        const val TRACK_BASE = 9000
     }
 }
 

@@ -57,7 +57,7 @@ class ScanLedDriver(
     private val lock = Object()
     private val packetizer = DdpPacketizer()
     private val rgb = ByteArray(ledCount * 3)
-    private val pattern = ColorCodePattern(ledCount, settings.seed, settings.colors)
+    private val pattern = ColorCodePattern(ledCount, settings.seed, settings.colors, settings.code)
 
     fun start() {
         if (running) return

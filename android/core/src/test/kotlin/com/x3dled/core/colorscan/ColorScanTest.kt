@@ -100,6 +100,47 @@ class ColorScanTest {
     }
 
     @Test
+    fun decoderIdentifiesGolayCodedTracksInElevenSteps() {
+        val leds = 600
+        val rnd = Random(6)
+        val pattern = ColorCodePattern(leds, 1L, ColorLevels())
+        val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config.forCode(pattern.scheme).copy(rowSkewFraction = 0.0))
+        val stepNs = 33_333_333L
+        val latency = 31_000_000L
+        val out = ByteArray(3 * leds)
+        val sym = ArrayList<ByteArray>()
+        val shownAt = ArrayList<Long>()
+        val tracked = IntArray(60) { it * 10 + 3 }
+        val ids = HashMap<Int, MutableList<Int>>()
+        val t0 = 1_000_000_000L
+        var nextStep = 0L
+        val logp = DoubleArray(3 * tracked.size)
+        for (f in 0 until 900) {
+            val ft = t0 + (f * 1e9 / 59.94).toLong()
+            while (t0 - 50_000_000L + nextStep * stepNs <= ft) {
+                pattern.renderCode(nextStep, out)
+                sym.add(pattern.symbols.copyOf())
+                val send = t0 - 50_000_000L + nextStep * stepNs
+                shownAt.add(send + latency + ((rnd.nextDouble() - 0.5) * 4e6).toLong())
+                dec.onStepSent(nextStep, send, sym.last())
+                nextStep++
+            }
+            val shown = shownAt.indexOfLast { it <= ft + 500_000L }.coerceIn(0, sym.size - 1)
+            for ((i, led) in tracked.withIndex()) {
+                val s = sym[shown][led].toInt()
+                for (c in 0 until 3) logp[3 * i + c] = if (c + 1 == s) ln(0.96) else ln(0.02)
+                if (rnd.nextDouble() < 0.03) for (c in 0 until 3) logp[3 * i + c] = ln(1.0 / 3)
+            }
+            for (id in dec.onFrame(ft, 1_000_000L, 0L, tracked.size, FloatArray(tracked.size), IntArray(tracked.size) { it }, logp)) {
+                ids.getOrPut(id.trackId) { ArrayList() }.add(id.led)
+            }
+        }
+        assertEquals(31.0, dec.latencyMs, 4.01)
+        assertTrue(ids.size >= 57, "identified ${ids.size} tracks")
+        for ((t, l) in ids) assertTrue(l.all { it == tracked[t] }, "track $t -> $l")
+    }
+
+    @Test
     fun decoderSkipsSteadyLights() {
         // A sun glint holds one colour; LED 9's code is red throughout, so without the steady
         // filter the glint would be taken for LED 9 (DECISIONS.md 6.31).
@@ -136,6 +177,48 @@ class ColorScanTest {
         assertTrue(dec.windowsSteady > 0)
         assertTrue(ids.size >= 18, "identified ${ids.size} tracks")
         for ((t, l) in ids) assertTrue(l.all { it == tracked[t] }, "track $t -> $l")
+    }
+
+    @Test
+    fun gatedDecodeIdentifiesShortTracksAmongFewCandidates() {
+        // Tracks seen for ~10 steps, too few for a 16-step window: gated against a few
+        // candidates, the right LED is found; with the true LED left out of the list, or for a
+        // track that is no LED, nothing is.
+        val leds = 300
+        val rnd = Random(4)
+        val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config(rowSkewFraction = 0.0))
+        val stepNs = 33_333_333L
+        val latency = 23_000_000L
+        val t0 = 1_000_000_000L
+        val sym = ArrayList<ByteArray>()
+        var nextStep = 0L
+        // track id -> (LED or -1 for random colours, first and last frame)
+        val tracks = mapOf(1 to Triple(50, 100, 120), 2 to Triple(60, 100, 120), 3 to Triple(-1, 100, 120), 4 to Triple(80, 100, 108))
+        for (f in 0 until 200) {
+            val ft = t0 + (f * 1e9 / 59.94).toLong()
+            while (t0 - 50_000_000L + nextStep * stepNs <= ft) {
+                val s = ByteArray(leds) { (1 + rnd.nextInt(3)).toByte() }
+                sym.add(s)
+                dec.onStepSent(nextStep, t0 - 50_000_000L + nextStep * stepNs, s)
+                nextStep++
+            }
+            val shown = ((ft - t0 + 50_000_000L - latency) / stepNs).toInt().coerceIn(0, sym.size - 1)
+            val on = tracks.filter { (_, v) -> f in v.second..v.third }
+            val ids = on.keys.toIntArray()
+            val logp = DoubleArray(3 * ids.size)
+            for ((i, id) in ids.withIndex()) {
+                val led = tracks[id]!!.first
+                val s = if (led >= 0) sym[shown][led].toInt() else 1 + rnd.nextInt(3)
+                for (c in 0 until 3) logp[3 * i + c] = if (c + 1 == s) ln(0.96) else ln(0.02)
+            }
+            val out = dec.onFrame(ft, 1_000_000L, 0L, ids.size, FloatArray(ids.size), ids, logp)
+            assertTrue(out.isEmpty(), "too short for a window: $out")
+        }
+        assertEquals(50, dec.decodeGated(1, intArrayOf(49, 50, 51, 52))?.led)
+        assertEquals(null, dec.decodeGated(2, intArrayOf(61, 62)), "true LED outside the list")
+        assertEquals(null, dec.decodeGated(3, intArrayOf(10, 11, 12)), "not an LED")
+        assertEquals(null, dec.decodeGated(4, intArrayOf(80, 81)), "too few steps")
+        assertEquals(null, dec.decodeGated(1, intArrayOf(49, 50, 51, 52)), "no new steps since the last attempt")
     }
 
     /**

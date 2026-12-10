@@ -6,6 +6,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.LiveMapper
@@ -29,8 +30,10 @@ import kotlin.math.abs
  *
  * Keyframes go, about a second after capture (once their labels have settled), to a
  * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md 6.28);
- * LEDs it has localised are turned off except tracking anchors ([ledStates], 6.29). [solve] runs
- * the final SfM once the take has stopped, starting from the live map.
+ * LEDs it has localised are turned off except tracking anchors ([ledStates], 6.29). Once a
+ * keyframe has a pose, the map lists for each of its unidentified blobs the few LEDs that can be
+ * there, and the worker decodes the blob's track against just those (geometry-gated decoding,
+ * 6.32). [solve] runs the final SfM once the take has stopped, starting from the live map.
  */
 class LiveColorScan(
     ledCount: Int,
@@ -44,7 +47,9 @@ class LiveColorScan(
     /** [com.x3dled.core.colorscan.ColorScanSettings.anchorStride]; 0 keeps every LED lit. */
     private val anchorStride: Int = 4,
     /** A rescan: the tree's measured LED positions, which the live map starts from. */
-    private val priorPoints: Map<Int, DoubleArray> = emptyMap()
+    private val priorPoints: Map<Int, DoubleArray> = emptyMap(),
+    /** The LED code being sent ([com.x3dled.core.colorscan.ColorCodePattern.schemeFor]). */
+    code: String = com.x3dled.core.colorscan.ColorCodePattern.CODE_GOLAY
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -83,7 +88,10 @@ class LiveColorScan(
     )
 
     private val prior: Set<Int> = previous?.let { p -> (0 until p.ledCount).toSet() - p.needViews }.orEmpty()
-    private val session = ColorScanSession(ledCount, ColorScanSession.Config(priorCaptured = prior))
+    private val session = ColorScanSession(
+        ledCount,
+        ColorScanSession.Config(decoder = ColorCodeDecoder.Config.forCode(code), priorCaptured = prior)
+    )
 
     // Live map: created on the first frame (needs the focal length), fed from the worker thread,
     // updated on its own thread; [mapQueue] hands keyframes over.
@@ -91,6 +99,12 @@ class LiveColorScan(
 
     @Volatile private var mapFailed = false
     private val mapQueue = ConcurrentLinkedQueue<LiveMapper.Keyframe>()
+
+    // Geometry-gated decoding (DECISIONS.md 6.32): the map thread lists the LEDs that can be at
+    // each unidentified blob of a registered keyframe, the worker decodes the blob's track
+    // against them, and identified blobs go back into the map.
+    private val gateQueue = ConcurrentLinkedQueue<LiveMapper.GateRequest>()
+    private val gateResults = ConcurrentLinkedQueue<LiveMapper.GateResult>()
     private val mapScheduled = AtomicBoolean(false)
     private val mapExec =
         Executors.newSingleThreadExecutor {
@@ -284,6 +298,11 @@ class LiveColorScan(
             k,
             orientationAt(fb.timestampNs)
         )
+        while (true) {
+            val q = gateQueue.poll() ?: break
+            val led = session.gate(q.trackId, q.candidates)
+            if (led >= 0) gateResults.add(LiveMapper.GateResult(q.keyframeId, led, q.x, q.y))
+        }
         val res = session.onFrame(frame)
         frames++
         lastFrameNs = fb.timestampNs
@@ -365,10 +384,14 @@ class LiveColorScan(
                 m.addKeyframe(kf)
                 added++
             }
-            if (added == 0) return
+            val gated = ArrayList<LiveMapper.GateResult>()
+            while (true) gated.add(gateResults.poll() ?: break)
+            m.addGateResults(gated)
+            if (added == 0 && gated.isEmpty()) return
             val t0 = System.nanoTime()
             val now = lastFrameNs
             val newly = m.update(now)
+            gateQueue.addAll(m.gateRequests())
             val ms = (System.nanoTime() - t0) / 1e6
             if (newly.isNotEmpty() || session.liveLocalized == null) publish(m)
             mapStats = MapStats(
@@ -450,6 +473,9 @@ class LiveColorScan(
         "latencyLocked" to session.decoder.latencyLocked,
         "windowsAccepted" to session.decoder.windowsAccepted,
         "windowsScored" to session.decoder.windowsScored,
+        "windowsSteady" to session.decoder.windowsSteady,
+        "gatedTracks" to session.gatedTracks,
+        "gateAttempts" to session.decoder.gateAttempts,
         "frames" to frames,
         "captured" to session.coverageCounts()[ColorScanSession.CAPTURED],
         "liveLocalized" to mapStats.localized,

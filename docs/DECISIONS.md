@@ -544,3 +544,46 @@ This document records architectural and minor design decisions made during imple
   - Cyclic codes keep their minimum distance in a window that starts at any step. That lets the window shrink to 11–12 steps.
   - Codewords that are nearly one colour throughout would trip the steady filter, so they are left out.
   - Not implemented yet (PLAN Next 4). It changes `ColorCodePattern` and the decoder's window length, and needs a phone scan to validate.
+
+### 6.32 Golay LED Code, Geometry-Gated Decoding, Solve Under a Foreground Service (2026-12-10)
+- **14:21 rescan** (`/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1421/`, build with 6.31): 599 of 600 LEDs placed, 0.15 cm median against the reference, including LED 508, which no earlier scan had placed. Only LED 463 is missing.
+  - The phone solve took 226 s. The same seeded solve took 11.5 s on the phone run outside the app (`app_process`), with the app's 512 MB heap limit. The user had probably switched apps while it ran: Android then runs a background app on the slow cores and soon freezes it.
+- **Foreground service for the solve** (`ScanSolveService`, `specialUse`): started when the solve starts (the app is in the foreground, the user just tapped Stop), stopped when it ends. It shows a notification and holds a partial wake lock. It is stopped through a stop action rather than `stopService`, so a very short solve cannot stop it before it has called `startForeground`.
+- **Golay code** (`ColorCodePattern`, `TernaryGolay`; `ColorScanSettings.code`, default `golay11`):
+  - Each LED gets its own word of the cyclic ternary Golay code [11,6,5]. Generator g(x) = 2 + x² + 2x³ + x⁴ + x⁵ over GF(3), 729 words, assigned in a seeded order. The LED shows `word[step mod 11]`.
+  - Every step's symbols pass through one of the six colour permutations, drawn per step and the same for all LEDs. Distances are unchanged.
+    - Without it, the code's cyclic shifts are other LEDs' words, so a latency candidate one step off would identify tracks as the wrong LEDs with full margin.
+    - It also makes every LED's sequence look random to the steady-light filter.
+  - Once at most 240 LEDs are lit, the lit LEDs move to the dual subcode [11,5,6] (243 words, at least 6 apart; it is contained in the Golay code). This covers a rescan from its first steps, and a scan once most localised LEDs are dark. An LED already on a dual word keeps it. An LED lit again gets an unused word.
+  - The decoder's window is 11 steps for this code (16 for the random code), with the steady limit at 10 of 11. `ColorCodeDecoder.Config.forCode` picks these.
+  - `meta.json` records `code`. Older takes have none and replay as `random`.
+  - Desktop replay cannot test the new code on old takes: the colours seen are those of the code that was sent. Evidence so far:
+    - The simulation in 6.31, on real colour data.
+    - Unit tests: minimum distance over every 11-step window for all 600 LEDs (5; 6 among 200 lit LEDs after the switch), no LED matches another's sequence one step late, and a synthetic decode identifies 60 tracks with 11-step windows and calibrates the latency.
+    - A phone scan is needed.
+- **Geometry-gated decoding** (the user's proposal):
+  - Once the live map has a keyframe's pose, `LiveMapper.gateRequests` lists for each unidentified blob the LEDs that can be there:
+    - anchors projecting within 15 px;
+    - LEDs not yet localised whose region the blob's ray crosses. The region is within 1.25 spacings per step plus 3 cm of the nearest placed strand neighbour on each side, up to 8 steps away.
+  - Only lists of at most 6 LEDs are used.
+  - `ColorCodeDecoder.decodeGated` scores the track's last 8–16 steps against every LED. It accepts when:
+    - the best LED overall is on the list;
+    - it leads the list by 4 nats and everyone else by 1 nat;
+    - at most 1 step in 8 disagrees with its code.
+  - Unidentified tracks keep their steps for 6 s. Gated observations are added to the keyframes already in the map (`ColorScanSfm.addObservations`), and the final solve gets them through the track labels.
+  - **Simulation** (`gate.py`, `gate2.py`, the 10:56 take's real colour evidence, 5 candidates, true LED on the list):
+    - Trusting the list alone pinned 25–75% of foreign tracks (reflections, lights that are no LED) on a candidate.
+    - With the guard against all other LEDs, foreign tracks were accepted 0.0–0.2% of the time.
+    - Identification at 8 steps rose from 0–1% to 74–86% (random code) and to 84–94% with the Golay or dual code; at 11 steps, to 94–99%.
+  - **Replay A/B** (`runColorScan --live [--no-gate]`), three rescans and two first scans (the 10:56 one with `--simulate-off`):
+
+    | Take | Gated tracks | Live localised | Need views | Within 3 cm |
+    |---|---|---|---|---|
+    | 13:47 rescan | 364 | 584 → 592 | 19 → 14 | 99.7% → 99.7% (p95 0.60 → 0.46 cm) |
+    | 13:49 rescan | 187 | 587 → 588 | 12 → 16 | 99.7% → 99.5% |
+    | 14:21 rescan | 269 | 561 → 572 | 16 → 16 | 99.8% → 99.8% |
+    | 13:22 scan | 417 | 576 → 585 | 22 → 16 | 99.1% → 99.8% (max 6.7 → 3.4 cm) |
+    | 10:56 scan, LEDs off | 430 | 590 → 595 | 8 → 4 | 99.7% → 99.5% |
+
+    - Checked against the reference map brought into each solve's frame, 0–2 gated tracks per take are more than 25 px off. They are LEDs 190, 230, 295 and 320 (320 is itself 3.4 cm off in the reference), and look like reflections of the right LED, which plain decoding also suffers from.
+    - In the 13:49 rescan, four LEDs seen only in the earlier scans (59, 62, 69, 197) ended up strand-assisted. Their observations are identical in both runs: the gated live map seeded a slightly different final solve.

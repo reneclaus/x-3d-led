@@ -15,7 +15,7 @@ package com.x3dled.core.colorscan
  */
 class LiveMapper(
     val ledCount: Int,
-    fxPixels: Double,
+    private val fxPixels: Double,
     private val config: Config = Config(),
     /** Added to session keyframe ids (rescans: the take's [ScanKeyframes.TAKE_ID_STRIDE] base). */
     private val idBase: Long = 0L,
@@ -38,10 +38,38 @@ class LiveMapper(
         /** Every n-th LED stays lit after it is localised (tracking anchors); 0 keeps all LEDs lit. */
         val anchorStride: Int = 4,
         val neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M,
-        val sfm: ColorScanSfm.Config = ColorScanSfm.Config()
+        val sfm: ColorScanSfm.Config = ColorScanSfm.Config(),
+        /** Geometry-gated decoding ([gateRequests], DECISIONS.md 6.32). */
+        val gate: Boolean = true,
+        /** A blob gets a candidate list only when at most this many LEDs can be there. */
+        val gateMaxCandidates: Int = 6,
+        /** A lit localised LED is a candidate for blobs within this distance of its projection. */
+        val gateAnchorPx: Double = 15.0,
+        /** An unlocalised LED's region: placed strand neighbours within this many steps... */
+        val gateReach: Int = 8,
+        /** ...and within this many LED spacings per step of them, plus [gateSlackM]. */
+        val gateStepSlack: Double = 1.25,
+        val gateSlackM: Double = 0.03
     )
 
-    class Keyframe(val id: Long, val timeNs: Long, val leds: IntArray, val xn: DoubleArray)
+    /**
+     * A keyframe's labelled LEDs, and the blobs not identified when it was taken ([free] track
+     * ids, [freeXn] undistorted normalised coordinates) for geometry-gated decoding.
+     */
+    class Keyframe(
+        val id: Long,
+        val timeNs: Long,
+        val leds: IntArray,
+        val xn: DoubleArray,
+        val free: IntArray = IntArray(0),
+        val freeXn: DoubleArray = DoubleArray(0)
+    )
+
+    /** A blob of a registered keyframe and the LEDs that can be there. */
+    class GateRequest(val keyframeId: Long, val trackId: Int, val x: Double, val y: Double, val candidates: IntArray)
+
+    /** A gated (or late) identification to add to the map: [led] seen at (x, y) in the keyframe. */
+    class GateResult(val keyframeId: Long, val led: Int, val x: Double, val y: Double)
 
     private val sfm = ColorScanSfm(fxPixels, config.sfm).also { it.seedKnownPoints(priorPoints) }
     private var taken = 0
@@ -98,7 +126,10 @@ class LiveMapper(
         val out = ArrayList<Keyframe>()
         while (taken < session.keyframeCount && session.keyframeTimeNs(taken) <= nowNs - config.labelLagNs) {
             val t = session.keyframeTimeNs(taken)
-            session.resolveKeyframe(taken)?.let { (id, leds, xn) -> out.add(Keyframe(idBase + id, t, leds, xn)) }
+            session.resolveKeyframe(taken)?.let { (id, leds, xn) ->
+                val (free, freeXn) = if (config.gate) session.unlabelledBlobs(taken) else IntArray(0) to DoubleArray(0)
+                out.add(Keyframe(idBase + id, t, leds, xn, free, freeXn))
+            }
             taken++
         }
         return out
@@ -107,6 +138,120 @@ class LiveMapper(
     fun addKeyframe(kf: Keyframe) {
         sfm.addKeyframe(kf.id, kf.leds, kf.xn)
         latestKeyframeNs = maxOf(latestKeyframeNs, kf.timeNs)
+        if (kf.free.isNotEmpty()) {
+            gatePending.addLast(kf)
+            while (gatePending.size > GATE_PENDING_MAX) gatePending.removeFirst()
+        }
+    }
+
+    // ------------------------------------------------------------ geometry-gated decoding (6.32)
+
+    /** Keyframes with unidentified blobs, waiting for their pose. */
+    private val gatePending = ArrayDeque<Keyframe>()
+
+    /** Blobs given a candidate list, and gated observations added to the map. */
+    var gateRequestsMade = 0L
+        private set
+    var gateObservations = 0L
+        private set
+
+    /**
+     * For the unidentified blobs of keyframes registered since the last call: the LEDs that can
+     * be there, when they are few ([Config.gateMaxCandidates]). Candidates are the lit localised
+     * LEDs (anchors) projecting within [Config.gateAnchorPx] of the blob, and the LEDs not yet
+     * localised whose possible region the blob's ray passes through: within wire reach of the
+     * nearest placed strand neighbour on either side. An LED with no placed neighbour within
+     * [Config.gateReach] steps can be anywhere, so it is a candidate for every blob; with more of
+     * those than the limit, no blob gets a list. LEDs the keyframe already has are left out.
+     */
+    fun gateRequests(): List<GateRequest> {
+        val out = ArrayList<GateRequest>()
+        // the decoder keeps an unidentified track's steps for a few seconds only
+        while (gatePending.isNotEmpty() && gatePending.first().timeNs < latestKeyframeNs - GATE_MAX_AGE_NS) gatePending.removeFirst()
+        if (gatePending.isEmpty() || metresPerUnit.isNaN()) return out
+        val spacing = config.neighbourSpacingM / metresPerUnit
+        val slack = config.gateSlackM / metresPerUnit
+        val anywhere = ArrayList<Int>()
+        // per unlocalised LED: up to two balls (centre, radius) its position must lie in
+        val regions = ArrayList<Pair<Int, List<Pair<DoubleArray, Double>>>>()
+        for (i in 0 until ledCount) {
+            if (localized[i]) continue
+            val balls = ArrayList<Pair<DoubleArray, Double>>()
+            for (dir in intArrayOf(-1, 1)) {
+                for (k in 1..config.gateReach) {
+                    val j = i + dir * k
+                    if (j !in 0 until ledCount) break
+                    if (!localized[j]) continue
+                    val p = sfm.points[j] ?: continue
+                    balls.add(p to config.gateStepSlack * spacing * k + slack)
+                    break
+                }
+            }
+            if (balls.isEmpty()) anywhere.add(i) else regions.add(i to balls)
+        }
+        if (anywhere.size > config.gateMaxCandidates) return out
+        val ready = gatePending.filter { sfm.poses.containsKey(it.id) }
+        if (ready.isEmpty()) return out
+        gatePending.removeAll(ready.toSet())
+        val lit = (0 until ledCount).filter { localized[it] && !ledOff(it) }.mapNotNull { l -> sfm.points[l]?.let { l to it } }
+        val anchorR = config.gateAnchorPx / fxPixels
+        for (kf in ready) {
+            val pose = sfm.poses[kf.id] ?: continue
+            val r = pose.r
+            val c = pose.centre()
+            val has = kf.leds.toHashSet()
+            // lit localised LEDs projected into this keyframe
+            val proj = ArrayList<Triple<Int, Double, Double>>()
+            for ((l, x) in lit) {
+                if (l in has) continue
+                val z = r[6] * x[0] + r[7] * x[1] + r[8] * x[2] + pose.t[2]
+                if (z <= 1e-9) continue
+                proj.add(Triple(l, (r[0] * x[0] + r[1] * x[1] + r[2] * x[2] + pose.t[0]) / z, (r[3] * x[0] + r[4] * x[1] + r[5] * x[2] + pose.t[1]) / z))
+            }
+            for (b in kf.free.indices) {
+                val bx = kf.freeXn[2 * b]
+                val by = kf.freeXn[2 * b + 1]
+                val cand = ArrayList<Int>()
+                for (l in anywhere) if (l !in has) cand.add(l)
+                for ((l, px, py) in proj) if ((px - bx) * (px - bx) + (py - by) * (py - by) <= anchorR * anchorR) cand.add(l)
+                if (cand.size > config.gateMaxCandidates) continue
+                // ray from the camera centre through the blob, world frame (R^T [x, y, 1])
+                val d = doubleArrayOf(r[0] * bx + r[3] * by + r[6], r[1] * bx + r[4] * by + r[7], r[2] * bx + r[5] * by + r[8])
+                val dn = CsMath.norm(d)
+                for (k in 0 until 3) d[k] /= dn
+                for ((l, balls) in regions) {
+                    if (l in has) continue
+                    var lo = 0.0
+                    var hi = Double.POSITIVE_INFINITY
+                    for ((p, rad) in balls) {
+                        val q = doubleArrayOf(p[0] - c[0], p[1] - c[1], p[2] - c[2])
+                        val t0 = q[0] * d[0] + q[1] * d[1] + q[2] * d[2]
+                        val d2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] - t0 * t0
+                        if (d2 > rad * rad) {
+                            hi = -1.0
+                            break
+                        }
+                        val h = kotlin.math.sqrt(rad * rad - d2)
+                        lo = maxOf(lo, t0 - h)
+                        hi = minOf(hi, t0 + h)
+                    }
+                    if (lo <= hi) cand.add(l)
+                    if (cand.size > config.gateMaxCandidates) break
+                }
+                if (cand.isEmpty() || cand.size > config.gateMaxCandidates) continue
+                out.add(GateRequest(kf.id, kf.free[b], bx, by, cand.toIntArray()))
+            }
+        }
+        gateRequestsMade += out.size
+        return out
+    }
+
+    /** Adds gated identifications to the map (taken into account at the next [update]). */
+    fun addGateResults(results: List<GateResult>) {
+        for (g in results) {
+            sfm.addObservations(g.keyframeId, intArrayOf(g.led), doubleArrayOf(g.x, g.y))
+            gateObservations++
+        }
     }
 
     /**
@@ -168,6 +313,8 @@ class LiveMapper(
     private companion object {
         const val STRAND_REACH = 2
         const val STRAND_SLACK = 1.4
+        const val GATE_PENDING_MAX = 200
+        const val GATE_MAX_AGE_NS = 5_000_000_000L
     }
 
     /**

@@ -27,7 +27,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * replay as the phone does, reports its cost and lag and seeds the final solve from it, and
  * `--live-out` writes when and where each LED was localised; `--simulate-off` replays the take as if
  * localised LEDs other than every `--anchor-stride`-th had been turned off; `--prior-cloud tree.json`
- * starts a rescan's live map from the tree's map as the phone does)
+ * starts a rescan's live map from the tree's map as the phone does; `--no-gate` turns off geometry-gated
+ * decoding in the live map)
  */
 object ColorScanMain {
     @JvmStatic
@@ -45,6 +46,7 @@ object ColorScanMain {
         var simulateOff = false
         var latencyMs: Double? = null
         var priorCloud: File? = null
+        var gate = true
         var i = 0
         while (i < args.size) {
             if (args[i] == "--live") {
@@ -57,6 +59,9 @@ object ColorScanMain {
             } else if (args[i] == "--simulate-off") {
                 live = true
                 simulateOff = true
+                i++
+            } else if (args[i] == "--no-gate") {
+                gate = false
                 i++
             } else if (args[i] == "--prior-cloud") {
                 priorCloud = File(args[i + 1])
@@ -111,7 +116,7 @@ object ColorScanMain {
             fun newSession() = ColorScanSession(
                 ledCount,
                 ColorScanSession.Config(
-                    decoder = ColorCodeDecoder.Config(countTrackWindows = dump != null).let { c ->
+                    decoder = ColorCodeDecoder.Config.forCode(replay.code).copy(countTrackWindows = dump != null).let { c ->
                         latencyMs?.let { c.copy(latencyCandidatesMs = doubleArrayOf(it), defaultLatencyMs = it) } ?: c
                     },
                     logIdentifications = dump != null,
@@ -125,7 +130,7 @@ object ColorScanMain {
                 // take) and its map as the live map's start.
                 val priorPts = priorCloud?.let { readCloudPoints(it) }?.filterKeys { it in prior }.orEmpty()
                 LiveMapper(
-                    ledCount, replay.fxPixels(), LiveMapper.Config(anchorStride = anchorStride), base,
+                    ledCount, replay.fxPixels(), LiveMapper.Config(anchorStride = anchorStride, gate = gate), base,
                     if (simulateOff || priorCloud != null) prior else emptySet(), priorPts
                 )
             } else {
@@ -167,6 +172,8 @@ object ColorScanMain {
                 "${dir.name}: identified ${session.identifiedLedCount} LEDs, latency " +
                     "${session.decoder.latencyMs} ms (locked ${session.decoder.latencyLocked}), " +
                     "windows ${session.decoder.windowsAccepted}/${session.decoder.windowsScored} (steady ${session.decoder.windowsSteady}), " +
+                    "code ${replay.code}, gated tracks ${session.gatedTracks} (${session.decoder.gateAccepted}/${session.decoder.gateAttempts} attempts" +
+                    (mapper?.let { ", ${it.gateRequestsMade} blob requests, ${it.gateObservations} observations" } ?: "") + "), " +
                     "keyframes ${take.size}"
             )
             val cov = session.coverageCounts()
@@ -228,7 +235,7 @@ object ColorScanMain {
                 w.print("}, \"identifications\": [")
                 w.print(
                     identLogs.withIndex().flatMap { (ti, l) ->
-                        l.map { "[${(firstTake + ti) * ScanKeyframes.TAKE_ID_STRIDE + it[0]},${it[1]},${it[2]},${it[3]},${it[4]}]" }
+                        l.map { "[${(firstTake + ti) * ScanKeyframes.TAKE_ID_STRIDE + it[0]},${it[1]},${it[2]},${it[3]},${it[4]},${it.getOrElse(5) { 0L }}]" }
                     }.joinToString(",")
                 )
                 w.print("], \"trackScored\": [")
@@ -285,6 +292,15 @@ private class LiveStats {
         if (kfs.isEmpty()) return
         kfs.forEach { mapper.addKeyframe(it) }
         run(mapper, now)
+        gate(mapper, session)
+    }
+
+    /** Geometry-gated decoding of the newly registered keyframes' unidentified blobs (6.32). */
+    private fun gate(mapper: LiveMapper, session: ColorScanSession) {
+        val res = mapper.gateRequests().mapNotNull { q ->
+            session.gate(q.trackId, q.candidates).takeIf { it >= 0 }?.let { LiveMapper.GateResult(q.keyframeId, it, q.x, q.y) }
+        }
+        mapper.addGateResults(res)
     }
 
     fun run(mapper: LiveMapper, now: Long) {

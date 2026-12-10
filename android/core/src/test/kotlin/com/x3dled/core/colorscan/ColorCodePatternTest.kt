@@ -34,27 +34,95 @@ class ColorCodePatternTest {
     @Test
     fun driveStatesDarkenLeds() {
         val out = ByteArray(1800)
-        val full = ByteArray(1800)
         val g = gen()
-        gen().renderCode(5L, full)
-        val states = ByteArray(600) {
-            when {
-                it >= 300 -> ColorCodePattern.FULL
-                else -> ColorCodePattern.OFF
-            }
-        }
+        val states = ByteArray(600) { if (it >= 300) ColorCodePattern.FULL else ColorCodePattern.OFF }
         g.renderCode(5L, out, states)
         for (i in 0 until 600) {
             val v = IntArray(3) { out[i * 3 + it].toInt() and 0xFF }.sum()
-            val f = IntArray(3) { full[i * 3 + it].toInt() and 0xFF }.sum()
-            when (states[i]) {
-                ColorCodePattern.OFF -> {
-                    assertEquals("LED $i", 0, v)
-                    assertEquals("LED $i", 0, g.symbols[i].toInt())
-                }
-                else -> assertEquals("LED $i", f, v)
+            if (states[i] == ColorCodePattern.OFF) {
+                assertEquals("LED $i", 0, v)
+                assertEquals("LED $i", 0, g.symbols[i].toInt())
+            } else {
+                assertTrue("LED $i", v > 0 && g.symbols[i] in 1..3)
             }
         }
+    }
+
+    /** Symbols (0..3) of [steps] consecutive steps per LED. */
+    private fun codes(g: ColorCodePattern, steps: Int, states: ByteArray? = null, from: Long = 0L): Array<ByteArray> {
+        val out = ByteArray(1800)
+        val c = Array(600) { ByteArray(steps) }
+        for (s in 0 until steps) {
+            g.renderCode(from + s, out, states)
+            for (i in 0 until 600) c[i][s] = g.symbols[i]
+        }
+        return c
+    }
+
+    /** Fewest differing steps between two of [leds] over any 11 consecutive steps of [c]. */
+    private fun minDistance(c: Array<ByteArray>, leds: List<Int>): Int {
+        var best = Int.MAX_VALUE
+        for (w0 in 0..c[0].size - 11) {
+            for (a in leds.indices) for (b in a + 1 until leds.size) {
+                var d = 0
+                for (s in w0 until w0 + 11) if (c[leds[a]][s] != c[leds[b]][s]) d++
+                best = minOf(best, d)
+            }
+        }
+        return best
+    }
+
+    @Test
+    fun golayCodesAreFiveApartAndDualCodesSix() {
+        val all = (0 until TernaryGolay.WORDS).map { TernaryGolay.word(it) }
+        fun dist(a: ByteArray, b: ByteArray) = a.indices.count { a[it] != b[it] }
+        assertEquals(5, all.indices.minOf { i -> if (i == 0) 99 else dist(all[0], all[i]) }) // linear: weights
+        assertEquals(243, TernaryGolay.dualWords.size)
+        assertEquals(6, TernaryGolay.dualWords.filter { it != 0 }.minOf { dist(all[0], all[it]) })
+        // cyclic: every rotation of a word is a word
+        val set = all.map { it.toList() }.toHashSet()
+        for (w in all.take(50)) assertTrue(set.contains((w.toList().drop(1) + w[0])))
+    }
+
+    @Test
+    fun anyElevenStepsTellLedsApart() {
+        val g = gen()
+        assertEquals(ColorCodePattern.CODE_GOLAY, g.scheme)
+        val c = codes(g, 21, from = 1000L)
+        assertTrue(minDistance(c, (0 until 600).toList()) >= 5)
+        // A track decoded a step late does not look like another LED: the per-step colour
+        // permutation breaks the code's cyclic shifts.
+        var close = 0
+        for (i in 0 until 600) for (j in 0 until 600) {
+            if ((0 until 16).count { c[i][it] == c[j][it + 1] } >= 14) close++
+        }
+        assertEquals(0, close)
+        val counts = IntArray(4)
+        for (row in c) for (s in row) counts[s.toInt()]++
+        for (k in 1..3) assertTrue("balanced $k: ${counts.toList()}", counts[k] in 3800..4600)
+    }
+
+    @Test
+    fun fewLitLedsMoveToTheDualCode() {
+        val g = gen()
+        val lit = (0 until 600).filter { it % 3 == 0 }
+        val states = ByteArray(600) { if (it % 3 == 0) ColorCodePattern.FULL else ColorCodePattern.OFF }
+        codes(g, 3)
+        assertTrue(!g.dualCode)
+        val c = codes(g, 21, states, from = 3L)
+        assertTrue(g.dualCode)
+        assertTrue(minDistance(c, lit) >= 6)
+        for (i in 0 until 600) if (i % 3 != 0) assertTrue(c[i].all { it.toInt() == 0 })
+        // an LED lit again gets an unused word
+        val again = states.copyOf().also { it[1] = ColorCodePattern.FULL }
+        val c2 = codes(g, 21, again, from = 30L)
+        assertTrue(minDistance(c2, lit + 1) >= 5)
+    }
+
+    @Test
+    fun moreLedsThanGolayWordsUseTheRandomCode() {
+        assertEquals(ColorCodePattern.CODE_RANDOM, ColorCodePattern(800, 7L, colors).scheme)
+        assertEquals(ColorCodePattern.CODE_RANDOM, ColorCodePattern(600, 7L, colors, ColorCodePattern.CODE_RANDOM).scheme)
     }
 
     @Test

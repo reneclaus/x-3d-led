@@ -11,6 +11,7 @@ import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.colorscan.ColorCodePattern
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
@@ -388,7 +389,8 @@ class ScanController(
                 settings.fps.toDouble(),
                 previous,
                 settings.anchorStride,
-                if (previous != null) rescanPoints else emptyMap()
+                if (previous != null) rescanPoints else emptyMap(),
+                ColorCodePattern.schemeFor(settings.code, ledCount)
             )
         live = sc
         val keepRaw = _state.value.keepRawRecording
@@ -529,6 +531,8 @@ class ScanController(
      * tree alignment) and colorscan_cloud.json (tree-frame LedCloud) next to it.
      */
     private fun solve(sc: LiveColorScan, dir: File?, rescan: RescanTarget?) {
+        // Keeps the process in the foreground while solving, in case the user switches apps.
+        ScanSolveService.start(appContext)
         scope.launch {
             _state.update { it.copy(solving = true, result = null, message = null) }
             val result =
@@ -563,6 +567,8 @@ class ScanController(
                 } catch (t: Throwable) {
                     Log.e(TAG, "solve", t)
                     ScanResult(null, "3D solve failed: ${t.message}", 0, 0, emptyList(), null)
+                } finally {
+                    ScanSolveService.stop(appContext)
                 }
             _state.update { it.copy(solving = false, result = result) }
             refreshTakes()
@@ -886,6 +892,8 @@ class ScanController(
                 }
             )
             put("settings", Json.encodeToJsonElement(ColorScanSettings.serializer(), settings))
+            // The LED code the take was sent with (replay picks the decoder by it).
+            put("code", ColorCodePattern.schemeFor(settings.code, st.info.ledCount))
             put(
                 "camera",
                 buildJsonObject {

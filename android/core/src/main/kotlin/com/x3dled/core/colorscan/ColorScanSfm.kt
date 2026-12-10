@@ -184,6 +184,34 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
 
     // ------------------------------------------------------------------ live (incremental) use
 
+    /** LEDs with observations added to registered keyframes by [addObservations] since the last [update]. */
+    private val lateObs = HashSet<Int>()
+
+    /**
+     * Live use: observations found later for a keyframe already added (an LED identified by
+     * geometry-gated decoding after the keyframe went into the map). LEDs it already has are
+     * ignored.
+     */
+    fun addObservations(id: Long, leds: IntArray, xn: DoubleArray) {
+        require(xn.size == 2 * leds.size)
+        val kf = byId[id] ?: return
+        val add = leds.indices.filter { !kf.index.containsKey(leds[it]) }.distinctBy { leds[it] }
+        if (add.isEmpty()) return
+        val nk = Keyframe(
+            id,
+            kf.leds + IntArray(add.size) { leds[add[it]] },
+            kf.xn + DoubleArray(2 * add.size) { xn[2 * add[it / 2] + it % 2] }
+        )
+        keyframes[keyframes.indexOf(kf)] = nk
+        byId[id] = nk
+        if (id in indexed) {
+            for (k in add) {
+                ledObs.getOrPut(leds[k]) { ArrayList() }.add(id)
+                lateObs.add(leds[k])
+            }
+        }
+    }
+
     /** Registered keyframes observing each LED (indexed as keyframes register; live use). */
     private val ledObs = HashMap<Int, ArrayList<Long>>()
     private val indexed = HashSet<Long>()
@@ -262,8 +290,14 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             val id = keyframes[k].id
             !poses.containsKey(id) && (failures[id] ?: 0) < config.liveRetries
         } ?: keyframes.size
-        if (newly.isEmpty()) return changed
+        if (newly.isEmpty() && lateObs.isEmpty()) return changed
         val toTriangulate = HashSet<Int>()
+        for (led in lateObs) {
+            changed.add(led)
+            val n = ledObs[led]?.size ?: 0
+            if (!points.containsKey(led) || n >= 2 * (triangulatedViews[led] ?: 0)) toTriangulate.add(led)
+        }
+        lateObs.clear()
         for (id in newly) {
             val kf = byId[id]!!
             for (led in kf.leds) {

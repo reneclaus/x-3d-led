@@ -1,12 +1,12 @@
 # 3D LED Mapping Algorithms — `x-3d-led`
 
 The scan finds the 3D position of every LED on the tree from one handheld walk around it. Every
-LED shows a pseudo-random sequence of red, green and blue at once. The phone films the tree,
+LED shows its own sequence of red, green and blue at once (a word of an error-correcting code). The phone films the tree,
 works out which blob is which LED from the colour sequences alone, and then solves for both the
 camera poses and the LED positions from those identifications. No AR tracking is used: the
 identified LEDs are the features for structure from motion.
 
-The design and its measurements are in [DECISIONS.md](DECISIONS.md) 6.21–6.26. The Kotlin
+The design and its measurements are in [DECISIONS.md](DECISIONS.md) 6.21–6.32. The Kotlin
 implementation is `android/core/.../colorscan` (shared by the phone and the desktop replay
 CLI). `sim/colorscan` is the Python reference it was ported from.
 
@@ -17,7 +17,7 @@ flowchart TD
     A["WLED: every LED on a 30 Hz RGB code (DDP)"] --> C
     B["Camera2 1080p60, 1 ms exposure, ISO 400"] --> D["GPU blob detection<br/>(position, halo colour)"]
     D --> E["Frame-to-frame blob tracking"]
-    E --> C["Per-track colour decoding<br/>(latency self-calibration, 16-step windows)"]
+    E --> C["Per-track colour decoding<br/>(latency self-calibration, 11-step windows,<br/>geometry-gated decoding)"]
     C --> F["Keyframes: identified LEDs per frame (10/s)"]
     G["Game rotation vector (IMU)"] --> H["Coverage: view spread per LED"]
     F --> H
@@ -43,8 +43,23 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 
 ## 2. LED Code
 
-`ColorCodePattern`: every step, each LED shows red, green or blue, a pure function of
-(seed, step, LED index). Steps are sent over DDP at 30 Hz (`ScanLedDriver`).
+`ColorCodePattern`: every step, each LED shows red, green or blue. Steps are sent over DDP at
+30 Hz (`ScanLedDriver`).
+
+- **Golay code** (6.32, default): each LED has its own word of the cyclic ternary Golay code
+  [11,6,5] (729 words) and shows `word[step mod 11]`. Because the code is cyclic, any 11
+  consecutive steps of two LEDs differ in at least 5 places, wherever they start, so 11 steps
+  identify an LED.
+- Every step passes all LEDs' symbols through one colour permutation drawn per step. Distances
+  are unchanged, but each LED's sequence looks random. Without it a track decoded one step off
+  (a wrong latency candidate) would match a shifted word, which is another LED's word, and LEDs
+  whose words are mostly one symbol would trip the steady-light filter.
+- **Dual code at the end**: once at most 240 LEDs are lit (a rescan from the start, or a scan
+  once most localised LEDs are dark), the lit LEDs move to words of the dual subcode [11,5,6]
+  (243 words, at least 6 apart). An LED already on a dual word keeps it.
+- **Random code**: a pseudo-random symbol per (seed, step, LED). Takes before 6.32 used it, and
+  strings with more than 729 LEDs still do. `meta.json` records the code (`code`), and replay
+  picks the decoder by it.
 
 - Always-on colour keeps every LED visible in every frame, so blobs can be tracked without
   poses. Binary on/off codes break tracks on every off step (6.22).
@@ -82,10 +97,47 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 - **Latency self-calibration**: a decoder state runs per candidate latency L (15–43 ms). The one
   with the largest summed margin of accepted windows leads, and the others are dropped after 300
   accepted windows. Real scans lock at 31–35 ms.
-- **Windows**: every 16 observed steps of a track are scored against every LED's sent symbols.
-  The best LED is accepted when it leads the runner-up by 10 nats of log-likelihood.
+- **Windows**: every 11 observed steps of a track (16 with the random code) are scored against
+  every LED's sent symbols. The best LED is accepted when it leads the runner-up by 10 nats of
+  log-likelihood.
 - A track's label holds for all of its frames, including those before the window completed
   (`ColorScanSession` resolves keyframes lazily).
+
+### Geometry-gated decoding (6.32)
+
+Once the live map has a keyframe's pose, it knows where the lit localised LEDs (the anchors)
+appear in that keyframe. It also knows roughly where each LED not yet localised must be: within
+wire reach of its nearest placed strand neighbour on each side (1.25 spacings per step plus
+3 cm, neighbours up to 8 steps away). For every blob of the keyframe that is not identified,
+`LiveMapper.gateRequests` lists:
+
+- the anchors projecting within 15 px of the blob;
+- the unlocalised LEDs whose region the blob's viewing ray passes through.
+
+Lists longer than 6 LEDs are dropped. An unlocalised LED with no placed neighbour in reach can
+be anywhere and joins every list, so early in a scan nothing is gated.
+
+The worker then decodes the blob's track against its list (`ColorCodeDecoder.decodeGated`),
+scoring its last 8–16 steps against every LED as a window is. It accepts when:
+
+- the best LED overall is on the list;
+- it leads the rest of the list by 4 nats and every other LED by 1 nat, so a reflection of an
+  LED that is not on the list, or a light that is no LED, is not pinned on a candidate;
+- at most 1 step in 8 disagrees with its code.
+
+Tracks not yet identified keep their steps for 6 s for this. A gated track is labelled like a
+decoded one, and its observations go into the keyframes the map already has
+(`ColorScanSfm.addObservations`).
+
+Distinguishing among a handful of LEDs needs far fewer steps than among 600. In simulation on
+real colour data, a track seen for 8 steps was identified 74–94% of the time with gating (0–46%
+without). Replayed on five real scans:
+
+- 190–430 extra tracks were identified per scan.
+- 5–11 more LEDs were localised during the walk.
+- Fewer LEDs needed views in three of the five scans.
+- Against the reference map, 0–2 gated tracks per scan were wrong, and those look like
+  reflections of the right LED.
 
 ## 6. Keyframes and Coverage
 
@@ -189,7 +241,8 @@ Sunlight glinting off foliage, ornaments or wire makes blobs that hold one colou
 A window of such a track can match an LED's code by chance at the acceptance margin, and the
 false identification then poisons that LED's views. The decoder skips a window (does not score
 it) when at least 14 of its 16 steps have the same strongest channel. A real three-colour code
-does that with probability about 2e-5 per window. Over the afternoon takes it skipped 2–4
+does that with probability about 2e-5 per window. With the Golay code's 11-step windows the
+limit is 10 of 11 (about 4e-4 per window). Over the afternoon takes it skipped 2–4
 thousand windows per take, and no real LED lost its identification.
 
 ## 8. Tree Frame
@@ -221,8 +274,10 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
 - On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
   multi-take desktop solve, seeded from the live map (6.31). If the seeded solve places fewer
   than 95% of the live-localised LEDs or registers under 80% of the keyframes, it is redone
-  from scratch and the better of the two is kept. Both walks see mostly the same LEDs, so they register into one frame
-  without any point-cloud alignment. The result replaces the tree's map and its keyframes.
+  from scratch and the better of the two is kept. Both walks see mostly the same LEDs, so they
+  register into one frame without any point-cloud alignment. The result replaces the tree's map and its keyframes.
+- The solve runs under a foreground service (`ScanSolveService`, 6.32), so it keeps going at
+  full speed if the user switches apps.
 - At most 2400 keyframes (about three scans) are kept: the earlier scans are thinned evenly, the
   new one is kept whole. Solve time grows with keyframes, about 1.5x a single scan for a rescan.
 

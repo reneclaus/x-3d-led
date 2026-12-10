@@ -318,7 +318,10 @@ class ColorScanSession(
         return FrameResult(ids, leds, found.size)
     }
 
-    /** Every accepted window (with [Config.logIdentifications]): (frame index, track id, LED, first step, last step). */
+    /**
+     * Every accepted window (with [Config.logIdentifications]): (frame index, track id, LED, first
+     * step, last step), and a sixth value 1 for a gated identification ([gate]).
+     */
     val identLog = ArrayList<LongArray>()
 
     /** Keyframe id -> blob track ids (same order as the blobs), for diagnosis. */
@@ -389,6 +392,43 @@ class ColorScanSession(
     }
 
     fun keyframeTimeNs(index: Int): Long = stored[index].timeNs
+
+    /**
+     * The [index]-th keyframe's blobs whose tracks are not identified (yet): track ids and
+     * undistorted normalised coordinates, for geometry-gated decoding ([gate]).
+     */
+    fun unlabelledBlobs(index: Int): Pair<IntArray, DoubleArray> {
+        val kf = stored[index]
+        val ids = ArrayList<Int>()
+        val xn = ArrayList<Double>()
+        for (i in kf.tracks.indices) {
+            if (trackLed.containsKey(kf.tracks[i])) continue
+            val p = undistort(kf.u[i].toDouble(), kf.v[i].toDouble(), kf.k)
+            ids.add(kf.tracks[i])
+            xn.add(p.first)
+            xn.add(p.second)
+        }
+        return ids.toIntArray() to xn.toDoubleArray()
+    }
+
+    /** Tracks identified by [gate]. */
+    var gatedTracks = 0
+        private set
+
+    /**
+     * Geometry-gated decoding of a track ([ColorCodeDecoder.decodeGated]) against the LEDs that
+     * can be where it was seen. Returns its LED: the label it already has if it was identified
+     * meanwhile, the gated identification, or -1.
+     */
+    fun gate(trackId: Int, candidates: IntArray): Int {
+        trackLed[trackId]?.let { return it }
+        val id = decoder.decodeGated(trackId, candidates) ?: return -1
+        trackLed[trackId] = id.led
+        identifiedWindows[id.led]++
+        gatedTracks++
+        if (config.logIdentifications) identLog.add(longArrayOf(frameCount, id.trackId.toLong(), id.led.toLong(), id.firstStep, id.lastStep, 1L))
+        return id.led
+    }
 
     /** Up (unit, camera coordinates) at the [index]-th keyframe from its orientation, if known. */
     fun keyframeGravityUpCam(index: Int): DoubleArray? =

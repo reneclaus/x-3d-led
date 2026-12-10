@@ -25,7 +25,12 @@ data class ColorScanSettings(
      * LEDs localised by the live map go dark except every n-th along the strand, which stay lit
      * as tracking anchors (DECISIONS.md 6.29); 0 keeps every LED lit.
      */
-    val anchorStride: Int = 4
+    val anchorStride: Int = 4,
+    /**
+     * LED code ([ColorCodePattern.CODE_GOLAY] or [ColorCodePattern.CODE_RANDOM]); takes recorded
+     * before it was added used the random code.
+     */
+    val code: String = ColorCodePattern.CODE_GOLAY
 )
 
 /** LED drive levels: peak channel value for a full-on symbol, per-channel gains. */

@@ -43,6 +43,8 @@ cd android && ./gradlew :core:runColorScan --args="<take> --latency-ms 27"
 
 # Simulate localised LEDs going dark (every 4th kept as an anchor)
 cd android && ./gradlew :core:runColorScan --args="<take> --simulate-off --anchor-stride 4 --live-out live.json"
+# Live map with and without geometry-gated decoding (A/B)
+cd android && ./gradlew :core:runColorScan --args="<take> --live [--no-gate] --dump diag.json"
 
 # Python reference; several takes are solved jointly, --truth scores against a reference
 .venv/bin/python -m sim.colorscan <take> [<take> ...] --truth truth.json

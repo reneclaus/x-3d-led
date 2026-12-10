@@ -49,6 +49,10 @@ in [DECISIONS.md](DECISIONS.md).
   (DECISIONS 6.29). Dimming the anchors did not help on the real tree and was removed (6.31).
 - [x] Sunlight glints no longer cause false identifications; rescans seed the joint solve from
   the tree-started live map (DECISIONS 6.31).
+- [x] Error-correcting LED codes (ternary Golay, dual subcode once few LEDs are lit, 11-step
+  windows) and geometry-gated decoding of short tracks against the LEDs the live map allows at
+  their place; the solve runs under a foreground service (DECISIONS 6.32). To verify on the
+  phone.
 
 ### Trees and Animations
 - [x] Multi-tree profiles (`TreeProfileStore`) with a built-in demo tree, rename, delete, JSON
@@ -64,12 +68,5 @@ in [DECISIONS.md](DECISIONS.md).
    only on the phone screen (it is hard to watch the screen while walking around the tree).
    The code must stay decodable, for example by changing brightness or adding white steps for
    LEDs that still need views.
-2. **Phone solve time**: measure the solve on the phone after the 6.25 speed-ups (about 70 s
-   before) and move it off the critical path if needed.
-3. **Geometry-guided second decode** for the last few missing LEDs: project each missing LED's
-   interpolated position into the frames and score the blobs there against its code.
-4. **Error-correcting LED codes** (DECISIONS 6.31): replace the random code with a cyclic
-   ternary Golay code, and its 243-word dual subcode once few LEDs are lit (rescans, end of a
-   scan), so that tracks seen for only 11–12 steps can be identified. Simulated on real colour
-   evidence: a 12-step track is identified 78–90% of the time against 40–63% now. Needs a phone
-   scan to confirm.
+2. **Phone check of 6.32**: scan and rescan with the Golay code and geometry-gated decoding,
+   and confirm the solve keeps running when switching apps.

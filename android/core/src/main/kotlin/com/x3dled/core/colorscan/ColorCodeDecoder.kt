@@ -45,10 +45,32 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
          * in ~1/50,000 windows (two-symbol codes, 6.31: ~1/230).
          */
         val maxSameClass: Int = 14,
+        /**
+         * Geometry-gated decoding ([decodeGated], DECISIONS.md 6.32): steps kept per track, the
+         * fewest and most steps scored, the margin over the other candidates and over every
+         * other LED, and the most steps whose colour may disagree with the winner's code.
+         */
+        val gateHistory: Int = 24,
+        val gateMinSteps: Int = 8,
+        val gateMaxSteps: Int = 16,
+        val gateMargin: Double = 4.0,
+        val gateOutMargin: Double = 1.0,
+        val gateMaxMismatchFraction: Double = 0.125,
+        /** Tracks not identified yet are kept this long after last seen, for [decodeGated]. */
+        val gateRetainNs: Long = 6_000_000_000L,
         /** Keep [trackWindowsScored] (desktop diagnosis; grows with every track). */
         val countTrackWindows: Boolean = false,
         val stepCapacity: Int = 8192
-    )
+    ) {
+        companion object {
+            /**
+             * The decoder for a take's LED code: 11-step windows for the Golay code (any 11
+             * consecutive steps tell its words apart, DECISIONS.md 6.32), 16 for the random code.
+             */
+            fun forCode(code: String): Config =
+                if (code == ColorCodePattern.CODE_GOLAY) Config(window = 11, maxSameClass = 10) else Config()
+        }
+    }
 
     data class Identification(
         val trackId: Int,
@@ -73,6 +95,17 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val ev = DoubleArray(3 * config.window)
         var filled = 0
         var lastSeenNs = 0L
+
+        /** Last [Config.gateHistory] finished steps (ring), for [decodeGated]. */
+        val hSteps = LongArray(config.gateHistory)
+        val hEv = DoubleArray(3 * config.gateHistory)
+        var hCount = 0
+
+        /** A window of this track was accepted (it is not kept for gating once idle). */
+        var identified = false
+
+        /** [hCount] at the last gated attempt (a new attempt needs new steps). */
+        var gateTried = 0
     }
 
     private inner class Hypothesis(val latencyNs: Long) {
@@ -84,6 +117,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     private val hyps = ArrayList(config.latencyCandidatesMs.map { Hypothesis((it * 1e6).toLong()) })
     private val score = DoubleArray(ledCount)
     private var frames = 0
+    private var lastFrameNs = 0L
 
     /** Latency of the leading hypothesis (ms). */
     val latencyMs: Double get() = leader().latencyNs / 1e6
@@ -161,6 +195,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
                 acc.curCount++
             }
         }
+        lastFrameNs = frameTimeNs
         if (++frames % 30 == 0) expire(frameTimeNs)
         maybeLock()
         return out
@@ -186,6 +221,10 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val w = acc.filled
         acc.steps[w] = acc.curStep
         for (c in 0 until 3) acc.ev[3 * w + c] = acc.curSum[c] / acc.curCount
+        val hw = acc.hCount % config.gateHistory
+        acc.hSteps[hw] = acc.curStep
+        for (c in 0 until 3) acc.hEv[3 * hw + c] = acc.ev[3 * w + c]
+        acc.hCount++
         acc.filled++
         if (acc.filled < config.window) return null
         acc.filled = 0
@@ -228,7 +267,94 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         if (margin < config.minMargin) return null
         h.accepted++
         h.marginSum += margin
+        acc.identified = true
         return Identification(trackId, best, margin, acc.steps[0], acc.steps[config.window - 1])
+    }
+
+    /** Gated decodes attempted / accepted ([decodeGated]). */
+    var gateAttempts = 0L
+        private set
+    var gateAccepted = 0L
+        private set
+
+    /**
+     * Decodes a track against a short list of LEDs that geometry allows at its place
+     * (DECISIONS.md 6.32): the live map knows the camera pose of a keyframe the track is in,
+     * where the lit localised LEDs are and roughly where each unlocalised LED must be (within
+     * wire reach of its placed strand neighbours). With a handful of candidates instead of every
+     * LED, fewer steps tell them apart.
+     *
+     * The track's last [Config.gateMinSteps]..[Config.gateMaxSteps] steps are scored against every
+     * LED, as a window is. Accepted when the best LED overall is a candidate, leads the other
+     * candidates by [Config.gateMargin] and every other LED by [Config.gateOutMargin] (a reflection
+     * of an LED outside the list, or a light that is no LED, is not pinned on a candidate), and
+     * at most [Config.gateMaxMismatchFraction] of the steps' colours disagree with its code.
+     * Each attempt needs steps not seen by the previous one.
+     */
+    fun decodeGated(trackId: Int, candidates: IntArray): Identification? {
+        if (candidates.isEmpty() || firstStep < 0) return null
+        val acc = leader().tracks[trackId] ?: return null
+        // A track that has ended still holds its last step unfinished: add it to the history.
+        if (acc.curCount > 0 && acc.curStep >= firstStep && lastFrameNs - acc.lastSeenNs > IDLE_NS &&
+            (acc.hCount == 0 || acc.hSteps[(acc.hCount - 1) % config.gateHistory] < acc.curStep)
+        ) {
+            val hw = acc.hCount % config.gateHistory
+            acc.hSteps[hw] = acc.curStep
+            for (c in 0 until 3) acc.hEv[3 * hw + c] = acc.curSum[c] / acc.curCount
+            acc.hCount++
+            acc.curCount = 0
+        }
+        if (acc.hCount <= acc.gateTried) return null
+        val n = minOf(acc.hCount, config.gateHistory, config.gateMaxSteps)
+        if (n < config.gateMinSteps) return null
+        val idx = IntArray(n) { (acc.hCount - n + it) % config.gateHistory }
+        if (acc.hSteps[idx[0]] < firstStep) return null
+        acc.gateTried = acc.hCount
+        gateAttempts++
+        // a steady light, as for windows (same fraction of the steps)
+        val cls = IntArray(n) { k ->
+            val o = 3 * idx[k]
+            val e0 = acc.hEv[o]
+            val e1 = acc.hEv[o + 1]
+            val e2 = acc.hEv[o + 2]
+            if (e0 >= e1 && e0 >= e2) 0 else if (e1 >= e2) 1 else 2
+        }
+        val same = (0 until 3).maxOf { c -> cls.count { it == c } }
+        if (same >= kotlin.math.ceil(n * config.maxSameClass.toDouble() / config.window)) return null
+        score.fill(0.0)
+        for (k in 0 until n) {
+            val sym = symbols[(acc.hSteps[idx[k]] % cap).toInt()]
+            val o = 3 * idx[k]
+            val e0 = acc.hEv[o]
+            val e1 = acc.hEv[o + 1]
+            val e2 = acc.hEv[o + 2]
+            for (led in 0 until ledCount) {
+                score[led] += when (sym[led].toInt()) {
+                    1 -> e0
+                    2 -> e1
+                    3 -> e2
+                    else -> config.logEpsOff
+                }
+            }
+        }
+        var best = 0
+        for (led in 1 until ledCount) if (score[led] > score[best]) best = led
+        if (best !in candidates) return null
+        var secondIn = Double.NEGATIVE_INFINITY
+        var bestOut = Double.NEGATIVE_INFINITY
+        val isCand = candidates.toHashSet()
+        for (led in 0 until ledCount) {
+            if (led == best) continue
+            if (led in isCand) secondIn = maxOf(secondIn, score[led]) else bestOut = maxOf(bestOut, score[led])
+        }
+        val margin = score[best] - secondIn
+        if (margin < config.gateMargin || score[best] - bestOut < config.gateOutMargin) return null
+        var mismatch = 0
+        for (k in 0 until n) if (symbols[(acc.hSteps[idx[k]] % cap).toInt()][best].toInt() - 1 != cls[k]) mismatch++
+        if (mismatch > config.gateMaxMismatchFraction * n) return null
+        gateAccepted++
+        acc.identified = true
+        return Identification(trackId, best, minOf(margin, score[best] - bestOut), acc.hSteps[idx[0]], acc.hSteps[idx[n - 1]])
     }
 
     /** True when the window's steps are nearly all one colour class (a steady light, not a code). */
@@ -244,7 +370,12 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     }
 
     private fun expire(nowNs: Long) {
-        for (h in hyps) h.tracks.values.removeIf { nowNs - it.lastSeenNs > config.maxTrackIdleNs }
+        for (h in hyps) {
+            h.tracks.values.removeIf {
+                val idle = nowNs - it.lastSeenNs
+                idle > config.maxTrackIdleNs && (it.identified || idle > config.gateRetainNs)
+            }
+        }
     }
 
     /** Largest summed margin; within 1% of it, the candidate nearest the default latency. */
@@ -261,5 +392,10 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val l = sorted[0]
         hyps.clear()
         hyps.add(l)
+    }
+
+    private companion object {
+        /** A track unseen this long has ended (its unfinished step can be used). */
+        const val IDLE_NS = 100_000_000L
     }
 }
