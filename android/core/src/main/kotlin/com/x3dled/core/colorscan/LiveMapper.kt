@@ -20,7 +20,13 @@ class LiveMapper(
     /** Added to session keyframe ids (rescans: the take's [ScanKeyframes.TAKE_ID_STRIDE] base). */
     private val idBase: Long = 0L,
     /** LEDs already localised by earlier scans (a rescan): off from the start unless anchors. */
-    prior: Set<Int> = emptySet()
+    private val prior: Set<Int> = emptySet(),
+    /**
+     * Their positions (a rescan: the tree's map in any similarity frame): new keyframes register
+     * against them from the start instead of the map being built from the new walk alone, where
+     * most LEDs are dark.
+     */
+    priorPoints: Map<Int, DoubleArray> = emptyMap()
 ) {
     data class Config(
         /** A keyframe joins the map this long after capture, when its tracks have been decoded. */
@@ -37,7 +43,7 @@ class LiveMapper(
 
     class Keyframe(val id: Long, val timeNs: Long, val leds: IntArray, val xn: DoubleArray)
 
-    private val sfm = ColorScanSfm(fxPixels, config.sfm)
+    private val sfm = ColorScanSfm(fxPixels, config.sfm).also { it.seedKnownPoints(priorPoints) }
     private var taken = 0
 
     /** LEDs localised so far (never reset). */
@@ -125,7 +131,7 @@ class LiveMapper(
         val cand = HashSet<Int>()
         for (led in changed) for (d in -STRAND_REACH..STRAND_REACH) if (led + d in 0 until ledCount) cand.add(led + d)
         val good = HashMap<Int, Boolean>()
-        fun isGood(led: Int) = good.getOrPut(led) { wellPlaced(led) }
+        fun isGood(led: Int) = good.getOrPut(led) { (led in prior && sfm.points.containsKey(led)) || wellPlaced(led) }
         for (led in cand.sorted()) {
             if (localized[led] || !isGood(led) || !strandConsistent(led, ::isGood)) continue
             localized[led] = true
@@ -170,12 +176,30 @@ class LiveMapper(
         const val STRAND_SLACK = 1.4
     }
 
+    /**
+     * A seed for the final solve when the live map is a sound start: at least half of the
+     * keyframes handed over registered. A weak map (e.g. a rescan where most LEDs are dark from
+     * the start) would otherwise steer the whole solve (2026-12-10: 30 LEDs instead of 595).
+     */
+    fun seedOrNull(): ColorScanSolve.Seed? =
+        if (registeredCount >= 20 && registeredCount >= 0.5 * keyframeCount) ColorScanSolve.Seed(poses(), points()) else null
+
+    /** LEDs a solve started from this map should place at least; fewer means it went wrong. */
+    val expectedPoints: Int get() = (0.95 * localizedCount).toInt()
+
     /** The live map's poses and points, to seed the final solve. */
     fun poses(): Map<Long, ColorScanSfm.Pose> = HashMap(sfm.poses)
 
-    /** Points most of whose views agree with them (a poorly supported live point would stick). */
+    /**
+     * Points most of whose views agree with them (a poorly supported live point would stick),
+     * and a rescan's known points that this walk did not see (dark LEDs: still the tree's map).
+     */
     fun points(): Map<Int, DoubleArray> = sfm.points.filter { (led, _) ->
         val q = sfm.ledQuality(led)
-        q != null && q.inliers >= 3 && q.inliers >= 0.6 * q.views
+        if (led in prior && (q == null || q.views < 3)) {
+            true
+        } else {
+            q != null && q.inliers >= 3 && q.inliers >= 0.6 * q.views
+        }
     }.mapValues { it.value.copyOf() }
 }

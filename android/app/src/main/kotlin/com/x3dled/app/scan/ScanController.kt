@@ -178,6 +178,9 @@ class ScanController(
     /** The rescan target's stored keyframes, loaded when the target is set. */
     @Volatile private var rescanKeyframes: ScanKeyframes? = null
 
+    /** The rescan target's measured LED positions (the live map starts from them). */
+    @Volatile private var rescanPoints: Map<Int, DoubleArray> = emptyMap()
+
     init {
         scope.launch {
             treeProfileStore.rescanTarget.collect { id -> loadRescanTarget(id) }
@@ -190,6 +193,11 @@ class ScanController(
             withContext(Dispatchers.IO) { treeProfileStore.loadKeyframes(it.id) }
         }
         rescanKeyframes = kfs
+        rescanPoints =
+            profile?.cloud?.leds
+                ?.filter { it.status == LedStatus.MEASURED }
+                ?.associate { it.index to doubleArrayOf(it.x, it.y, it.z) }
+                .orEmpty()
         val target =
             if (profile != null && kfs != null) {
                 RescanTarget(
@@ -379,7 +387,8 @@ class ScanController(
                 p.height,
                 settings.fps.toDouble(),
                 previous,
-                settings.anchorStride
+                settings.anchorStride,
+                if (previous != null) rescanPoints else emptyMap()
             )
         live = sc
         val keepRaw = _state.value.keepRawRecording
@@ -528,7 +537,12 @@ class ScanController(
                     val solved = sc.solve()
                     val r = solved.result
                     val cloud = solved.cloud
-                    if (dir != null) writeSolve(dir, stats, solved, rescan)
+                    // The take's result files are for diagnosis: failing to write them must not
+                    // lose the solve.
+                    if (dir != null) {
+                        runCatching { writeSolve(dir, stats, solved, rescan) }
+                            .onFailure { Log.w(TAG, "writing the solve to ${dir.name}", it) }
+                    }
                     val ledCount = stats["ledCount"] as Int
                     val height =
                         cloud?.leds?.filter {
@@ -574,6 +588,7 @@ class ScanController(
                     buildJsonObject {
                         stats.forEach { (k, v) ->
                             when (v) {
+                                is Double -> put(k, v.takeIf { it.isFinite() })
                                 is Number -> put(k, v)
                                 is Boolean -> put(k, v)
                                 else -> put(k, v.toString())

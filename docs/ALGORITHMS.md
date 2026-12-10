@@ -114,13 +114,18 @@ Coverage, shown live as counts and yellow rings:
    points.
 3. **Triangulation**: random view pairs at 2° or more; the point that at least half the views
    agree with (within 4 px) is kept, so a few wrong observations cannot veto an LED.
-4. **Bundle adjustment** (Huber, EJML) whenever the registered set grows by 30%, at most 80 free
-   keyframes, then a final adjustment over everything; LEDs with median residual over 3 px are
-   dropped.
+4. **Bundle adjustment** (Huber, EJML) whenever the registered set grows by 30%, then a final
+   adjustment over everything; LEDs with median residual over 3 px are dropped. When only some
+   keyframes are free (at most 80), the others' observations stay in as fixed constraints:
+   leaving them out let points drift from their other views and diverged on a scan where most
+   LEDs went dark (6.30).
 5. **Strand-assisted placement**: consecutive LEDs are never more than 1.1 median spacings apart
    (except at the joins between 50-LED strings). LEDs seen from a narrow range of directions are
    re-estimated with a prior at the position interpolated from their neighbours. LEDs whose views
    split into two consistent positions take the one next to a neighbour (6.25).
+6. **Strand outliers**: an LED with at least two placed strand neighbours within 2 steps, none of
+   them within 1.4 median spacings per step, is dropped. It is interpolated and listed as needing
+   views. These are consistently mislabelled tracks (6.30).
 
 ### Live map (6.28)
 
@@ -142,8 +147,14 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
     metres with the median strand spacing.
   - At least one strand neighbour within 2 steps passes the same checks and is no further than
     1.4 × 9.3 cm per step. This rejects tracks that are consistently mislabelled.
-- On stop, the final solve starts from the live poses and the points most of whose views agree.
-  It does not initialise again: about 2 s instead of 6 s on the desktop.
+- On stop, a first scan's final solve starts from the live poses and the points most of whose
+  views agree, if at least half the keyframes registered live. It does not initialise again:
+  about 1–2 s instead of 6–9 s on the desktop (10 s on the phone). When LEDs went dark during the
+  walk it is also more complete than a solve from scratch. If it places fewer than 95% of the
+  live-localised LEDs, the solve is redone from scratch.
+- In a rescan the live map starts from the tree's measured positions. New keyframes register
+  against the lit anchors from the first second, and the LEDs that need views are localised in
+  that frame. The final joint solve still runs from scratch, which was more accurate (6.30).
 - Cost on the desktop, replaying the three 2026-12-10 takes: 2.2–2.4 s of CPU in total over
   79–114 s scans. Per update the median is 0.5 ms and the 95th percentile about 10 ms; global
   adjustments peak at 350 ms. That is a few percent of one core, so the phone's background

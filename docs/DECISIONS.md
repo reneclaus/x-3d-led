@@ -480,3 +480,41 @@ This document records architectural and minor design decisions made during imple
   - Whether the dimmed anchors still decode at a distance.
   - Whether the remaining lit LEDs are easy to spot.
 
+### 6.30 First Phone Scans with the Live Map: Rescan Solve Failure Fixed (2026-12-10)
+- **What happened**: the user scanned a new tree (13:22, 69 s) and then rescanned it (13:24, 47 s). Both takes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1322/`, with the tree's profile and keyframes.
+  - The first scan worked. 563 LEDs were localised live, and by the end only 175 LEDs were lit (150 anchors and 25 still to place). The seeded final solve took 10.2 s on the phone. 574 LEDs were placed, but LED 492 was 94 cm off, and the tip LEDs 37–45 were missing.
+  - The rescan failed with "3D solve failed: Unexpected special floating-point value NaN".
+- **Causes**:
+  1. **Bundle adjustment on a keyframe subset.**
+     - When more keyframes were registered than an adjustment frees (80), the observations from the other keyframes were left out.
+     - Each point was then fitted to its few free views only, drifting away from its other views. A single fixed camera also leaves the scale free.
+     - On scans with every LED lit this went unnoticed: keyframes saw hundreds of LEDs. With LEDs dark, keyframes saw 13–50, and the adjustment diverged (median residual 1 → 184 px). The final filter then dropped every LED.
+     - Solved from scratch, the first scan gave 0 LEDs. The phone avoided this only because the live map seeded the solve.
+     - Fix: the other keyframes' observations always stay in, as fixed constraints. The first scan unseeded now gives 574 LEDs; the reference takes are unchanged (594–597 LEDs, worst 1.3–3.5 cm).
+  2. **Seeding from a weak live map.**
+     - In the rescan most LEDs were dark from the start: 171 lit LEDs, 140 identified. The live map, built from the new walk alone, registered 33 of 210 keyframes and only from 21 s.
+     - The joint solve, seeded from it, registered the old scan against a handful of points and placed 30 LEDs. With no residuals the result carried a NaN, and writing `colorscan.json` threw, which discarded the whole result.
+     - Fixes:
+       - Seed only when at least half the keyframes registered live.
+       - Redo the solve from scratch when a seeded solve places fewer than 95% of the live-localised LEDs.
+       - Write non-finite numbers as `null`; a failure while writing the take's result files no longer loses the solve.
+- **Rescan live map starts from the tree's map** (`LiveMapper.priorPoints`, `ColorScanSfm.seedKnownPoints`): the tree profile's measured positions for the LEDs not needing views.
+  - Replayed on the 13:24 rescan:
+    - The first pose comes at 1 s, against 21 s.
+    - 163 of 210 keyframes registered, against 33.
+    - 9 of the 26 LEDs needing views were localised live, including tip LEDs 37–45.
+  - If no keyframe registers within 100 keyframes (the tree was moved), the map falls back to building from the walk.
+- **Rescan final solve runs from scratch.**
+  - Seeded from the tree-started live map: 594 LEDs, 96.8% within 3 cm of the reference.
+  - From scratch: 593 LEDs, 99.7% within 3 cm, 0.29 cm median, worst 5.2 cm. It takes about 6 s against 4 s on the desktop, so this is the choice.
+  - A first scan keeps its seed: on the 13:22 scan, seeded gave 99.1% within 3 cm with all keyframes registered; from scratch gave 98.4% with 386 of 574 keyframes registered.
+- **Strand outliers**:
+  - LED 492 in the first scan's map and LED 529 in the rescan sat 60–98 cm from all of their placed strand neighbours.
+  - The final solve now drops such LEDs (`ColorScanSfm.strandOutliers`), the same rule as the live strand check (6.28). They are interpolated and listed as needing views. On the reference takes this only removed take 1's LED 320.
+- **Dimmed anchors on the real tree**:
+  - `wled.bin` records the sent levels, so the same LEDs can be compared at full level and at 40%. Their median blob signal at 40% was 93% of the full-level signal (blobs saturate), and no dimmed observation was near the detection threshold.
+  - The rescan's low identification count (140) is just the 171 lit LEDs, not a decoding failure. Its decoder did not lock the display latency with so few windows: 27 ms, against 23 ms in the first scan.
+- **Still open**:
+  - The tree saved from the first scan carries LED 492 at the wrong place. A new rescan replaces the map.
+  - A first-scan solve from scratch, the fallback, registers only two-thirds of the keyframes on dark-LED takes. Batch PnP struggles with 13–14 LEDs per keyframe where the live map, registering in time order, does not.
+

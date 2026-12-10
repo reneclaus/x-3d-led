@@ -35,6 +35,12 @@ cd android && ./gradlew :core:runColorScan --args="<takeB> --keyframes-in a.kfs 
 # solve is seeded from it
 cd android && ./gradlew :core:runColorScan --args="<take> --live-out live.json --tree-out cloud.json"
 
+# A phone rescan as the phone runs it: the tree's keyframes, its map as the live map's start
+cd android && ./gradlew :core:runColorScan --args="<take> --keyframes-in tree.kfs --prior-cloud tree.json --live"
+
+# Pin the decoder's display latency (diagnosis)
+cd android && ./gradlew :core:runColorScan --args="<take> --latency-ms 27"
+
 # Simulate localised LEDs going dark (every 4th kept as an anchor, anchors dimmed to 40%)
 cd android && ./gradlew :core:runColorScan --args="<take> --simulate-off --anchor-stride 4 --anchor-dim 0.4 --live-out live.json"
 

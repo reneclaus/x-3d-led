@@ -27,11 +27,25 @@ class LiveMapperTest {
     /** LED [FALSE_LED] is consistently seen at the wrong place (a mislabelled track). */
     private val falsePoint = doubleArrayOf(tree[FALSE_LED][0] + 0.3, tree[FALSE_LED][1] - 0.2, tree[FALSE_LED][2] + 0.25)
 
-    /** A walk round the tree, 0.5 px noise, 25% of LEDs missing per view. */
-    private fun keyframes(): List<LiveMapper.Keyframe> {
-        val rnd = Random(5)
-        return List(150) { k ->
-            val ang = Math.toRadians(300.0 * k / 149)
+    /**
+     * A walk round the tree, 0.5 px noise, 25% of LEDs missing per view. With [darkAfter], from
+     * that keyframe on only every 4th LED (anchors) and LEDs in [stillLit] are seen, as when
+     * localised LEDs go dark.
+     */
+    private fun keyframes(
+        count: Int = 150,
+        darkAfter: Int = Int.MAX_VALUE,
+        stillLit: Set<Int> = emptySet(),
+        falseLed: Boolean = true,
+        seed: Int = 5,
+        /** Share of the anchors seen per view once dark (a real walk saw 13-50 LEDs per view). */
+        darkSeen: Double = 1.0,
+        /** Share of observations labelled with the wrong LED (false identifications). */
+        mislabelled: Double = 0.0
+    ): List<LiveMapper.Keyframe> {
+        val rnd = Random(seed)
+        return List(count) { k ->
+            val ang = Math.toRadians(300.0 * k / (count - 1))
             val eye = doubleArrayOf(2.3 * cos(ang), 2.3 * sin(ang), 1.1 + 0.3 * sin(3 * ang))
             val z = unit(doubleArrayOf(-eye[0], -eye[1], 0.9 - eye[2]))
             val x = unit(CsMath.cross(z, doubleArrayOf(0.0, 0.0, 1.0)))
@@ -42,7 +56,9 @@ class LiveMapperTest {
             val xn = ArrayList<Double>()
             for (i in 0 until n) {
                 if (rnd.nextDouble() < 0.25) continue
-                val c = CsMath.mulVec3(r, if (i == FALSE_LED) falsePoint else tree[i])
+                if (k >= darkAfter && i !in stillLit && (i % 4 != 0 || rnd.nextDouble() > darkSeen)) continue
+                val src = if (rnd.nextDouble() < mislabelled) tree[rnd.nextInt(n)] else tree[i]
+                val c = CsMath.mulVec3(r, if (falseLed && i == FALSE_LED) falsePoint else src)
                 leds.add(i)
                 xn.add((c[0] + t[0]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
                 xn.add((c[1] + t[1]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
@@ -106,6 +122,68 @@ class LiveMapperTest {
         assertTrue(ids.size >= 195, "placed ${ids.size}")
         val errs = CsTestMath.alignedErrors(ids.map { seeded.points[it]!! }, ids.map { tree[it] })
         assertTrue(errs.max() < 0.02, "seeded max ${errs.max()}")
+    }
+
+    @Test
+    fun finalSolveDropsLedsOutOfWireReachOfTheirNeighbours() {
+        val input = keyframes().map { Triple(it.id, it.leds, it.xn) }
+        val r = ColorScanSolve.solve(input, fx)
+        assertFalse(FALSE_LED in r.points, "the mislabelled LED is not placed")
+        assertTrue(FALSE_LED in r.strandOutliers)
+        assertTrue(r.points.size >= 195, "placed ${r.points.size}")
+    }
+
+    @Test
+    fun batchSolveHoldsWhenMostLedsGoDark() {
+        // 400 keyframes (more than one bundle adjustment frees), all but some anchors dark after
+        // 60, a few false labels. A subset adjustment that ignored the fixed keyframes' views
+        // diverged on the real 2026-12-10 13:22 scan (DECISIONS 6.30); this synthetic walk is
+        // better conditioned and does not reproduce that, but guards the scenario.
+        val kfs = keyframes(count = 400, darkAfter = 60, falseLed = false, darkSeen = 0.3, mislabelled = 0.02)
+        val r = ColorScanSolve.solve(kfs.map { Triple(it.id, it.leds, it.xn) }, fx)
+        assertTrue(r.ok)
+        assertTrue(r.points.size >= 195, "placed ${r.points.size}")
+        assertTrue(r.residualP50Px < 1.0, "residual ${r.residualP50Px}")
+        val ids = r.points.keys.toList()
+        val errs = CsTestMath.alignedErrors(ids.map { r.points[it]!! }, ids.map { tree[it] })
+        assertTrue(errs.max() < 0.03, "max ${errs.max()}")
+    }
+
+    @Test
+    fun rescanLiveMapStartsFromTheTreesMap() {
+        // The tree's map (a similarity of the truth, as a stored tree frame would be) without
+        // LEDs 60..69, which this walk should localise; the rest are dark except anchors.
+        val need = (60 until 70).toSet()
+        fun mapFrame(i: Int) = doubleArrayOf(0.5 * tree[i][1] + 1.0, -0.5 * tree[i][0], 0.5 * tree[i][2] - 0.3)
+        val known = (0 until n).filter { it !in need }.associateWith { mapFrame(it) }
+        val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 4), prior = known.keys, priorPoints = known)
+        assertEquals(n - need.size, m.localizedCount)
+        val kfs = keyframes(count = 60, darkAfter = 0, stillLit = need, falseLed = false, seed = 9)
+        m.addKeyframe(kfs[0])
+        m.update(kfs[0].timeNs)
+        assertEquals(1, m.registeredCount, "registered against the known points from the first keyframe")
+        for (kf in kfs.drop(1)) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+        }
+        assertTrue(m.registeredCount >= 55, "registered ${m.registeredCount}")
+        assertTrue(need.count { m.localized[it] } >= 8, "localised ${need.filter { m.localized[it] }}")
+        val ids = need.filter { m.localized[it] }
+        // Placed in the tree map's own frame (no alignment): within 1 cm (0.5 map units per metre).
+        val errs = ids.map { i -> CsMath.norm(DoubleArray(3) { m.point(i)!![it] - mapFrame(i)[it] }) / 0.5 }
+        assertTrue(errs.max() < 0.01, "max ${errs.max()} m")
+        // Points the walk did not see stay in the seed for the final solve.
+        assertTrue(m.points().size >= n - need.size)
+    }
+
+    @Test
+    fun resultWithoutResidualsStillWritesValidJson() {
+        val r = ColorScanSolve.Result(
+            ok = true, keyframes = 3, registered = 3, points = emptyMap(), poses = emptyMap(), ledStats = emptyMap(),
+            residualP50Px = Double.NaN, residualP90Px = Double.NaN, seconds = 1.0
+        )
+        val text = kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), r.toJson())
+        assertTrue("\"residualP50Px\":null" in text, text)
     }
 
     @Test

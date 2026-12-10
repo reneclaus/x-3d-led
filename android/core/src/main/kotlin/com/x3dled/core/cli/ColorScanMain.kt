@@ -27,7 +27,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * and `--keyframes-out` writes the combined keyframes; `--live` runs the [LiveMapper] during the
  * replay as the phone does, reports its cost and lag and seeds the final solve from it, and
  * `--live-out` writes when and where each LED was localised; `--simulate-off` replays the take as if
- * localised LEDs other than every `--anchor-stride`-th had been turned off)
+ * localised LEDs other than every `--anchor-stride`-th had been turned off; `--prior-cloud tree.json`
+ * starts a rescan's live map from the tree's map as the phone does)
  */
 object ColorScanMain {
     @JvmStatic
@@ -44,6 +45,8 @@ object ColorScanMain {
         var anchorStride = LiveMapper.Config().anchorStride
         var simulateOff = false
         var anchorDim = 1.0
+        var latencyMs: Double? = null
+        var priorCloud: File? = null
         var i = 0
         while (i < args.size) {
             if (args[i] == "--live") {
@@ -57,6 +60,12 @@ object ColorScanMain {
                 live = true
                 simulateOff = true
                 i++
+            } else if (args[i] == "--prior-cloud") {
+                priorCloud = File(args[i + 1])
+                i += 2
+            } else if (args[i] == "--latency-ms") {
+                latencyMs = args[i + 1].toDouble()
+                i += 2
             } else if (args[i] == "--anchor-dim") {
                 anchorDim = args[i + 1].toDouble()
                 i += 2
@@ -97,6 +106,7 @@ object ColorScanMain {
         val identLogs = ArrayList<List<LongArray>>()
         val scoredLogs = ArrayList<Map<Int, Int>>()
         var seed: ColorScanSolve.Seed? = null
+        var seedMinPoints = 0
         val liveJson = StringBuilder()
         for ((ti, dir) in takes.withIndex()) {
             val replay = TakeReplay(dir)
@@ -106,7 +116,9 @@ object ColorScanMain {
             fun newSession() = ColorScanSession(
                 ledCount,
                 ColorScanSession.Config(
-                    decoder = ColorCodeDecoder.Config(countTrackWindows = dump != null),
+                    decoder = ColorCodeDecoder.Config(countTrackWindows = dump != null).let { c ->
+                        latencyMs?.let { c.copy(latencyCandidatesMs = doubleArrayOf(it), defaultLatencyMs = it) } ?: c
+                    },
                     logIdentifications = dump != null,
                     priorCaptured = prior
                 )
@@ -114,7 +126,13 @@ object ColorScanMain {
             val session = newSession()
             val base = (firstTake + ti) * ScanKeyframes.TAKE_ID_STRIDE
             val mapper = if (live) {
-                LiveMapper(ledCount, replay.fxPixels(), LiveMapper.Config(anchorStride = anchorStride), base, if (simulateOff) prior else emptySet())
+                // A rescan on the phone has the tree's LEDs dark from the start (recorded in the
+                // take) and its map as the live map's start.
+                val priorPts = priorCloud?.let { readCloudPoints(it) }?.filterKeys { it in prior }.orEmpty()
+                LiveMapper(
+                    ledCount, replay.fxPixels(), LiveMapper.Config(anchorStride = anchorStride), base,
+                    if (simulateOff || priorCloud != null) prior else emptySet(), priorPts
+                )
             } else {
                 null
             }
@@ -135,7 +153,12 @@ object ColorScanMain {
             if (mapper != null) {
                 liveStats.finish(mapper, session)
                 liveStats.report(dir.name, mapper)
-                seed = ColorScanSolve.Seed(mapper.poses(), mapper.points())
+                // as on the phone: only a first scan's final solve starts from the live map
+                if (firstTake == 0 && takes.size == 1) {
+                    seed = mapper.seedOrNull()
+                    seedMinPoints = mapper.expectedPoints
+                    if (seed == null) println("  live map too weak to seed the final solve")
+                }
                 if (liveJson.isNotEmpty()) liveJson.append(",")
                 liveJson.append(liveStats.json(dir.name, mapper))
             }
@@ -176,12 +199,13 @@ object ColorScanMain {
         val all = kfs!!
         val ledCount = all.ledCount
         val t1 = System.nanoTime()
-        val solved = TreeSolve.solve(all, seed = seed)
+        val solved = TreeSolve.solve(all, seed = seed, seedMinPoints = seedMinPoints)
         liveOut?.writeText("[$liveJson]")
         val r = solved.result
         val keyframes = all.solveInput()
         println("not reconstructed: ${(0 until ledCount).filter { it !in r.points }}")
         println("strand-assisted: ${r.strandAssisted.sorted()}")
+        println("strand outliers (dropped): ${r.strandOutliers.sorted()}")
         println(
             "sfm: ok=${r.ok} registered ${r.registered}/${r.keyframes} keyframes, " +
                 "${r.points.size} LEDs, residual px p50 ${r.residualP50Px}; " +
@@ -235,6 +259,18 @@ object ColorScanMain {
             println("keyframes: ${solved.keyframes.takes} takes, ${solved.keyframes.keyframes.size} keyframes -> $it (${it.length() / 1024} KiB)")
         }
     }
+}
+
+/** Measured LED positions from a tree-frame LedCloud JSON or a tree profile JSON (`cloud`). */
+private fun readCloudPoints(f: File): Map<Int, DoubleArray> {
+    val root = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).jsonObject
+    val cloud = root["cloud"]?.jsonObject ?: root
+    return cloud["leds"]!!.jsonArray.map { it.jsonObject }
+        .filter { it["status"]?.jsonPrimitive?.content == "MEASURED" }
+        .associate { o ->
+            o["index"]!!.jsonPrimitive.content.toInt() to
+                doubleArrayOf(o["x"]!!.jsonPrimitive.content.toDouble(), o["y"]!!.jsonPrimitive.content.toDouble(), o["z"]!!.jsonPrimitive.content.toDouble())
+        }
 }
 
 /** Replays the phone's live-mapping loop: one SfM update whenever new keyframes are due. */

@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import com.x3dled.core.colorscan.ColorScanSession
-import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.LiveMapper
 import com.x3dled.core.colorscan.ScanKeyframes
@@ -43,7 +42,9 @@ class LiveColorScan(
     /** A rescan: the tree's earlier keyframes, solved together with this take's. */
     private val previous: ScanKeyframes? = null,
     /** [com.x3dled.core.colorscan.ColorScanSettings.anchorStride]; 0 keeps every LED lit. */
-    private val anchorStride: Int = 4
+    private val anchorStride: Int = 4,
+    /** A rescan: the tree's measured LED positions, which the live map starts from. */
+    private val priorPoints: Map<Int, DoubleArray> = emptyMap()
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -337,7 +338,8 @@ class LiveColorScan(
             fx,
             LiveMapper.Config(anchorStride = anchorStride),
             (previous?.takes ?: 0) * ScanKeyframes.TAKE_ID_STRIDE,
-            prior
+            prior,
+            priorPoints.filterKeys { it in prior }
         ).also {
             mapper = it
             if (prior.isNotEmpty()) publish(it)
@@ -433,10 +435,11 @@ class LiveColorScan(
         val kfs =
             previous?.plusTake(take, gravity, fx)
                 ?: ScanKeyframes.firstTake(session.ledCount, sensorOrientation, take, gravity, fx)
-        // Start from the live map: its poses and well-supported points (seconds instead of a
-        // full solve from scratch).
-        val seed = mapper?.takeIf { !mapFailed && it.registeredCount >= 2 }?.let { ColorScanSolve.Seed(it.poses(), it.points()) }
-        return TreeSolve.solve(kfs, neighbourSpacingM, seed = seed)
+        // A first scan starts from the live map (its poses and well-supported points): faster,
+        // and more complete when LEDs went dark during the walk. A rescan's joint solve runs
+        // from scratch, which was more accurate on the 2026-12-10 rescan (DECISIONS 6.30).
+        val m = mapper?.takeIf { !mapFailed && previous == null }
+        return TreeSolve.solve(kfs, neighbourSpacingM, seed = m?.seedOrNull(), seedMinPoints = m?.expectedPoints ?: 0)
     }
 
     /** Decoder statistics for the take's colorscan.json. */

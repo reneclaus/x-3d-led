@@ -118,9 +118,41 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         if (finalAdjust) {
             finalBundle()
             if (config.strandAssist) strandAssist()
+            dropStrandOutliers()
         }
         return true
     }
+
+    /**
+     * Removes LEDs that cannot be where they are: at least two strand neighbours within 2 steps
+     * are placed, yet none is within wire reach (1.4 median spacings per step). Such a point
+     * comes from a consistently mislabelled track (2026-12-10: LEDs 320 and 529, 60-98 cm from
+     * all neighbours); without it the LED is interpolated and asked for again.
+     */
+    private fun dropStrandOutliers() {
+        val u = medianNeighbourDistance()
+        if (u.isNaN()) return
+        val drop = points.keys.filter { led ->
+            val x = points[led]!!
+            var placed = 0
+            var near = false
+            for (d in -2..2) {
+                val y = points[led + d] ?: continue
+                if (d == 0) continue
+                placed++
+                if (CsMath.norm(sub(x, y)) <= 1.4 * u * kotlin.math.abs(d)) near = true
+            }
+            placed >= 2 && !near
+        }
+        for (led in drop) {
+            points.remove(led)
+            strandAssisted.remove(led)
+        }
+        strandOutliers.addAll(drop)
+    }
+
+    /** LEDs removed by [dropStrandOutliers]. */
+    val strandOutliers = HashSet<Int>()
 
     /** LEDs placed (or moved) by [strandAssist] rather than by triangulation alone. */
     val strandAssisted = HashSet<Int>()
@@ -164,6 +196,22 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     /** Views an LED had when it was last triangulated (live use: redone as the views double). */
     private val triangulatedViews = HashMap<Int, Int>()
 
+    private var knownPoints = false
+
+    /**
+     * Live use: LED positions already known (a rescan: the tree's map, any similarity frame).
+     * New keyframes are registered against them by PnP from the first one, without an initial
+     * pair; a known point is re-triangulated from new views only once it has 32 of them.
+     */
+    fun seedKnownPoints(known: Map<Int, DoubleArray>) {
+        if (known.size < 8) return
+        for ((led, x) in known) {
+            points[led] = x.copyOf()
+            triangulatedViews[led] = 16
+        }
+        knownPoints = true
+    }
+
     /** Per LED (live use): views agreeing with its point, and its 3D uncertainty in SfM units. */
     class LedQuality(val views: Int, val inliers: Int, val spreadDeg: Double, val sigma: Double)
 
@@ -176,7 +224,15 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
      */
     fun update(): Set<Int> {
         val changed = HashSet<Int>()
-        if (poses.isEmpty()) {
+        if (poses.isEmpty() && knownPoints) {
+            // Known points (a rescan) that no keyframe could be registered against: the tree
+            // was moved or reshaped. Fall back to building the map from scratch.
+            if (keyframes.size >= KNOWN_POINTS_GIVE_UP) {
+                knownPoints = false
+                points.clear()
+                triangulatedViews.clear()
+            }
+        } else if (poses.isEmpty()) {
             if (keyframes.size < config.liveInitMinKeyframes || keyframes.size - lastInitTry < config.liveInitRetryKeyframes) return changed
             lastInitTry = keyframes.size
             if (!initialise(config.liveInitCandidates)) return changed
@@ -193,6 +249,8 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             val pose = if (known >= 8) pnp(kf) else null
             if (pose != null) {
                 poses[kf.id] = pose
+                // registered against known points: the first such pose fixes the gauge
+                if (originId < 0) originId = kf.id
                 indexed.add(kf.id)
                 newly.add(kf.id)
             } else {
@@ -257,7 +315,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             val kf = byId[id]!!
             for ((k, led) in kf.leds.withIndex()) if (led in pts) obs.add(Obs(id, led, kf.xn[2 * k], kf.xn[2 * k + 1]))
         }
-        bundleAdjust(obs, tolerance = 1e-3, free = window, fixedObservations = true, iterations = config.liveBaIterations)
+        bundleAdjust(obs, tolerance = 1e-3, free = window, iterations = config.liveBaIterations)
         return pts
     }
 
@@ -960,17 +1018,14 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     /**
      * Levenberg-Marquardt with the Schur complement on points, Huber weights by IRLS. The free
      * keyframes are [free] when given, otherwise at most [maxKeyframes] evenly spread ones; the
-     * origin pose is always fixed. With [fixedObservations], observations from keyframes that are
-     * not free still constrain the points (a local adjustment against a fixed surrounding);
-     * otherwise they are left out. Allocation-free inner loops: this runs every few keyframes
-     * during a live scan.
+     * origin pose is always fixed. Observations from keyframes that are not free still constrain
+     * the points. Allocation-free inner loops: this runs every few keyframes during a live scan.
      */
     private fun bundleAdjust(
         obsIn: List<Obs>,
         maxKeyframes: Int = config.maxBaKeyframes,
         tolerance: Double = 1e-6,
         free: Collection<Long>? = null,
-        fixedObservations: Boolean = false,
         iterations: Int = config.baIterations
     ) {
         val freeKf =
@@ -986,7 +1041,10 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
                 }
                 ).filter { it != originId && poses.containsKey(it) }
         val kIdx = HashMap<Long, Int>(freeKf.size * 2).also { m -> freeKf.forEachIndexed { i, k -> m[k] = i } }
-        val obs = if (fixedObservations) obsIn else obsIn.filter { kIdx.containsKey(it.kf) || it.kf == originId }
+        // Observations from keyframes that are not free stay in as fixed constraints: without them
+        // a point seen by few free keyframes drifts away from its other views, and with a single
+        // fixed camera the scale is free (2026-12-10 scan with LEDs going dark: BA diverged).
+        val obs = obsIn
         val nc = freeKf.size
         val no = obs.size
         if (nc == 0 || no == 0) return
@@ -1325,6 +1383,9 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     }
 
     private companion object {
+        /** Keyframes without a single registration before known points are given up (live use). */
+        const val KNOWN_POINTS_GIVE_UP = 100
+
         val IDENTITY_POSE = Pose(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), DoubleArray(3))
 
         fun sq(x: Double) = x * x

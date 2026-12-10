@@ -23,7 +23,9 @@ object ColorScanSolve {
         val residualP90Px: Double,
         val seconds: Double,
         /** LEDs placed or moved with the help of their strand neighbours. */
-        val strandAssisted: Set<Int> = emptySet()
+        val strandAssisted: Set<Int> = emptySet(),
+        /** LEDs dropped for being out of wire reach of all their placed strand neighbours. */
+        val strandOutliers: Set<Int> = emptySet()
     ) {
         fun summary(): String =
             if (!ok) {
@@ -40,8 +42,9 @@ object ColorScanSolve {
                 put("ok", ok)
                 put("keyframes", keyframes)
                 put("registered", registered)
-                put("residualP50Px", residualP50Px)
-                put("residualP90Px", residualP90Px)
+                // NaN (no residuals) is not valid JSON
+                put("residualP50Px", residualP50Px.takeIf { it.isFinite() })
+                put("residualP90Px", residualP90Px.takeIf { it.isFinite() })
                 put("solveSeconds", seconds)
                 put("strandAssisted", buildJsonArray { strandAssisted.sorted().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
                 extra.forEach { (k, v) -> put(k, v) }
@@ -83,7 +86,8 @@ object ColorScanSolve {
             residualP50Px = q(0.5),
             residualP90Px = q(0.9),
             seconds = (System.nanoTime() - t0) / 1e9,
-            strandAssisted = HashSet(sfm.strandAssisted)
+            strandAssisted = HashSet(sfm.strandAssisted),
+            strandOutliers = HashSet(sfm.strandOutliers)
         )
     }
 }
