@@ -11,6 +11,8 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    // Dense linear algebra (SVD, eigen, Cholesky) for the colour-scan SfM.
+    implementation(libs.ejml.ddense)
 
     testImplementation(platform(libs.junit5.bom))
     testImplementation(libs.junit5.jupiter)
@@ -42,4 +44,11 @@ tasks.register<JavaExec>("runAnimSmoke") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.x3dled.core.cli.AnimSmokeMain")
+}
+
+tasks.register<JavaExec>("runColorScan") {
+    group = "application"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.x3dled.core.cli.ColorScanMain")
+    maxHeapSize = "3g"
 }

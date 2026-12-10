@@ -33,6 +33,11 @@ class WledClient(
         parseWledInfo(raw, device.ddpPort)
     }
 
+    /** Raw JSON from a WLED endpoint such as `/json/info` or `/json/cfg` (diagnostics). */
+    suspend fun fetchRawJson(path: String): Result<String> = runCatching {
+        transport.httpGet("${baseUrl()}$path")
+    }
+
     suspend fun setState(
         on: Boolean? = null,
         brightness: Int? = null,

@@ -259,3 +259,112 @@ This document records architectural and minor design decisions made during imple
   - Simulator (all 65 bench sessions; mean composite −0.13 pp, 18 better / 13 worse): measured 95.06% → 95.24%, outliers 1.33% → 1.38%, p95 error 3.23 → 3.43 cm, interpolated median error 8.7 → 9.7 cm.
   - Live replay of Tree7 with two-cycle confirmation: 110 LEDs locked, 103 of them correct (5 wrong, 2 without reference).
   - The idle-glow change needs a new recording to measure, because existing recordings have the glow baked in.
+
+### 6.21 Capture Lab (Phase 0 of an ARCore-free scan redesign)
+- **Context**: Tree6–Tree8 showed that the 30 fps / 33 ms auto-exposure ARCore camera sets the slot length. Frames are unreliable for about 40 ms around every LED change, so slots need about 95 ms. The long exposure saturates LEDs, which rules out colour coding, and blurs them in motion. The proposed redesign drops ARCore: high-fps Camera2 colour capture, LEDs that stay lit in one of several colours while coding (so they can be tracked frame to frame without poses), our own SfM on identified LEDs, adaptive LED density and retirement, and a tree-map scan UI. Phase 0 collects real data to test its assumptions before any rewrite. The Pixel 8a rear camera offers 1080p at 120/240 fps only as a constrained high-speed session (AE compensation and lock, no guaranteed manual exposure), 1080p60 with full manual control in a normal session, and sensor timestamps on the same clock as the IMU.
+- **Decision**: A separate **Lab** tab records takes without touching the existing scan:
+  - Camera2 sends a preview output to a `SurfaceTexture` on a dedicated GL thread (`LabGlPipeline`). Each frame is copied to RGBA8 in sensor orientation (SurfaceTexture's transform also rotates to portrait, so only its crop is used). A 5x5 blurred `max(R,G,B)` image feeds 7x7 local-maximum detection gated on contrast over a radius-8 ring, then each blob gets its centroid, peak, background, mean colour, area and saturated-pixel count in an SSBO. Readback uses fences, two frames late, so the GL thread never waits on the GPU. About 30 fps of frames are also drawn into the rotated portrait preview.
+  - While recording, the H.264 encoder's input surface is a second, direct camera output (PTS = sensor timestamp, MP4 rotation hint = sensor orientation). Measured on the Pixel 8a: in a high-speed session a preview-type output (`SurfaceTexture`) receives only about 90 of 120 fps (about 97 at 240 fps; 60 with the sensor timestamp base), and only the first frame of each batch (30 fps) once a video output is present. Only the encoder output receives every frame: a 25 s take decoded to 3016 frames at 119.2 fps with two gaps. So video is full rate and `blobs.bin` holds the live-processed subset (30 fps in HS modes, all frames at 60 fps). Full-rate blob extraction runs offline on the video, with `blobs.bin` as the compression-artefact check. Full-rate GPU processing on the phone would need an `ImageReader` (PRIVATE, video-encode usage) output imported into GL through JNI (`AHardwareBuffer` → `EGLImage`), not a `SurfaceTexture`.
+  - Files per take in `files/lab/<name>/`: `meta.json` (settings, camera characteristics with derived 1080p intrinsics, WLED `/json/info`, `state` and `cfg`), `blobs.bin` (every live-processed frame), `video.mp4`, `capture.csv` (per-frame exposure, ISO, frame duration, rolling-shutter skew, focus, OIS, AE/AF/AWB state, WB gains, intrinsics, crop), `imu.csv` (gyro, accel, game rotation vector at the fastest rate), `wled.bin` (exact RGB bytes and send times of every LED frame) and `events.csv` (AE lock, exposure steps, LED segments, Far/Mid/Close distance tags and marks). Formats are in `LabRecordIo` and are read by `sim/lab_read.py`.
+  - `LabLedDriver` sends DDP from its own high-priority thread (sleep, then spin to each deadline) and plays `LabPatternGenerator` schedules: strip timing (whole strip off/R/off/G/off/B/off/W), colour code RGB (always lit), RGB+off, binary white, and static colours. Each takes an active-LED fraction redrawn every 5 s. Presets cover strip timing at 15–60 Hz, a manual exposure sweep at 60 fps, colour-code walks at 120 and 60 fps (far lap, then close lap), density steps, a binary comparison and a 240 fps check. Advanced settings expose every knob.
+- **Status**: Verified on the phone 2026-12-09; eight takes recorded against the real tree (results in 6.22).
+
+### 6.22 Phase 0 Results: 1080p60 Manual Exposure + Always-On RGB Colour Code + Own SfM
+- **Data**: eight Lab takes of the real tree (2026-12-09, unchanged since Tree6), pulled to `/wsl_storage/one-wire-hub/captures/lab-2026-12-09/` with the analysis scripts in `analysis/scripts`. Every video frame was re-detected offline with a NumPy copy of the GPU detector plus extra colour features. On frames both saw, the offline blobs match the live `blobs.bin` blobs one for one (median 0.13 px), so H.264 compression does not disturb positions. Video timestamps align to sensor time within 0.1–0.6 ms. Correctness was judged three ways: whole-strip colours (strip-timing takes), self-consistency (short decode windows against the same track's long decode) and 3D (our reconstruction aligned to Tree6).
+- **Camera**:
+  - High-speed sessions (120/240 fps) ignore the exposure request: auto exposure with −2 EV locks at the full frame time (8.05 ms at 120 fps, 4.0 ms at 240) and only lowers ISO. LEDs saturate (35–65% of bright blobs), glow spreads onto the foliage, and a walk detects about 450 blobs per frame for about 300 lit LEDs.
+  - A normal 1080p60 session honours manual exposure exactly (0.24–8 ms at ISO 400), and the live GPU pipeline processes every frame (59.97 fps).
+  - Rolling-shutter readout is 7.6 ms (HS 120) and 18.1 ms as reported (60 fps). The best timing fit uses 0.6× the reported 60 fps value.
+  - White balance stayed locked at the same gains in every take.
+- **WLED timing**:
+  - A DDP frame shows 26 ms after it is sent at HS and 23 ms in the 60 fps takes, on all LEDs at once (no LED-index skew), with ±4 ms jitter.
+  - Steps from 15 to 50 Hz mostly arrive, but 3–4% of colour steps and about 11% of off steps show late or not at all (UDP over Wi-Fi). At 60 Hz, 27% of steps are lost: the controller is capped at 42 fps (`hw.led.fps`).
+  - So 30 Hz steps with ±3 ms guard bands at step edges; observations inside the guard are dropped. The latency can be self-calibrated: total decode confidence peaks at the right value within ±4 ms.
+- **Colour**:
+  - Classification uses a Gaussian per colour on the chromaticity of each blob's unsaturated above-half-level pixels ("halo" colour); the intensity-weighted mean colour the GPU reports now is about twice as error-prone.
+  - Strip-timing takes (the whole strip one colour): 0.28% error at 8 ms and 0.21% at 4 ms. Green LEDs read as green with a third blue (0.10/0.59/0.31), well apart from white (0.31/0.24/0.45).
+  - Per-LED codes in the still exposure sweep: the interior of a step is 0.4% wrong, and errors cluster within 4 ms of step edges. By exposure: 0.24 ms 0.9–1.3%, 0.5 ms 0.1–1.2%, 1 ms 0.6–2.3%, 2 ms 1.8–7.4%, 8 ms 5.5–12%. Longer exposures see more LEDs (148 → 361 labelled LEDs per frame) but spread more glow and crosstalk.
+- **Decoding without poses**:
+  - Blobs are tracked frame to frame with a global-shift prediction and 5 px matching, bridging up to 3 (60 fps) or 6 (120 fps) missed frames. Each track window of 16 clean steps is scored against all 600 sent symbol sequences, and the best LED is kept when it leads the runner-up by at least 10 nats of log-likelihood.
+  - Against long-track labels, at a 10-nat margin: still 60 fps, 85–94% of windows kept with 0.02–0.09% wrong; walk at 60 fps, 2 ms, 20 Hz, 98% kept with 0.00% wrong; walk at HS 120, 30 Hz, 94% kept with 0.74% wrong.
+  - Distinct LEDs identified: walk60 476 in 31 s, walk120 554 in 37 s, density120 (all LEDs lit) 553 in 13.5 s.
+  - The binary white comparison (same tracker, on/off evidence) identified 81 LEDs in 17 s against 424 in the first 10 s of the colour walk. Off steps break tracks, so binary codes need pose-guided association (today's design).
+  - Decode yield falls with image speed. At 60 fps, the share of blobs decoded is 0.66 below 100 px/s, 0.43 at 200–300 px/s, 0.21 at 450–700 px/s and 0.13 above 700 px/s; about 300 px/s is 12°/s of rotation. HS 120 is lower at every speed (0.36 when slow), because of the glow clutter.
+- **3D from decoded IDs alone (no ARCore, no IMU)**: essential-matrix initialisation, PnP registration of keyframes (10/s), triangulation at 2° or more, and Huber bundle adjustment; the result is similarity-aligned to Tree6:
+  - walk60 (31 s): 455 LEDs, median error 0.5 cm, 91% within 3 cm, 97% within 8 cm.
+  - walk120 (37 s): 454 LEDs, 0.7 cm median, 97% within 8 cm.
+  - All colour takes merged (about 2 min of footage): 568 of 600 LEDs, 0.8 cm median, 96% within 8 cm. This includes the tip LEDs 34–45 that no ARCore scan has measured. Most of the 20 LEDs more than 8 cm off sit at the 9.2 cm strand spacing from their neighbours, while Tree6 puts them 15–20 cm from theirs, so Tree6 is the wrong one there. Real errors include LED 84 (96 cm) and LED 69.
+  - The close-up laps registered poorly: they moved fast (350–800 px/s), and foliage near the camera carries coded glow.
+- **Decision (approach going forward)**:
+  - **Camera**: a normal Camera2 session at 1080p60 with manual exposure around 1 ms (0.5–2 ms), ISO 400, white balance and focus locked, and every frame processed on the GPU.
+  - **LEDs**: always-on RGB code at 30 Hz.
+  - **Pipeline**: pose-free tracking and decoding (16-step windows, 10-nat margin), with our own incremental SfM and bundle adjustment on the decoded IDs.
+  - **UI**: should keep image motion under about 300 px/s.
+  - High-speed 120/240 fps is dropped, because its exposure cannot be shortened and live processing only gets 30 fps. Binary codes are dropped for the new scan. ARCore is not needed for the geometry.
+- **Next**:
+  - Phase 1: the reference pipeline goes into `sim/colorscan` with tests and an evaluation CLI.
+  - Phase 3: a Kotlin port in `core` (tracker, decoder, SfM) and a live colour scan in the Lab tab.
+
+
+### 6.23 Colour Scan Phase 1 and 3: Reference Pipeline, Kotlin Port, Live Lab Scan
+- **Phase 1 (offline reference)**: `sim/colorscan` (colour model, tracker, decoder with latency self-calibration, incremental SfM with SciPy bundle adjustment, a synthetic take generator) with tests in `sim/tests/test_colorscan.py`. CLI: `python -m sim.colorscan TAKES… --truth truth.json`. On walk60 it gives 429 LEDs at 0.55 cm median against Tree6 from re-detected video blobs, and 404 LEDs at 0.72 cm from the live GPU blobs, which lack the halo colour.
+- **Kotlin port (`core/colorscan`)**: `BlobTracker`, `ColorModel`, `ColorCodeDecoder` (streaming, five latency hypotheses, locked after 300 accepted windows), `ColorScanSfm`, `ColorScanSession`, `ColorScanSolve` and `ColorScanTreeFrame`. Linear algebra uses EJML (`org.ejml:ejml-ddense`, SVD/Cholesky/null space) rather than hand-written decompositions. Desktop parity on walk60 with live blobs: 452 LEDs identified, 409 reconstructed, 0.49 cm median against Tree6, 93% within 3 cm. Decoding takes 0.8 s and SfM 6 s for the 31 s take. `./gradlew :core:runColorScan --args="<take>… --out pts.json --tree-out cloud.json"` replays recorded takes.
+- **Tree frame**:
+  - Up is gravity from the game rotation vector at each keyframe, rotated into the world frame by the keyframe pose and averaged. On walk60 it lies 1.05° from Tree6's up. Without IMU data, the normal of the plane through the camera centres is used, signed by the phone's portrait-up: 3.9°. Phone-up alone is about 9° off.
+  - Scale comes from the median distance between neighbouring LEDs (9.3 cm on the Tree6 string; walk60 is then 2% off).
+  - The cloud then goes through `StrandPriorProcessor` and `TreeNormalizer`, like ARCore scans.
+- **Halo colour on the GPU**: `DETECT_CS` now also writes hr/hg/hb, the mean colour of the unsaturated above-half-level pixels (0 when all are saturated). Blob records grow from 10 to 13 floats; readers take the count from the header and `blobFields`, so older takes still load.
+- **Live Lab scan (Phase 3)**: the "Live colour scan" preset runs 1080p60 with manual 1 ms exposure at ISO 400, continuous AF, all LEDs on the RGB code at 30 Hz, and no video. While recording:
+  - The LED driver reports each sent step, and GPU blobs, capture results (exposure, rolling skew, per-frame intrinsics) and GRV samples feed one `ColorScan` worker thread.
+  - The HUD banner shows LEDs identified, image speed (red above 300 px/s), latency and keyframes. Identified blobs get a white dot.
+  - On Stop, the SfM runs on the phone and writes `colorscan.json` (stats, SfM points, alignment) and `colorscan_cloud.json` (a tree-frame `LedCloud`). "Save as tree profile" adds it to the Trees tab.
+  - The usual recording files (blobs, wled, capture, imu) are still written, so every live take can be replayed on the desktop.
+- **Phase 2 (LED scheduling) deferred**:
+  - With every LED coded, density120 (HS 120, about 560 blobs per frame) still accepted 72% of windows with 0.23% wrong and identified 552 LEDs in 14 s. The take stopped before its 50%/25% steps, so there is no real-data comparison yet.
+  - Retiring identified LEDs would remove the features that register poses.
+  - The Lab's "Active LEDs" setting can A/B 100% against 50% with the live scan before any scheduler is built.
+- **Not done yet**:
+  - A live tree map or coverage guidance; the Lab shows counts and speed only.
+  - The switch-over setting in the Scan tab and ARCore removal (Phase 4/5), until live scans have been tried on the phone.
+  - Merging a colour scan into an existing profile (`CloudMerger`).
+
+### 6.24 First Live Colour Scan (2026-12-10)
+- **Take**: `lab_20261210_083837_colorscan`, 79 s, saved to `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/`.
+- **Result**:
+  - On the phone: 598/600 LEDs identified, all 773 keyframes registered, 585 LEDs placed. The solve took 78 s (9 s on the desktop, with the same result).
+  - Against Tree6: 0.41 cm median, 92% within 3 cm, 96.5% within 8 cm, scale 1% off, up 0.8° off.
+  - Decode latency locked at 31 ms (32 ms by the Python grid search), not the 23 ms of Phase 0, so the candidate grid now runs 15–43 ms.
+- **Speed warning was too strict**:
+  - Median image speed was 200 px/s, and 29% of frames were above 300 px/s.
+  - At 1 ms exposure, the share of blobs decoded only fell from 0.44 (100–200 px/s) to 0.38 (450–700 px/s); the collapse in 6.22 was at 2 ms.
+  - The warning threshold is now 600 px/s.
+- **Robust triangulation**:
+  - 10 of the 15 missing LEDs had been seen in dozens of keyframes over 20–77 s. A few wrong observations vetoed them, because the widest-baseline pair and median-error gates were not robust to them.
+  - Triangulation now tries random pairs (RANSAC) and keeps an LED when at least half its views agree; the final cleanup drops outlier views instead of the LED.
+  - Replay: 595 LEDs placed with unchanged accuracy; the recovered LEDs are 0.2–3.5 cm from Tree6. walk60 went from 409 to 417 LEDs.
+- **Coverage feedback during the scan**:
+  - An LED is *captured* once it has been identified in ≥5 keyframes spread over ≥2 s.
+  - The banner shows captured, "need more views" and "not found" counts.
+  - Yellow rings mark not-yet-captured LEDs in the image, interpolated between their identified strand neighbours (or extrapolated one step past two of them).
+  - On this take the rule flagged 9 LEDs, which include 4 of the 5 still unplaced; the fifth, LED 48, fails on view consistency, not on coverage.
+  - The solve message lists the LEDs not placed.
+
+### 6.25 Second Live Colour Scan, Strand-Assisted Placement, View-Spread Coverage (2026-12-10)
+- **Take**: `lab_20261210_102443_colorscan`, 91 s, with yellow coverage rings. On the phone: 594/600 identified, 771/771 keyframes registered, 585 LEDs placed in 70 s; 0.41 cm median against Tree6.
+- **The two live scans agree better with each other than with Tree6**: aligned to each other, 92% of LEDs are within 1 cm and 99% within 3 cm, but both have the same 3.5% of LEDs more than 8 cm from Tree6. Tree6 is wrong there. The merged solve of both takes (598/600 LEDs) is the new reference: `merged_colorscan_cloud.json` (tree frame) next to the takes.
+- **What was still wrong**:
+  - Views from a narrow range of directions (under about 8°) fix an LED across its rays but not along them: LEDs 372 (take 1), 376 and 498 (take 2) were 5–7 cm off, and LEDs seen only from under 2° (316, 320, 443, 466, 471) were left out.
+  - Views that split into two consistent positions, each with about half the views (LEDs 50, 83, 166, 246; one side is a reflection, glow spot or long mislabelled track showing the same code), failed the majority rule and were left out.
+  - Never seen or seen in only a few frames: 463, 508 and 584 in both takes (bottom, under branches), and 20, 336 and 529 in take 2.
+- **Strand-assisted placement** (`ColorScanSfm.strandAssist`, after the final bundle):
+  - Consecutive LEDs on this tree are never more than 1.1 median spacings apart (99th percentile), except at the joins between 50-LED strings.
+  - Narrow-view and single-direction LEDs are re-estimated from their rays plus a Gaussian prior (0.3 spacings) at the position interpolated from well-placed neighbours.
+  - LEDs with split views take the split position that sits within 1.25 spacings of a neighbour, when it is clearly better supported than the other positions. A well-placed LED that fits neither neighbour gets the same check, in case a reflection had the majority.
+  - Replay against the merged reference: take 1 places 596 LEDs (was 595) with worst error 1.3 cm (was 6.6); take 2 places 594 (was 585) with worst error 2.9 cm (was 5.8). Results list the assisted LEDs (`strandAssisted` in colorscan.json).
+- **Solve speed**: PnP skips RANSAC when the neighbouring keyframe's pose already explains 80% of the points, and the bundle adjustments during registration use at most 80 free keyframes and stop at 1e-4 relative improvement. Desktop SfM went from 8.0 to 5.1 s with the same accuracy; the phone should drop from about 70 s to about 45 s (not yet measured).
+- **Coverage from view spread**:
+  - Each frame now carries the camera orientation from the game rotation vector (`ColorScanTreeFrame.worldFromCamera`). Per LED the session tracks the widest angle between its world viewing rays, which is parallax: panning while standing still does not add to it.
+  - Captured now means at least 5 keyframes and a spread of at least 12°. The 2 s time span is only the fallback without IMU data.
+  - Offline, ray spread from the IMU predicts reconstruction quality: under 3° LEDs were not placed, and 3–10° covers the 3–6 cm errors.
+  - On these two walks the new rule flags about the same LEDs as the time rule (11 and 28 against 9 and 25, catching the same unplaced LEDs), because the user kept walking. It matters when someone lingers in one place.
+- **Not changed**: the decode itself. Long tracks with a single accepted window carry most of the wrong labels, but the rate of 3D-inconsistent views does not depend on a track's accepted/scored ratio, so there is no cheap decode-side filter. The remaining misses need views (coverage guidance), or a geometry-guided second decode that projects each missing LED's interpolated position into the frames and scores the blobs found there against its code.
