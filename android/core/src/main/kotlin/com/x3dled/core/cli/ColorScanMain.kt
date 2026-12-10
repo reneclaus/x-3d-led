@@ -4,10 +4,15 @@ import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.LiveMapper
 import com.x3dled.core.colorscan.ScanKeyframes
+import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TakeReplay
 import com.x3dled.core.colorscan.TreeSolve
 import java.io.File
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Runs the Kotlin colour-scan pipeline on recorded scan takes (several are merged into one
@@ -15,11 +20,14 @@ import java.io.File
  * parity checks against `python -m sim.colorscan`.
  *
  * `./gradlew :core:runColorScan --args="<take_dir> [<take_dir> ...] --out positions.json [--tree-out cloud.json] [--dump diag.json]
- * [--keyframes-in tree.kfs] [--keyframes-out tree.kfs] [--max-keyframes N]"`
+ * [--keyframes-in tree.kfs] [--keyframes-out tree.kfs] [--max-keyframes N] [--live] [--live-out live.json] [--anchor-stride N]"`
  * (`--dump` writes keyframe observations, poses, track ids and accepted windows for offline
  * diagnosis; `--tree-out` writes the tree-frame [com.x3dled.core.model.LedCloud]: metres, z up, gaps filled;
  * `--keyframes-in` adds the takes to a tree's stored [ScanKeyframes] like a rescan on the phone,
- * and `--keyframes-out` writes the combined keyframes)
+ * and `--keyframes-out` writes the combined keyframes; `--live` runs the [LiveMapper] during the
+ * replay as the phone does, reports its cost and lag and seeds the final solve from it, and
+ * `--live-out` writes when and where each LED was localised; `--simulate-off` replays the take as if
+ * localised LEDs other than every `--anchor-stride`-th had been turned off)
  */
 object ColorScanMain {
     @JvmStatic
@@ -31,9 +39,31 @@ object ColorScanMain {
         var keyframesIn: File? = null
         var keyframesOut: File? = null
         var maxKeyframes = ScanKeyframes.MAX_KEYFRAMES
+        var live = false
+        var liveOut: File? = null
+        var anchorStride = LiveMapper.Config().anchorStride
+        var simulateOff = false
+        var anchorDim = 1.0
         var i = 0
         while (i < args.size) {
-            if (args[i] == "--keyframes-in") {
+            if (args[i] == "--live") {
+                live = true
+                i++
+            } else if (args[i] == "--live-out") {
+                live = true
+                liveOut = File(args[i + 1])
+                i += 2
+            } else if (args[i] == "--simulate-off") {
+                live = true
+                simulateOff = true
+                i++
+            } else if (args[i] == "--anchor-dim") {
+                anchorDim = args[i + 1].toDouble()
+                i += 2
+            } else if (args[i] == "--anchor-stride") {
+                anchorStride = args[i + 1].toInt()
+                i += 2
+            } else if (args[i] == "--keyframes-in") {
                 keyframesIn = File(args[i + 1])
                 i += 2
             } else if (args[i] == "--keyframes-out") {
@@ -66,20 +96,49 @@ object ColorScanMain {
         val kfTimes = HashMap<Long, Long>()
         val identLogs = ArrayList<List<LongArray>>()
         val scoredLogs = ArrayList<Map<Int, Int>>()
+        var seed: ColorScanSolve.Seed? = null
+        val liveJson = StringBuilder()
         for ((ti, dir) in takes.withIndex()) {
             val replay = TakeReplay(dir)
             val ledCount = TakeReplay.ledCount(dir)
             kfs?.let { require(it.ledCount == ledCount) { "${dir.name} has $ledCount LEDs, the keyframes ${it.ledCount}" } }
-            val session = ColorScanSession(
+            val prior = kfs?.let { k -> (0 until k.ledCount).toSet() - k.needViews }.orEmpty()
+            fun newSession() = ColorScanSession(
                 ledCount,
                 ColorScanSession.Config(
                     decoder = ColorCodeDecoder.Config(countTrackWindows = dump != null),
                     logIdentifications = dump != null,
-                    priorCaptured = kfs?.let { k -> (0 until k.ledCount).toSet() - k.needViews }.orEmpty()
+                    priorCaptured = prior
                 )
             )
-            replay.run(session, useImu = !noImu)
+            val session = newSession()
             val base = (firstTake + ti) * ScanKeyframes.TAKE_ID_STRIDE
+            val mapper = if (live) {
+                LiveMapper(ledCount, replay.fxPixels(), LiveMapper.Config(anchorStride = anchorStride), base, if (simulateOff) prior else emptySet())
+            } else {
+                null
+            }
+            val liveStats = LiveStats()
+            if (simulateOff) {
+                val sim = OffSimulation.label(replay, newSession(), !noImu, dir, anchorDim)
+                println("${dir.name}: simulating LEDs off (anchor stride $anchorStride, anchors at $anchorDim, display latency ${sim.latencyMs} ms)")
+                replay.run(
+                    session,
+                    useImu = !noImu,
+                    symbolsHook = { _, sendNs, sym -> for (l in 0 until ledCount) if (mapper!!.offSinceNs[l] <= sendNs) sym[l] = 0 },
+                    frameFilter = { fi, f -> sim.filter(fi, f, mapper!!) }
+                ) { now, _ -> liveStats.step(mapper!!, session, now) }
+                println("  frames' blobs removed (LED off): ${sim.removed} of ${sim.total}, dimmed anchors below threshold ${sim.dimmedAway}")
+            } else {
+                replay.run(session, useImu = !noImu) { now, _ -> if (mapper != null) liveStats.step(mapper, session, now) }
+            }
+            if (mapper != null) {
+                liveStats.finish(mapper, session)
+                liveStats.report(dir.name, mapper)
+                seed = ColorScanSolve.Seed(mapper.poses(), mapper.points())
+                if (liveJson.isNotEmpty()) liveJson.append(",")
+                liveJson.append(liveStats.json(dir.name, mapper))
+            }
             val tr = HashMap<Long, IntArray>()
             val take = session.keyframes(tr)
             for ((id, t) in tr) kfTracks[base + id] = t
@@ -117,7 +176,8 @@ object ColorScanMain {
         val all = kfs!!
         val ledCount = all.ledCount
         val t1 = System.nanoTime()
-        val solved = TreeSolve.solve(all)
+        val solved = TreeSolve.solve(all, seed = seed)
+        liveOut?.writeText("[$liveJson]")
         val r = solved.result
         val keyframes = all.solveInput()
         println("not reconstructed: ${(0 until ledCount).filter { it !in r.points }}")
@@ -173,6 +233,146 @@ object ColorScanMain {
         keyframesOut?.let {
             solved.keyframes.write(it)
             println("keyframes: ${solved.keyframes.takes} takes, ${solved.keyframes.keyframes.size} keyframes -> $it (${it.length() / 1024} KiB)")
+        }
+    }
+}
+
+/** Replays the phone's live-mapping loop: one SfM update whenever new keyframes are due. */
+private class LiveStats {
+    val updateMs = ArrayList<Double>()
+    val lagMs = ArrayList<Double>()
+    var startNs = -1L
+    var lastNs = 0L
+    var firstPoseNs = -1L
+    val events = ArrayList<String>()
+    val countAt = ArrayList<Pair<Double, Int>>()
+
+    fun step(mapper: LiveMapper, session: ColorScanSession, now: Long) {
+        if (startNs < 0) startNs = now
+        lastNs = now
+        val kfs = mapper.takeKeyframes(session, now)
+        if (kfs.isEmpty()) return
+        kfs.forEach { mapper.addKeyframe(it) }
+        run(mapper, now)
+    }
+
+    fun run(mapper: LiveMapper, now: Long) {
+        val t0 = System.nanoTime()
+        val newly = mapper.update(now)
+        updateMs.add((System.nanoTime() - t0) / 1e6)
+        if (mapper.registeredCount > 0) {
+            if (firstPoseNs < 0) firstPoseNs = now
+            lagMs.add((now - mapper.latestKeyframeNs) / 1e6)
+        }
+        for (led in newly) {
+            val p = mapper.point(led) ?: continue
+            events.add("[$led, ${(now - startNs) / 1e9}, ${p[0]}, ${p[1]}, ${p[2]}]")
+        }
+        countAt.add((now - startNs) / 1e9 to mapper.localizedCount)
+    }
+
+    /** At stop the remaining keyframes (newer than the label lag) go in with the final labels. */
+    fun finish(mapper: LiveMapper, session: ColorScanSession) {
+        val kfs = mapper.takeKeyframes(session, Long.MAX_VALUE)
+        kfs.forEach { mapper.addKeyframe(it) }
+        if (kfs.isNotEmpty()) run(mapper, lastNs)
+    }
+
+    fun report(name: String, mapper: LiveMapper) {
+        val u = updateMs.sorted()
+        fun q(l: List<Double>, f: Double) = if (l.isEmpty()) Double.NaN else l[((l.size - 1) * f).toInt()]
+        val dur = (lastNs - startNs) / 1e9
+        val l = lagMs.sorted()
+        println(
+            "$name live: ${updateMs.size} updates, ms p50 %.1f p95 %.1f max %.1f, total %.1f s over %.1f s scan; ".format(
+                q(u, 0.5), q(u, 0.95), u.lastOrNull() ?: Double.NaN, u.sum() / 1e3, dur
+            ) + "first pose at %.1f s, keyframe lag p50 %.0f ms p95 %.0f ms; registered %d/%d, localised %d".format(
+                (firstPoseNs - startNs) / 1e9, q(l, 0.5), q(l, 0.95), mapper.registeredCount, mapper.keyframeCount, mapper.localizedCount
+            )
+        )
+        val marks = listOf(0.25, 0.5, 0.75, 1.0).map { f ->
+            val t = f * dur
+            "%.0f s: %d".format(t, countAt.lastOrNull { it.first <= t }?.second ?: 0)
+        }
+        println("  localised over time: ${marks.joinToString(", ")}")
+    }
+
+    fun json(name: String, mapper: LiveMapper) =
+        "{\"take\": \"$name\", \"metresPerUnit\": ${mapper.metresPerUnit}, \"events\": [${events.joinToString(",")}], " +
+            "\"updateMs\": ${updateMs.joinToString(",", "[", "]")}}"
+}
+
+/**
+ * Simulates the LED-off policy on a recorded take: a first replay labels every blob with its LED
+ * (final track labels); the second replay then drops the blobs of LEDs the [LiveMapper] has
+ * turned off, from one code step plus the display latency after the decision.
+ */
+private class OffSimulation(
+    private val labels: List<IntArray>,
+    val latencyMs: Double,
+    /** Per frame and blob: background-subtracted blurred peak and background (for dimming). */
+    private val signal: List<FloatArray>,
+    private val background: List<FloatArray>,
+    private val anchorDim: Double
+) {
+    var removed = 0L
+    var total = 0L
+    var dimmedAway = 0L
+
+    fun filter(fi: Int, f: ColorScanSession.Frame, mapper: LiveMapper): ColorScanSession.Frame {
+        val lab = labels[fi]
+        val delay = (latencyMs * 1e6).toLong() + STEP_NS
+        val dark = BooleanArray(f.n) { i ->
+            val l = lab[i]
+            l >= 0 && mapper.offSinceNs[l] != Long.MAX_VALUE && f.timeNs >= mapper.offSinceNs[l] + delay
+        }
+        // Localised anchors shown at [anchorDim]: gone when their blob falls below the detector's
+        // threshold (linear LED output: WLED does not gamma-correct realtime data).
+        if (anchorDim < 1.0) {
+            for (i in 0 until f.n) {
+                val l = lab[i]
+                if (l < 0 || dark[i] || !mapper.localized[l] || !mapper.isAnchor(l)) continue
+                if (background[fi][i] + anchorDim * signal[fi][i] < DETECT_THRESHOLD) {
+                    dark[i] = true
+                    dimmedAway++
+                }
+            }
+        }
+        // An off LED's glow on nearby foliage (unlabelled blobs) goes dark with it.
+        val glowR2 = GLOW_PX * GLOW_PX
+        val keep = (0 until f.n).filter { i ->
+            !dark[i] && (lab[i] >= 0 || (0 until f.n).none { j -> dark[j] && sq(f.u[i] - f.u[j]) + sq(f.v[i] - f.v[j]) < glowR2 })
+        }
+        total += f.n
+        removed += f.n - keep.size
+        if (keep.size == f.n) return f
+        fun sel(a: FloatArray) = FloatArray(keep.size) { a[keep[it]] }
+        return ColorScanSession.Frame(
+            f.timeNs, f.exposureNs, f.rollingSkewNs, keep.size, sel(f.u), sel(f.v), sel(f.r), sel(f.g), sel(f.b),
+            f.intrinsics, f.worldFromCamera
+        )
+    }
+
+    companion object {
+        const val STEP_NS = 33_333_333L
+        const val GLOW_PX = 30f
+        const val DETECT_THRESHOLD = 40.0
+
+        private fun sq(x: Float) = x * x
+
+        fun label(replay: TakeReplay, session: ColorScanSession, useImu: Boolean, dir: File, anchorDim: Double): OffSimulation {
+            val tracks = ArrayList<IntArray>()
+            replay.run(session, useImu = useImu) { _, res -> tracks.add(res.trackIds) }
+            val labels = tracks.map { ids -> IntArray(ids.size) { session.trackLed(ids[it])?.takeIf { l -> l >= 0 } ?: -1 } }
+            val (dims, frames) = File(dir, "blobs.bin").inputStream().use { TakeIo.readBlobs(it) }
+            val fields = replay.meta["files"]?.jsonObject?.get("blobFields")?.jsonArray?.map { it.jsonPrimitive.content }
+                ?: TakeIo.BLOB_FIELDS.take(dims[3])
+            val ip = fields.indexOf("blurPeak")
+            val ib = fields.indexOf("bg")
+            val stride = dims[3]
+            val sig = frames.map { fr -> FloatArray(fr.blobs.size / stride) { fr.blobs[it * stride + ip] - fr.blobs[it * stride + ib] } }
+            val bg = frames.map { fr -> FloatArray(fr.blobs.size / stride) { fr.blobs[it * stride + ib] } }
+            return OffSimulation(labels, session.decoder.latencyMs, sig, bg, anchorDim)
         }
     }
 }

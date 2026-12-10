@@ -45,4 +45,6 @@ tasks.register<JavaExec>("runColorScan") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.x3dled.core.cli.ColorScanMain")
     maxHeapSize = "3g"
+    // e.g. -PcsJvmArgs="-XX:StartFlightRecording=filename=cs.jfr,settings=profile" for profiling
+    (findProperty("csJvmArgs") as String?)?.let { jvmArgs(it.split(" ")) }
 }

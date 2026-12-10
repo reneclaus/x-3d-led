@@ -7,13 +7,17 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import com.x3dled.core.colorscan.ColorScanSession
+import com.x3dled.core.colorscan.ColorScanSolve
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.LiveMapper
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TreeSolve
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
@@ -22,7 +26,12 @@ import kotlin.math.abs
  * blobs from [ScanGlPipeline] go, in arrival order, to one worker thread that runs the
  * [ColorScanSession] (tracker, colour model, code decoder, keyframes). Steps are posted as they
  * are sent and a frame only reaches the worker ~2 frames after exposure, so every step a frame
- * can show is already known. [solve] runs the SfM on the keyframes once the take has stopped.
+ * can show is already known.
+ *
+ * Keyframes go, about a second after capture (once their labels have settled), to a
+ * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md 6.28);
+ * LEDs it has localised are turned off and tracking anchors dimmed ([ledStates], 6.29). [solve] runs
+ * the final SfM once the take has stopped, starting from the live map.
  */
 class LiveColorScan(
     ledCount: Int,
@@ -32,7 +41,9 @@ class LiveColorScan(
     /** Video frame rate, for the image-speed readout. */
     private val fps: Double,
     /** A rescan: the tree's earlier keyframes, solved together with this take's. */
-    private val previous: ScanKeyframes? = null
+    private val previous: ScanKeyframes? = null,
+    /** [com.x3dled.core.colorscan.ColorScanSettings.anchorStride]; 0 keeps every LED lit. */
+    private val anchorStride: Int = 4
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -52,6 +63,14 @@ class LiveColorScan(
         val unseen: Int = 0,
         /** Where not-yet-captured LEDs should be in the latest frame: (u, v, radius) triples. */
         val hints: FloatArray = FloatArray(0),
+        /** Live map: keyframes registered of those handed over, LEDs localised, LEDs turned off. */
+        val mapRegistered: Int = 0,
+        val mapKeyframes: Int = 0,
+        val localized: Int = 0,
+        val ledsOff: Int = 0,
+        /** Age of the newest keyframe in the map when it was last updated, and that update's time. */
+        val mapLagMs: Double = 0.0,
+        val mapUpdateMs: Double = 0.0,
         val error: String? = null
     )
 
@@ -62,15 +81,41 @@ class LiveColorScan(
         val intr: FloatArray?
     )
 
-    private val session =
-        ColorScanSession(
-            ledCount,
-            ColorScanSession.Config(
-                priorCaptured = previous?.let { p ->
-                    (0 until p.ledCount).toSet() - p.needViews
-                }.orEmpty()
-            )
-        )
+    private val prior: Set<Int> = previous?.let { p -> (0 until p.ledCount).toSet() - p.needViews }.orEmpty()
+    private val session = ColorScanSession(ledCount, ColorScanSession.Config(priorCaptured = prior))
+
+    // Live map: created on the first frame (needs the focal length), fed from the worker thread,
+    // updated on its own thread; [mapQueue] hands keyframes over.
+    @Volatile private var mapper: LiveMapper? = null
+
+    @Volatile private var mapFailed = false
+    private val mapQueue = ConcurrentLinkedQueue<LiveMapper.Keyframe>()
+    private val mapScheduled = AtomicBoolean(false)
+    private val mapExec =
+        Executors.newSingleThreadExecutor {
+            Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+                it.run()
+            }, "ColorScanMap")
+        }
+
+    @Volatile private var lastFrameNs = 0L
+
+    @Volatile private var mapStats = MapStats()
+
+    private class MapStats(
+        val registered: Int = 0,
+        val keyframes: Int = 0,
+        val localized: Int = 0,
+        val off: Int = 0,
+        val lagMs: Double = 0.0,
+        val updateMs: Double = 0.0
+    )
+
+    /** Per-LED drive states for the LED driver (read every step); null until any LED is localised. */
+    @Volatile private var ledStatesNow: ByteArray? = null
+
+    fun ledStates(): ByteArray? = ledStatesNow
     private val layout = ColorScanSession.BlobLayout(TakeIo.BLOB_FIELDS)
     private val exec =
         Executors.newSingleThreadExecutor {
@@ -240,6 +285,8 @@ class LiveColorScan(
         )
         val res = session.onFrame(frame)
         frames++
+        lastFrameNs = fb.timestampNs
+        feedMapper(k.fx, fb.timestampNs)
         val inst = session.lastShiftPx * fps
         speedEma = if (frames == 1L) inst else 0.85 * speedEma + 0.15 * inst
         var nId = 0
@@ -255,7 +302,8 @@ class LiveColorScan(
         // Coverage every 6th frame (10 Hz is plenty for the overlay).
         val prev = snapshot
         val cov = if (frames % 6 == 1L) session.coverageCounts() else null
-        val hints = if (cov != null) session.coverageHints(frame, res.leds) else prev.hints
+        // Strand neighbours of an unlocalised LED may be dark: interpolate across anchors.
+        val hints = if (cov != null) session.coverageHints(frame, res.leds, maxOf(3, anchorStride)) else prev.hints
         snapshot =
             Snapshot(
                 identified = session.identifiedLedCount,
@@ -271,14 +319,86 @@ class LiveColorScan(
                 weak = cov?.get(ColorScanSession.WEAK) ?: prev.weak,
                 unseen = cov?.get(ColorScanSession.UNSEEN) ?: prev.unseen,
                 hints = hints,
+                mapRegistered = mapStats.registered,
+                mapKeyframes = mapStats.keyframes,
+                localized = mapStats.localized,
+                ledsOff = mapStats.off,
+                mapLagMs = mapStats.lagMs,
+                mapUpdateMs = mapStats.updateMs,
                 error = failed
             )
+    }
+
+    /** Worker thread: hands keyframes whose labels have settled to the map thread. */
+    private fun feedMapper(fx: Double, nowNs: Long) {
+        if (mapFailed) return
+        val m = mapper ?: LiveMapper(
+            session.ledCount,
+            fx,
+            LiveMapper.Config(anchorStride = anchorStride),
+            (previous?.takes ?: 0) * ScanKeyframes.TAKE_ID_STRIDE,
+            prior
+        ).also {
+            mapper = it
+            if (prior.isNotEmpty()) publish(it)
+        }
+        val kfs = m.takeKeyframes(session, nowNs)
+        if (kfs.isEmpty()) return
+        mapQueue.addAll(kfs)
+        if (!mapScheduled.compareAndSet(false, true)) return
+        try {
+            mapExec.execute { runMapper(m) }
+        } catch (_: RejectedExecutionException) {
+            mapScheduled.set(false)
+        }
+    }
+
+    /** Map thread: adds the queued keyframes and runs one update. */
+    private fun runMapper(m: LiveMapper) {
+        mapScheduled.set(false)
+        try {
+            var added = 0
+            while (true) {
+                val kf = mapQueue.poll() ?: break
+                m.addKeyframe(kf)
+                added++
+            }
+            if (added == 0) return
+            val t0 = System.nanoTime()
+            val now = lastFrameNs
+            val newly = m.update(now)
+            val ms = (System.nanoTime() - t0) / 1e6
+            if (newly.isNotEmpty() || session.liveLocalized == null) publish(m)
+            mapStats = MapStats(
+                m.registeredCount, m.keyframeCount, m.localizedCount, mapStats.off,
+                (now - m.latestKeyframeNs) / 1e6, ms
+            )
+            if (ms > 500) Log.i(TAG, "map update %.0f ms (%d keyframes)".format(ms, m.keyframeCount))
+        } catch (t: Throwable) {
+            // The map only guides the scan: without it every LED is lit again and the final
+            // solve starts from scratch.
+            Log.e(TAG, "live map", t)
+            mapFailed = true
+            ledStatesNow = null
+            session.liveLocalized = null
+        }
+    }
+
+    /** Publishes the mapper's localised LEDs to coverage and its off mask to the LED driver. */
+    private fun publish(m: LiveMapper) {
+        if (m.registeredCount > 0 || prior.isNotEmpty()) session.liveLocalized = m.localized
+        val states = m.driveStates()
+        val off = states.count { it == com.x3dled.core.colorscan.ColorCodePattern.OFF }
+        ledStatesNow = if (m.localizedCount > 0) states else null
+        mapStats = MapStats(mapStats.registered, mapStats.keyframes, m.localizedCount, off, mapStats.lagMs, mapStats.updateMs)
     }
 
     /** Stops accepting input and waits for the queue to drain (any thread but the worker). */
     fun finish() {
         exec.shutdown()
         exec.awaitTermination(30, TimeUnit.SECONDS)
+        mapExec.shutdown()
+        mapExec.awaitTermination(30, TimeUnit.SECONDS)
     }
 
     /**
@@ -313,7 +433,10 @@ class LiveColorScan(
         val kfs =
             previous?.plusTake(take, gravity, fx)
                 ?: ScanKeyframes.firstTake(session.ledCount, sensorOrientation, take, gravity, fx)
-        return TreeSolve.solve(kfs, neighbourSpacingM)
+        // Start from the live map: its poses and well-supported points (seconds instead of a
+        // full solve from scratch).
+        val seed = mapper?.takeIf { !mapFailed && it.registeredCount >= 2 }?.let { ColorScanSolve.Seed(it.poses(), it.points()) }
+        return TreeSolve.solve(kfs, neighbourSpacingM, seed = seed)
     }
 
     /** Decoder statistics for the take's colorscan.json. */
@@ -326,6 +449,10 @@ class LiveColorScan(
         "windowsScored" to session.decoder.windowsScored,
         "frames" to frames,
         "captured" to session.coverageCounts()[ColorScanSession.CAPTURED],
+        "liveLocalized" to mapStats.localized,
+        "liveRegistered" to mapStats.registered,
+        "liveKeyframes" to mapStats.keyframes,
+        "anchorStride" to anchorStride,
         "notCaptured" to
             (0 until session.ledCount).filter {
                 session.coverage(it) !=

@@ -43,6 +43,10 @@ in [DECISIONS.md](DECISIONS.md).
   against a two-take reference.
 - [x] Rescan: trees keep their scans' keyframes; a rescan's guidance points at the LEDs that
   still need views and the new scan is solved together with the earlier ones (DECISIONS 6.27).
+- [x] Live 3D map during the scan (incremental SfM on a background thread, a few percent of one
+  core); the final solve starts from it (DECISIONS 6.28).
+- [x] Localised LEDs go dark except every 4th, which stays as a dimmed tracking anchor, so the
+  LEDs still to scan stand out (DECISIONS 6.29). To verify on the phone.
 
 ### Trees and Animations
 - [x] Multi-tree profiles (`TreeProfileStore`) with a built-in demo tree, rename, delete, JSON

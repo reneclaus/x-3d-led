@@ -36,10 +36,16 @@ class TakeReplay(private val dir: File) {
 
     private class Step(val step: Long, val sendNs: Long, val symbols: ByteArray)
 
-    /** [useImu]: pass the camera orientation from imu.csv's game rotation vector with each frame. */
+    /**
+     * [useImu]: pass the camera orientation from imu.csv's game rotation vector with each frame.
+     * [symbolsHook] may change a step's symbols (a copy) before the session sees them, and
+     * [frameFilter] a frame (by index) before it is processed, e.g. to simulate LEDs turned off.
+     */
     fun run(
         session: ColorScanSession,
         useImu: Boolean = true,
+        symbolsHook: ((Long, Long, ByteArray) -> Unit)? = null,
+        frameFilter: ((Int, ColorScanSession.Frame) -> ColorScanSession.Frame)? = null,
         onFrame: ((Long, ColorScanSession.FrameResult) -> Unit)? = null
     ) {
         val grv = if (useImu) gameRotationVectors() else emptyList()
@@ -55,9 +61,10 @@ class TakeReplay(private val dir: File) {
         val (aw, ah) = activeArray()
         var si = 0
         var ci = 0
-        for (fr in frames) {
+        for ((fi, fr) in frames.withIndex()) {
             while (si < steps.size && steps[si].sendNs <= fr.timestampNs) {
-                session.onStepSent(steps[si].step, steps[si].sendNs, steps[si].symbols)
+                val sym = if (symbolsHook != null) steps[si].symbols.copyOf().also { symbolsHook(steps[si].step, steps[si].sendNs, it) } else steps[si].symbols
+                session.onStepSent(steps[si].step, steps[si].sendNs, sym)
                 si++
             }
             while (ci + 1 < cap.t.size && kotlin.math.abs(cap.t[ci + 1] - fr.timestampNs) <= kotlin.math.abs(cap.t[ci] - fr.timestampNs)) ci++
@@ -70,7 +77,8 @@ class TakeReplay(private val dir: File) {
             } else {
                 null
             }
-            val frame = layout.toFrame(fr.timestampNs, cap.exposure[ci], cap.skew[ci], fr.blobs, fr.blobs.size / layout.stride, k, w)
+            val raw = layout.toFrame(fr.timestampNs, cap.exposure[ci], cap.skew[ci], fr.blobs, fr.blobs.size / layout.stride, k, w)
+            val frame = frameFilter?.invoke(fi, raw) ?: raw
             val res = session.onFrame(frame)
             onFrame?.invoke(fr.timestampNs, res)
         }

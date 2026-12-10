@@ -1,0 +1,151 @@
+package com.x3dled.core.colorscan
+
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class LiveMapperTest {
+    private val n = 200
+    private val fx = 1400.0
+
+    /** A strand wound up a cone, about 9 cm between neighbours. */
+    private val tree: List<DoubleArray> =
+        run {
+            val rnd = Random(3)
+            var a = 0.0
+            List(n) { i ->
+                val h = i / (n - 1.0)
+                val r = (0.5 * (1 - h) + 0.05) * (0.85 + 0.15 * rnd.nextDouble())
+                doubleArrayOf(r * cos(a), r * sin(a), 0.2 + 1.5 * h).also { a += 0.09 / (0.5 * (1 - h) + 0.05) }
+            }
+        }
+
+    /** LED [FALSE_LED] is consistently seen at the wrong place (a mislabelled track). */
+    private val falsePoint = doubleArrayOf(tree[FALSE_LED][0] + 0.3, tree[FALSE_LED][1] - 0.2, tree[FALSE_LED][2] + 0.25)
+
+    /** A walk round the tree, 0.5 px noise, 25% of LEDs missing per view. */
+    private fun keyframes(): List<LiveMapper.Keyframe> {
+        val rnd = Random(5)
+        return List(150) { k ->
+            val ang = Math.toRadians(300.0 * k / 149)
+            val eye = doubleArrayOf(2.3 * cos(ang), 2.3 * sin(ang), 1.1 + 0.3 * sin(3 * ang))
+            val z = unit(doubleArrayOf(-eye[0], -eye[1], 0.9 - eye[2]))
+            val x = unit(CsMath.cross(z, doubleArrayOf(0.0, 0.0, 1.0)))
+            val y = CsMath.cross(z, x)
+            val r = doubleArrayOf(x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2])
+            val t = CsMath.mulVec3(r, eye).map { -it }
+            val leds = ArrayList<Int>()
+            val xn = ArrayList<Double>()
+            for (i in 0 until n) {
+                if (rnd.nextDouble() < 0.25) continue
+                val c = CsMath.mulVec3(r, if (i == FALSE_LED) falsePoint else tree[i])
+                leds.add(i)
+                xn.add((c[0] + t[0]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
+                xn.add((c[1] + t[1]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
+            }
+            LiveMapper.Keyframe(k.toLong(), k * 100_000_000L, leds.toIntArray(), xn.toDoubleArray())
+        }
+    }
+
+    private fun unit(a: DoubleArray): DoubleArray {
+        val l = CsMath.norm(a)
+        return doubleArrayOf(a[0] / l, a[1] / l, a[2] / l)
+    }
+
+    @Test
+    fun localisesLedsAsTheWalkGoesAndKeepsAnchorsLit() {
+        val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 4))
+        val kfs = keyframes()
+        var halfway = 0
+        for ((k, kf) in kfs.withIndex()) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+            if (k == kfs.size / 2) halfway = m.localizedCount
+        }
+        assertTrue(m.registeredCount >= 140, "registered ${m.registeredCount}")
+        assertTrue(halfway > 50, "localised by halfway: $halfway")
+        assertTrue(m.localizedCount >= 180, "localised ${m.localizedCount}")
+        assertFalse(m.localized[FALSE_LED], "a mislabelled LED far from its strand neighbours is not localised")
+        // Localised positions are accurate: in metres (live scale) after a similarity fit to truth.
+        val ids = (0 until n).filter { m.localized[it] }
+        val errs = CsTestMath.alignedErrors(ids.map { m.point(it)!! }, ids.map { tree[it] })
+        assertTrue(errs.sorted()[errs.size / 2] < 0.005, "median ${errs.sorted()[errs.size / 2]}")
+        assertTrue(errs.max() < 0.03, "max ${errs.max()}")
+        // Anchors stay lit; everything else localised goes dark.
+        val mask = m.offMask()
+        for (i in 0 until n) assertEquals(m.localized[i] && i % 4 != 0, mask[i], "LED $i")
+        assertTrue(m.offSinceNs[4] == Long.MAX_VALUE)
+        val states = m.driveStates()
+        for (i in 0 until n) {
+            val want = when {
+                !m.localized[i] -> ColorCodePattern.FULL
+                i % 4 == 0 -> ColorCodePattern.DIM
+                else -> ColorCodePattern.OFF
+            }
+            assertEquals(want, states[i], "LED $i")
+        }
+    }
+
+    @Test
+    fun finalSolveSeededFromTheLiveMapMatchesAFullSolve() {
+        val m = LiveMapper(n, fx)
+        val kfs = keyframes()
+        for (kf in kfs) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+        }
+        val input = kfs.map { Triple(it.id, it.leds, it.xn) }
+        val seeded = ColorScanSolve.solve(input, fx, seed = ColorScanSolve.Seed(m.poses(), m.points()))
+        val full = ColorScanSolve.solve(input, fx)
+        assertTrue(seeded.ok)
+        val ids = (0 until n).filter { it in seeded.points && it in full.points && it != FALSE_LED }
+        assertTrue(ids.size >= 195, "placed ${ids.size}")
+        val errs = CsTestMath.alignedErrors(ids.map { seeded.points[it]!! }, ids.map { tree[it] })
+        assertTrue(errs.max() < 0.02, "seeded max ${errs.max()}")
+    }
+
+    @Test
+    fun priorLedsAreDarkFromTheStartExceptAnchors() {
+        val m = LiveMapper(12, fx, LiveMapper.Config(anchorStride = 3), prior = setOf(0, 1, 2, 7))
+        assertEquals(4, m.localizedCount)
+        assertEquals(listOf(1, 2, 7), (0 until 12).filter { m.ledOff(it) })
+    }
+
+    private companion object {
+        const val FALSE_LED = 101
+    }
+}
+
+/** Similarity alignment (Umeyama) of estimated points to the truth; per-point errors. */
+internal object CsTestMath {
+    fun alignedErrors(a: List<DoubleArray>, b: List<DoubleArray>): List<Double> {
+        val n = a.size
+        val ma = DoubleArray(3)
+        val mb = DoubleArray(3)
+        for (i in 0 until n) for (k in 0 until 3) {
+            ma[k] += a[i][k] / n
+            mb[k] += b[i][k] / n
+        }
+        val cov = DoubleArray(9)
+        var va = 0.0
+        for (i in 0 until n) {
+            for (r in 0 until 3) for (c in 0 until 3) cov[r * 3 + c] += (b[i][r] - mb[r]) * (a[i][c] - ma[c]) / n
+            for (k in 0 until 3) va += (a[i][k] - ma[k]) * (a[i][k] - ma[k]) / n
+        }
+        val (u, s, v) = CsMath.svd3(cov)
+        val d = if (CsMath.det3(CsMath.mul3(u, CsMath.transpose3(v))) < 0) -1.0 else 1.0
+        val dm = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, d)
+        val r = CsMath.mul3(CsMath.mul3(u, dm), CsMath.transpose3(v))
+        val scale = (s[0] + s[1] + d * s[2]) / va
+        val ra = CsMath.mulVec3(r, ma)
+        val t = DoubleArray(3) { mb[it] - scale * ra[it] }
+        return (0 until n).map { i ->
+            val p = CsMath.mulVec3(r, a[i])
+            kotlin.math.sqrt((0 until 3).sumOf { k -> (scale * p[k] + t[k] - b[i][k]).let { it * it } })
+        }
+    }
+}

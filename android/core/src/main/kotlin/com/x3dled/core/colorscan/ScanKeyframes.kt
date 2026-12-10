@@ -165,9 +165,10 @@ class TreeSolve(
         fun solve(
             kfs: ScanKeyframes,
             neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M,
-            config: ColorScanSfm.Config = ColorScanSfm.Config()
+            config: ColorScanSfm.Config = ColorScanSfm.Config(),
+            seed: ColorScanSolve.Seed? = null
         ): TreeSolve {
-            val r = ColorScanSolve.solve(kfs.solveInput(), kfs.fxPixels, config)
+            val r = ColorScanSolve.solve(kfs.solveInput(), kfs.fxPixels, config, seed)
             val need = (0 until kfs.ledCount).filter { it !in r.points || it in r.strandAssisted }.toSet()
             if (!r.ok || r.points.size < 10) return TreeSolve(r, null, null, kfs.withNeedViews(need))
             val upCam = doubleArrayOf(if (kfs.sensorOrientation == 270) 1.0 else -1.0, 0.0, 0.0)

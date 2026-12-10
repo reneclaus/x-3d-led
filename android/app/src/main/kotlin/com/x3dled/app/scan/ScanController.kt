@@ -378,7 +378,8 @@ class ScanController(
                 p.width,
                 p.height,
                 settings.fps.toDouble(),
-                previous
+                previous,
+                settings.anchorStride
             )
         live = sc
         val keepRaw = _state.value.keepRawRecording
@@ -424,6 +425,7 @@ class ScanController(
         imu.start(dir?.let { File(it, "imu.csv") })
         scanning = true
         d.stepListener = sc::onStepSent
+        d.ledStates = sc::ledStates
         d.startCode(wledWriter)
         event("scan", "start ${dir?.name ?: "(not recorded)"}")
         _state.update {
@@ -457,6 +459,7 @@ class ScanController(
             val d = driver
             d?.stopCode()
             d?.stepListener = null
+            d?.ledStates = null
             event("scan", "stop")
             val p = pipeline
             p?.detachSink()

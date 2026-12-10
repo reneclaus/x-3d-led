@@ -4,7 +4,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * Camera and LED parameters of a colour scan (DECISIONS.md 6.22-6.24): 1080p60 with manual
- * 1 ms exposure at ISO 400 and continuous autofocus; every LED on the RGB code at 30 Hz.
+ * 1 ms exposure at ISO 400 and continuous autofocus; every LED on the RGB code at 30 Hz until
+ * the live map has localised it.
  * Recorded in each take's meta.json.
  */
 @Serializable
@@ -19,7 +20,18 @@ data class ColorScanSettings(
     val colors: ColorLevels = ColorLevels(),
     val seed: Long = 1L,
     /** Blob detection threshold on the 5x5-blurred max(R,G,B), 0..255. */
-    val blobThreshold: Int = 40
+    val blobThreshold: Int = 40,
+    /**
+     * LEDs localised by the live map go dark except every n-th along the strand, which stay lit
+     * as tracking anchors (DECISIONS.md 6.29); 0 keeps every LED lit (all localised ones dimmed).
+     */
+    val anchorStride: Int = 4,
+    /**
+     * Drive level of localised anchors relative to [ColorLevels.level], so that LEDs still to
+     * be scanned stand out on the tree (6.29: tracking held down to 0.35 in replay; 0.25 began
+     * to lose keyframes).
+     */
+    val anchorLevel: Double = 0.4
 )
 
 /** LED drive levels: peak channel value for a full-on symbol, per-channel gains. */

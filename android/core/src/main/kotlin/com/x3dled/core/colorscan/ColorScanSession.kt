@@ -157,7 +157,8 @@ class ColorScanSession(
         val u: FloatArray,
         val v: FloatArray,
         val flux: FloatArray,
-        val k: Intrinsics
+        val k: Intrinsics,
+        val worldFromCamera: DoubleArray?
     )
 
     private val model = ColorModel()
@@ -192,10 +193,18 @@ class ColorScanSession(
     /** Largest angle (deg) between the LED's viewing rays so far (needs oriented frames). */
     fun viewSpreadDeg(led: Int): Double = ledSpreadDeg[led]
 
+    /**
+     * LEDs localised by the live map ([LiveMapper.localized]); once set, coverage follows it
+     * rather than the view-count heuristic. Written by the mapper thread, read here.
+     */
+    @Volatile var liveLocalized: BooleanArray? = null
+
     /** [UNSEEN], [WEAK] (identified, too few views yet) or [CAPTURED]. */
     fun coverage(led: Int): Int =
         when {
             led in config.priorCaptured -> CAPTURED
+            liveLocalized?.get(led) == true -> CAPTURED
+            liveLocalized != null -> if (ledKeyframes[led] == 0 && identifiedWindows[led] == 0) UNSEEN else WEAK
             ledKeyframes[led] == 0 && identifiedWindows[led] == 0 -> UNSEEN
             ledKeyframes[led] >= config.captureKeyframes &&
                 (
@@ -301,7 +310,7 @@ class ColorScanSession(
             stored.add(
                 StoredKeyframe(
                     frameCount, f.timeNs, ids, f.u.copyOf(f.n), f.v.copyOf(f.n),
-                    FloatArray(f.n) { f.r[it] + f.g[it] + f.b[it] }, f.intrinsics
+                    FloatArray(f.n) { f.r[it] + f.g[it] + f.b[it] }, f.intrinsics, f.worldFromCamera
                 )
             )
         }
@@ -343,6 +352,9 @@ class ColorScanSession(
         ledSpreadDeg[led] = maxOf(ledSpreadDeg[led], a0, a1)
     }
 
+    /** The LED a blob track was identified as (null: not identified; negative: conflicting). */
+    fun trackLed(trackId: Int): Int? = trackLed[trackId]
+
     /** Keyframe id -> frame time (ns). */
     fun keyframeTimes(): Map<Long, Long> = stored.associate { it.id to it.timeNs }
 
@@ -350,30 +362,37 @@ class ColorScanSession(
      * Keyframes with identified LEDs in undistorted normalised coordinates; per LED the brightest
      * blob (coded glow on nearby foliage is dimmer than the LED itself).
      */
-    fun keyframes(trackOut: MutableMap<Long, IntArray>? = null): List<Triple<Long, IntArray, DoubleArray>> {
-        val out = ArrayList<Triple<Long, IntArray, DoubleArray>>()
-        for (kf in stored) {
-            val best = HashMap<Int, Int>()
-            for (i in kf.tracks.indices) {
-                val led = trackLed[kf.tracks[i]] ?: continue
-                if (led < 0) continue
-                val j = best[led]
-                if (j == null || kf.flux[i] > kf.flux[j]) best[led] = i
-            }
-            if (best.isEmpty()) continue
-            val leds = best.keys.toIntArray()
-            val xn = DoubleArray(2 * leds.size)
-            for ((k, led) in leds.withIndex()) {
-                val i = best[led]!!
-                val p = undistort(kf.u[i].toDouble(), kf.v[i].toDouble(), kf.k)
-                xn[2 * k] = p.first
-                xn[2 * k + 1] = p.second
-            }
-            out.add(Triple(kf.id, leds, xn))
-            trackOut?.put(kf.id, IntArray(leds.size) { kf.tracks[best[leds[it]]!!] })
+    fun keyframes(trackOut: MutableMap<Long, IntArray>? = null): List<Triple<Long, IntArray, DoubleArray>> =
+        stored.indices.mapNotNull { resolveKeyframe(it, trackOut) }
+
+    /** The [index]-th stored keyframe with the LED labels known now (live use), or null if none. */
+    fun resolveKeyframe(index: Int, trackOut: MutableMap<Long, IntArray>? = null): Triple<Long, IntArray, DoubleArray>? {
+        val kf = stored[index]
+        val best = HashMap<Int, Int>()
+        for (i in kf.tracks.indices) {
+            val led = trackLed[kf.tracks[i]] ?: continue
+            if (led < 0) continue
+            val j = best[led]
+            if (j == null || kf.flux[i] > kf.flux[j]) best[led] = i
         }
-        return out
+        if (best.isEmpty()) return null
+        val leds = best.keys.toIntArray()
+        val xn = DoubleArray(2 * leds.size)
+        for ((k, led) in leds.withIndex()) {
+            val i = best[led]!!
+            val p = undistort(kf.u[i].toDouble(), kf.v[i].toDouble(), kf.k)
+            xn[2 * k] = p.first
+            xn[2 * k + 1] = p.second
+        }
+        trackOut?.put(kf.id, IntArray(leds.size) { kf.tracks[best[leds[it]]!!] })
+        return Triple(kf.id, leds, xn)
     }
+
+    fun keyframeTimeNs(index: Int): Long = stored[index].timeNs
+
+    /** Up (unit, camera coordinates) at the [index]-th keyframe from its orientation, if known. */
+    fun keyframeGravityUpCam(index: Int): DoubleArray? =
+        stored[index].worldFromCamera?.let { w -> doubleArrayOf(w[6], w[7], w[8]) }
 
     companion object {
         const val CONFLICT = -2

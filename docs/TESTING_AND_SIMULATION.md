@@ -31,6 +31,13 @@ cd android && ./gradlew :core:runColorScan --args="<take> [<take> ...] --out pts
 cd android && ./gradlew :core:runColorScan --args="<takeA> --keyframes-out a.kfs"
 cd android && ./gradlew :core:runColorScan --args="<takeB> --keyframes-in a.kfs --tree-out ab.json"
 
+# Live map as on the phone: per-update cost, lag, when and where each LED was localised; the final
+# solve is seeded from it
+cd android && ./gradlew :core:runColorScan --args="<take> --live-out live.json --tree-out cloud.json"
+
+# Simulate localised LEDs going dark (every 4th kept as an anchor, anchors dimmed to 40%)
+cd android && ./gradlew :core:runColorScan --args="<take> --simulate-off --anchor-stride 4 --anchor-dim 0.4 --live-out live.json"
+
 # Python reference; several takes are solved jointly, --truth scores against a reference
 .venv/bin/python -m sim.colorscan <take> [<take> ...] --truth truth.json
 

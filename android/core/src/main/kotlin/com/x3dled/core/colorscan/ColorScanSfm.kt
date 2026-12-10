@@ -56,7 +56,19 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         /** Free keyframes and stopping tolerance for the adjustments while registering. */
         val maxIncrementalBaKeyframes: Int = 80,
         val incrementalBaTolerance: Double = 1e-4,
-        val seed: Int = 0
+        val seed: Int = 0,
+        // Live (incremental) use, see [update].
+        val liveInitMinKeyframes: Int = 20,
+        val liveInitRetryKeyframes: Int = 10,
+        val liveInitCandidates: Int = 120,
+        val liveRetries: Int = 3,
+        val liveWindow: Int = 15,
+        val liveFixedKeyframes: Int = 30,
+        val liveLocalBaEvery: Int = 5,
+        val liveGlobalBaEvery: Int = 150,
+        val liveGlobalBaKeyframes: Int = 60,
+        val liveBaIterations: Int = 5,
+        val livePixelSigma: Double = 1.0
     )
 
     class Keyframe(val id: Long, val leds: IntArray, val xn: DoubleArray) {
@@ -87,6 +99,16 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         val kf = Keyframe(id, leds, xn)
         keyframes.add(kf)
         byId[id] = kf
+    }
+
+    /**
+     * Starts from an earlier solution of (some of) these keyframes, e.g. the live map: poses of
+     * keyframes that are present and the points. [solve] then skips initialisation.
+     */
+    fun seed(seedPoses: Map<Long, Pose>, seedPoints: Map<Int, DoubleArray>) {
+        for ((id, p) in seedPoses) if (byId.containsKey(id)) poses[id] = Pose(p.r.copyOf(), p.t.copyOf())
+        for ((led, x) in seedPoints) points[led] = x.copyOf()
+        originId = poses.keys.minOrNull() ?: -1L
     }
 
     /** Runs initialisation (if needed), registration and adjustment until nothing changes. */
@@ -128,9 +150,184 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         return per.mapValues { (_, e) -> e.size to e.sorted()[e.size / 2] }
     }
 
+    // ------------------------------------------------------------------ live (incremental) use
+
+    /** Registered keyframes observing each LED (indexed as keyframes register; live use). */
+    private val ledObs = HashMap<Int, ArrayList<Long>>()
+    private val indexed = HashSet<Long>()
+    private val failures = HashMap<Long, Int>()
+    private var nextPending = 0
+    private var registeredSinceLocalBa = 0
+    private var registeredSinceGlobalBa = 0
+    private var lastInitTry = 0
+
+    /** Views an LED had when it was last triangulated (live use: redone as the views double). */
+    private val triangulatedViews = HashMap<Int, Int>()
+
+    /** Per LED (live use): views agreeing with its point, and its 3D uncertainty in SfM units. */
+    class LedQuality(val views: Int, val inliers: Int, val spreadDeg: Double, val sigma: Double)
+
+    /**
+     * One live step on the keyframes added so far (time order): initialise once there is enough
+     * parallax, register new keyframes by PnP seeded with their neighbour's pose, triangulate
+     * LEDs with new views, and adjust a window of recent keyframes against a fixed surrounding
+     * (every [Config.liveLocalBaEvery] registrations) or a spread of all keyframes (every
+     * [Config.liveGlobalBaEvery]). Returns the LEDs whose views or position changed.
+     */
+    fun update(): Set<Int> {
+        val changed = HashSet<Int>()
+        if (poses.isEmpty()) {
+            if (keyframes.size < config.liveInitMinKeyframes || keyframes.size - lastInitTry < config.liveInitRetryKeyframes) return changed
+            lastInitTry = keyframes.size
+            if (!initialise(config.liveInitCandidates)) return changed
+        }
+        val newly = ArrayList<Long>()
+        for (id in poses.keys) if (indexed.add(id)) newly.add(id)
+        // Register pending keyframes in time order.
+        var i = nextPending
+        while (i < keyframes.size) {
+            val kf = keyframes[i]
+            i++
+            if (poses.containsKey(kf.id)) continue
+            val known = kf.leds.count { points.containsKey(it) }
+            val pose = if (known >= 8) pnp(kf) else null
+            if (pose != null) {
+                poses[kf.id] = pose
+                indexed.add(kf.id)
+                newly.add(kf.id)
+            } else {
+                failures[kf.id] = (failures[kf.id] ?: 0) + 1
+            }
+        }
+        // Keep retrying recent failures only (older ones wait for the final solve).
+        nextPending = keyframes.indices.firstOrNull { k ->
+            val id = keyframes[k].id
+            !poses.containsKey(id) && (failures[id] ?: 0) < config.liveRetries
+        } ?: keyframes.size
+        if (newly.isEmpty()) return changed
+        val toTriangulate = HashSet<Int>()
+        for (id in newly) {
+            val kf = byId[id]!!
+            for (led in kf.leds) {
+                val lst = ledObs.getOrPut(led) { ArrayList() }
+                lst.add(id)
+                changed.add(led)
+                if (!points.containsKey(led) || lst.size >= 2 * (triangulatedViews[led] ?: 0)) toTriangulate.add(led)
+            }
+        }
+        // New LEDs, and (robustly, from all views) those whose views doubled since: an early
+        // point from a few views can be wrong and would otherwise only be refined locally.
+        for (led in toTriangulate) {
+            val lst = ledObs[led]!!
+            if (lst.size < 2) continue
+            val x = triangulateRobust(lst.map { byId[it]!! to byId[it]!!.index[led]!! }) ?: continue
+            points[led] = x
+            triangulatedViews[led] = lst.size
+        }
+        registeredSinceLocalBa += newly.size
+        registeredSinceGlobalBa += newly.size
+        if (registeredSinceGlobalBa >= config.liveGlobalBaEvery) {
+            registeredSinceGlobalBa = 0
+            registeredSinceLocalBa = 0
+            bundleAdjust(allObservations(), config.liveGlobalBaKeyframes, 1e-3, iterations = config.liveBaIterations)
+            changed.addAll(points.keys)
+        } else if (registeredSinceLocalBa >= config.liveLocalBaEvery) {
+            registeredSinceLocalBa = 0
+            changed.addAll(localBundle())
+        }
+        return changed
+    }
+
+    /** Adjusts the most recent registered keyframes and their LEDs against a fixed spread of the rest. */
+    private fun localBundle(): Set<Int> {
+        val reg = poses.keys.sorted()
+        if (reg.size < 3) return emptySet()
+        val window = reg.takeLast(config.liveWindow)
+        val rest = reg.dropLast(config.liveWindow)
+        val fixed =
+            if (rest.size <= config.liveFixedKeyframes) {
+                rest
+            } else {
+                List(config.liveFixedKeyframes) { rest[(it.toLong() * rest.size / config.liveFixedKeyframes).toInt()] }
+            }
+        val pts = HashSet<Int>()
+        for (id in window) for (led in byId[id]!!.leds) if (points.containsKey(led)) pts.add(led)
+        val obs = ArrayList<Obs>()
+        for (id in window + fixed) {
+            val kf = byId[id]!!
+            for ((k, led) in kf.leds.withIndex()) if (led in pts) obs.add(Obs(id, led, kf.xn[2 * k], kf.xn[2 * k + 1]))
+        }
+        bundleAdjust(obs, tolerance = 1e-3, free = window, fixedObservations = true, iterations = config.liveBaIterations)
+        return pts
+    }
+
+    /**
+     * Quality of an LED's current point from all its registered views (live use): views within
+     * [Config.triPx], the widest angle between those views' rays, and the RMS 3D uncertainty
+     * (SfM units) for [Config.livePixelSigma] image noise, poses taken as exact.
+     */
+    fun ledQuality(led: Int): LedQuality? {
+        val x = points[led] ?: return null
+        val lst = ledObs[led] ?: return null
+        val thr = config.triPx * px
+        val h = DoubleArray(9)
+        var inl = 0
+        val dirs = ArrayList<DoubleArray>()
+        for (id in lst) {
+            val p = poses[id] ?: continue
+            val kf = byId[id]!!
+            val k = kf.index[led] ?: continue
+            val r = p.r
+            val y0 = r[0] * x[0] + r[1] * x[1] + r[2] * x[2] + p.t[0]
+            val y1 = r[3] * x[0] + r[4] * x[1] + r[5] * x[2] + p.t[1]
+            val y2 = r[6] * x[0] + r[7] * x[1] + r[8] * x[2] + p.t[2]
+            if (y2 <= 1e-9) continue
+            val iz = 1.0 / y2
+            val ex = y0 * iz - kf.xn[2 * k]
+            val ey = y1 * iz - kf.xn[2 * k + 1]
+            if (ex * ex + ey * ey > thr * thr) continue
+            inl++
+            val a02 = -y0 * iz * iz
+            val a12 = -y1 * iz * iz
+            val j = DoubleArray(6)
+            for (c in 0 until 3) {
+                j[c] = iz * r[c] + a02 * r[6 + c]
+                j[3 + c] = iz * r[3 + c] + a12 * r[6 + c]
+            }
+            for (a in 0 until 3) for (b in 0 until 3) h[3 * a + b] += j[a] * j[b] + j[3 + a] * j[3 + b]
+            if (dirs.size < 40 || inl % max(1, lst.size / 40) == 0) {
+                val c = p.centre()
+                val d = sub(c, x)
+                val n = CsMath.norm(d)
+                dirs.add(doubleArrayOf(d[0] / n, d[1] / n, d[2] / n))
+            }
+        }
+        var minDot = 1.0
+        for (a in dirs.indices) for (b in a + 1 until dirs.size) {
+            minDot = min(minDot, dirs[a][0] * dirs[b][0] + dirs[a][1] * dirs[b][1] + dirs[a][2] * dirs[b][2])
+        }
+        val spread = if (dirs.size < 2) 0.0 else Math.toDegrees(acos(minDot.coerceIn(-1.0, 1.0)))
+        val cov = DoubleArray(9)
+        val sigma =
+            if (inl >= 2 && invert3Into(h, cov, 0)) {
+                config.livePixelSigma * px * sqrt(max(0.0, cov[0] + cov[4] + cov[8]))
+            } else {
+                Double.POSITIVE_INFINITY
+            }
+        return LedQuality(lst.size, inl, spread, sigma)
+    }
+
+    /** Median distance between consecutive LEDs (SfM units), or NaN with too few pairs. */
+    fun medianNeighbourDistance(): Double {
+        val d = points.keys.mapNotNull { i -> points[i + 1]?.let { CsMath.norm(sub(points[i]!!, it)) } }
+        return if (d.size < 10) Double.NaN else median(d.toDoubleArray())
+    }
+
+    val registeredCount: Int get() = poses.size
+
     // ------------------------------------------------------------------ initialisation
 
-    private fun initialise(): Boolean {
+    private fun initialise(maxCandidates: Int = config.initCandidates): Boolean {
         val kfs = keyframes.sortedBy { it.id }
         val cands = ArrayList<Pair<Int, Int>>()
         for (i in kfs.indices) {
@@ -142,7 +339,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         }
         cands.shuffle(rnd)
         var best: InitResult? = null
-        for ((ia, ib) in cands.take(config.initCandidates)) {
+        for ((ia, ib) in cands.take(maxCandidates)) {
             val r = tryPair(kfs[ia], kfs[ib]) ?: continue
             if (best == null || r.score > best.score) best = r
         }
@@ -761,66 +958,163 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     }
 
     /**
-     * Levenberg-Marquardt with the Schur complement on points, Huber weights by IRLS. At most
-     * [Config.maxBaKeyframes] keyframes (evenly spread, origin included) are free; the origin pose
-     * is fixed.
+     * Levenberg-Marquardt with the Schur complement on points, Huber weights by IRLS. The free
+     * keyframes are [free] when given, otherwise at most [maxKeyframes] evenly spread ones; the
+     * origin pose is always fixed. With [fixedObservations], observations from keyframes that are
+     * not free still constrain the points (a local adjustment against a fixed surrounding);
+     * otherwise they are left out. Allocation-free inner loops: this runs every few keyframes
+     * during a live scan.
      */
-    private fun bundleAdjust(obsIn: List<Obs>, maxKeyframes: Int = config.maxBaKeyframes, tolerance: Double = 1e-6) {
-        val allKf = obsIn.map { it.kf }.distinct().sorted()
-        val freeKf = if (allKf.size <= maxKeyframes) {
-            allKf
-        } else {
-            val step = allKf.size.toDouble() / maxKeyframes
-            (0 until maxKeyframes).map { allKf[(it * step).toInt()] }
-        }.filter { it != originId }
-        val kIdx = HashMap<Long, Int>().also { m -> freeKf.forEachIndexed { i, k -> m[k] = i } }
-        val obs = obsIn.filter { kIdx.containsKey(it.kf) || it.kf == originId }
-        val leds = obs.map { it.led }.distinct()
-        val lIdx = HashMap<Int, Int>().also { m -> leds.forEachIndexed { i, l -> m[l] = i } }
+    private fun bundleAdjust(
+        obsIn: List<Obs>,
+        maxKeyframes: Int = config.maxBaKeyframes,
+        tolerance: Double = 1e-6,
+        free: Collection<Long>? = null,
+        fixedObservations: Boolean = false,
+        iterations: Int = config.baIterations
+    ) {
+        val freeKf =
+            (
+                free?.toList()?.sorted() ?: run {
+                    val allKf = obsIn.map { it.kf }.distinct().sorted()
+                    if (allKf.size <= maxKeyframes) {
+                        allKf
+                    } else {
+                        val step = allKf.size.toDouble() / maxKeyframes
+                        (0 until maxKeyframes).map { allKf[(it * step).toInt()] }
+                    }
+                }
+                ).filter { it != originId && poses.containsKey(it) }
+        val kIdx = HashMap<Long, Int>(freeKf.size * 2).also { m -> freeKf.forEachIndexed { i, k -> m[k] = i } }
+        val obs = if (fixedObservations) obsIn else obsIn.filter { kIdx.containsKey(it.kf) || it.kf == originId }
         val nc = freeKf.size
+        val no = obs.size
+        if (nc == 0 || no == 0) return
+        // Flatten: per observation its pose slot (-1 fixed), point slot and Hpl block.
+        val leds = ArrayList<Int>()
+        val lIdx = HashMap<Int, Int>()
+        val oc = IntArray(no)
+        val ol = IntArray(no)
+        val ox = DoubleArray(no)
+        val oy = DoubleArray(no)
+        val oPose = arrayOfNulls<Pose>(no)
+        val blockOf = HashMap<Long, Int>()
+        val ob = IntArray(no)
+        for ((k, o) in obs.withIndex()) {
+            oc[k] = kIdx[o.kf] ?: -1
+            ol[k] = lIdx.getOrPut(o.led) { leds.add(o.led); leds.size - 1 }
+            ox[k] = o.x
+            oy[k] = o.y
+            oPose[k] = poses[o.kf]
+            ob[k] = if (oc[k] < 0) -1 else blockOf.getOrPut(oc[k].toLong() shl 32 or ol[k].toLong()) { blockOf.size }
+        }
         val np = leds.size
-        if (nc == 0 || np == 0) return
+        val nb = blockOf.size
+        // Blocks grouped by point for the Schur complement.
+        val blockCam = IntArray(nb)
+        val blockPt = IntArray(nb)
+        for ((key, b) in blockOf) {
+            blockCam[b] = (key shr 32).toInt()
+            blockPt[b] = (key and 0xffffffffL).toInt()
+        }
+        val ptStart = IntArray(np + 1)
+        for (b in 0 until nb) ptStart[blockPt[b] + 1]++
+        for (l in 0 until np) ptStart[l + 1] += ptStart[l]
+        val ptBlocks = IntArray(nb)
+        run {
+            val fill = ptStart.copyOf()
+            for (b in 0 until nb) ptBlocks[fill[blockPt[b]]++] = b
+        }
+        val px3 = DoubleArray(3 * np)
+        for ((l, led) in leds.withIndex()) points[led]!!.copyInto(px3, 3 * l)
+        val camR = Array(nc) { poses[freeKf[it]]!!.r.copyOf() }
+        val camT = Array(nc) { poses[freeKf[it]]!!.t.copyOf() }
+        fun poseR(k: Int) = if (oc[k] >= 0) camR[oc[k]] else oPose[k]!!.r
+        fun poseT(k: Int) = if (oc[k] >= 0) camT[oc[k]] else oPose[k]!!.t
+
         val huber = config.huberPx * px
+        fun cost(pts: DoubleArray, rs: Array<DoubleArray>, ts: Array<DoubleArray>): Double {
+            var c = 0.0
+            for (k in 0 until no) {
+                val r = if (oc[k] >= 0) rs[oc[k]] else oPose[k]!!.r
+                val t = if (oc[k] >= 0) ts[oc[k]] else oPose[k]!!.t
+                val l = 3 * ol[k]
+                val x = pts[l]
+                val y = pts[l + 1]
+                val z = pts[l + 2]
+                val zc = r[6] * x + r[7] * y + r[8] * z + t[2]
+                val e =
+                    if (zc <= 1e-9) {
+                        1.0
+                    } else {
+                        val ex = (r[0] * x + r[1] * y + r[2] * z + t[0]) / zc - ox[k]
+                        val ey = (r[3] * x + r[4] * y + r[5] * z + t[1]) / zc - oy[k]
+                        sqrt(ex * ex + ey * ey)
+                    }
+                c += if (e <= huber) 0.5 * e * e else huber * (e - 0.5 * huber)
+            }
+            return c
+        }
+
+        val hpp = DoubleArray(36 * nc)
+        val gp = DoubleArray(6 * nc)
+        val hll = DoubleArray(9 * np)
+        val gl = DoubleArray(3 * np)
+        val hpl = DoubleArray(18 * nb)
+        val jl = DoubleArray(6)
+        val jp = DoubleArray(12)
+        val rx = DoubleArray(3)
+        val yv = DoubleArray(3)
+        val n6 = 6 * nc
+        val sMat = DoubleArray(n6 * n6)
+        val rhs = DoubleArray(n6)
+        val hllInv = DoubleArray(9 * np)
+        val wv = DoubleArray(18 * nb)
+        val dl = DoubleArray(3 * np)
+        val m3 = DoubleArray(9)
         var lambda = 1e-3
-        var cost = baCost(obs, huber)
-        repeat(config.baIterations) {
-            val hpp = DoubleArray(36 * nc)            // diagonal pose blocks
-            val gp = DoubleArray(6 * nc)
-            val hll = DoubleArray(9 * np)
-            val gl = DoubleArray(3 * np)
-            val hpl = HashMap<Long, DoubleArray>()    // (pose, point) -> 6x3
-            for (o in obs) {
-                val pose = poses[o.kf]!!
-                val x = points[o.led]!!
-                val rx = CsMath.mulVec3(pose.r, x)
-                val y = doubleArrayOf(rx[0] + pose.t[0], rx[1] + pose.t[1], rx[2] + pose.t[2])
-                if (y[2] <= 1e-9) continue
-                val iz = 1.0 / y[2]
-                val ex = y[0] * iz - o.x
-                val ey = y[1] * iz - o.y
+        var cost = cost(px3, camR, camT)
+        repeat(iterations) {
+            hpp.fill(0.0)
+            gp.fill(0.0)
+            hll.fill(0.0)
+            gl.fill(0.0)
+            hpl.fill(0.0)
+            for (k in 0 until no) {
+                val r = poseR(k)
+                val t = poseT(k)
+                val l = ol[k]
+                val x0 = px3[3 * l]
+                val x1 = px3[3 * l + 1]
+                val x2 = px3[3 * l + 2]
+                rx[0] = r[0] * x0 + r[1] * x1 + r[2] * x2
+                rx[1] = r[3] * x0 + r[4] * x1 + r[5] * x2
+                rx[2] = r[6] * x0 + r[7] * x1 + r[8] * x2
+                yv[0] = rx[0] + t[0]
+                yv[1] = rx[1] + t[1]
+                yv[2] = rx[2] + t[2]
+                if (yv[2] <= 1e-9) continue
+                val iz = 1.0 / yv[2]
+                val ex = yv[0] * iz - ox[k]
+                val ey = yv[1] * iz - oy[k]
                 val en = sqrt(ex * ex + ey * ey)
                 val w = if (en <= huber) 1.0 else huber / en
-                // d proj / d Y
-                val a00 = iz
-                val a02 = -y[0] * iz * iz
-                val a11 = iz
-                val a12 = -y[1] * iz * iz
-                // point jacobian: dproj/dY * R  (2x3)
-                val jl = DoubleArray(6)
-                for (k in 0 until 3) {
-                    jl[k] = a00 * pose.r[k] + a02 * pose.r[6 + k]
-                    jl[3 + k] = a11 * pose.r[3 + k] + a12 * pose.r[6 + k]
+                val a02 = -yv[0] * iz * iz
+                val a12 = -yv[1] * iz * iz
+                for (c in 0 until 3) {
+                    jl[c] = iz * r[c] + a02 * r[6 + c]
+                    jl[3 + c] = iz * r[3 + c] + a12 * r[6 + c]
                 }
-                val li = lIdx[o.led]!!
-                accumulateBlock(hll, 9 * li, gl, 3 * li, jl, 3, ex, ey, w)
-                val ci = kIdx[o.kf] ?: continue
-                val jp = DoubleArray(12)
-                fillPoseJacobian(rx, y, jp)
+                accumulateBlock(hll, 9 * l, gl, 3 * l, jl, 3, ex, ey, w)
+                val ci = oc[k]
+                if (ci < 0) continue
+                fillPoseJacobian(rx, yv, jp)
                 accumulateBlock(hpp, 36 * ci, gp, 6 * ci, jp, 6, ex, ey, w)
-                val key = ci.toLong() * np + li
-                val b = hpl.getOrPut(key) { DoubleArray(18) }
-                for (a in 0 until 6) for (c in 0 until 3) {
-                    b[a * 3 + c] += w * (jp[a] * jl[c] + jp[6 + a] * jl[3 + c])
+                val bo = 18 * ob[k]
+                for (a in 0 until 6) {
+                    val pa = jp[a]
+                    val pb = jp[6 + a]
+                    for (c in 0 until 3) hpl[bo + a * 3 + c] += w * (pa * jl[c] + pb * jl[3 + c])
                 }
             }
             // try steps with increasing damping
@@ -828,121 +1122,147 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             var tries = 0
             while (!accepted && tries < 6) {
                 tries++
-                val step = solveSchur(nc, np, hpp, gp, hll, gl, hpl, lambda) ?: run {
+                // Reduced camera system S dp = rhs.
+                sMat.fill(0.0)
+                gp.copyInto(rhs)
+                for (c in 0 until nc) for (a in 0 until 6) for (b in 0 until 6) {
+                    sMat[(6 * c + a) * n6 + 6 * c + b] = hpp[36 * c + a * 6 + b]
+                }
+                for (i in 0 until n6) sMat[i * n6 + i] = sMat[i * n6 + i] * (1 + lambda) + 1e-12
+                var singular = false
+                for (l in 0 until np) {
+                    for (q in 0 until 9) m3[q] = hll[9 * l + q]
+                    for (q in 0 until 3) m3[q * 3 + q] = m3[q * 3 + q] * (1 + lambda) + 1e-12
+                    if (!invert3Into(m3, hllInv, 9 * l)) {
+                        singular = true
+                        break
+                    }
+                }
+                if (singular) {
                     lambda *= 10
-                    null
-                } ?: continue
-                val (dp, dl) = step
-                val savedPoses = freeKf.associateWith { poses[it]!! }
-                val savedPts = leds.associateWith { points[it]!!.copyOf() }
-                for ((k, ci) in kIdx) {
-                    val p = poses[k]!!
-                    val r = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(-dp[6 * ci], -dp[6 * ci + 1], -dp[6 * ci + 2])), p.r)
-                    poses[k] = Pose(r, doubleArrayOf(p.t[0] - dp[6 * ci + 3], p.t[1] - dp[6 * ci + 4], p.t[2] - dp[6 * ci + 5]))
+                    continue
                 }
-                for ((led, li) in lIdx) {
-                    val x = points[led]!!
-                    points[led] = doubleArrayOf(x[0] - dl[3 * li], x[1] - dl[3 * li + 1], x[2] - dl[3 * li + 2])
+                for (l in 0 until np) {
+                    val io = 9 * l
+                    val g0 = gl[3 * l]
+                    val g1 = gl[3 * l + 1]
+                    val g2 = gl[3 * l + 2]
+                    for (q in ptStart[l] until ptStart[l + 1]) {
+                        val b = ptBlocks[q]
+                        val bo = 18 * b
+                        val ci = blockCam[b]
+                        // W = Hpl * Hll^-1 (6x3)
+                        for (a in 0 until 6) for (j in 0 until 3) {
+                            wv[bo + a * 3 + j] =
+                                hpl[bo + a * 3] * hllInv[io + j] + hpl[bo + a * 3 + 1] * hllInv[io + 3 + j] +
+                                hpl[bo + a * 3 + 2] * hllInv[io + 6 + j]
+                        }
+                        for (a in 0 until 6) {
+                            rhs[6 * ci + a] -= wv[bo + a * 3] * g0 + wv[bo + a * 3 + 1] * g1 + wv[bo + a * 3 + 2] * g2
+                        }
+                    }
+                    for (q1 in ptStart[l] until ptStart[l + 1]) {
+                        val b1 = ptBlocks[q1]
+                        val w1 = 18 * b1
+                        val ci = blockCam[b1]
+                        for (q2 in ptStart[l] until ptStart[l + 1]) {
+                            val b2 = ptBlocks[q2]
+                            val h2 = 18 * b2
+                            val cj = blockCam[b2]
+                            for (a in 0 until 6) {
+                                val row = (6 * ci + a) * n6 + 6 * cj
+                                val wa0 = wv[w1 + a * 3]
+                                val wa1 = wv[w1 + a * 3 + 1]
+                                val wa2 = wv[w1 + a * 3 + 2]
+                                for (c in 0 until 6) {
+                                    sMat[row + c] -= wa0 * hpl[h2 + c * 3] + wa1 * hpl[h2 + c * 3 + 1] + wa2 * hpl[h2 + c * 3 + 2]
+                                }
+                            }
+                        }
+                    }
                 }
-                val newCost = baCost(obs, huber)
+                if (!CsMath.choleskySolve(sMat, rhs, n6)) {
+                    lambda *= 10
+                    continue
+                }
+                val dp = rhs
+                for (l in 0 until np) {
+                    var g0 = gl[3 * l]
+                    var g1 = gl[3 * l + 1]
+                    var g2 = gl[3 * l + 2]
+                    for (q in ptStart[l] until ptStart[l + 1]) {
+                        val b = ptBlocks[q]
+                        val bo = 18 * b
+                        val c6 = 6 * blockCam[b]
+                        for (a in 0 until 6) {
+                            val d = dp[c6 + a]
+                            g0 -= hpl[bo + a * 3] * d
+                            g1 -= hpl[bo + a * 3 + 1] * d
+                            g2 -= hpl[bo + a * 3 + 2] * d
+                        }
+                    }
+                    val io = 9 * l
+                    dl[3 * l] = hllInv[io] * g0 + hllInv[io + 1] * g1 + hllInv[io + 2] * g2
+                    dl[3 * l + 1] = hllInv[io + 3] * g0 + hllInv[io + 4] * g1 + hllInv[io + 5] * g2
+                    dl[3 * l + 2] = hllInv[io + 6] * g0 + hllInv[io + 7] * g1 + hllInv[io + 8] * g2
+                }
+                val newR = Array(nc) { ci ->
+                    CsMath.mul3(CsMath.rodrigues(doubleArrayOf(-dp[6 * ci], -dp[6 * ci + 1], -dp[6 * ci + 2])), camR[ci])
+                }
+                val newT = Array(nc) { ci ->
+                    doubleArrayOf(camT[ci][0] - dp[6 * ci + 3], camT[ci][1] - dp[6 * ci + 4], camT[ci][2] - dp[6 * ci + 5])
+                }
+                val newP = DoubleArray(3 * np) { px3[it] - dl[it] }
+                val newCost = cost(newP, newR, newT)
                 if (newCost < cost) {
                     accepted = true
                     lambda = max(lambda / 3, 1e-9)
                     val rel = (cost - newCost) / cost
                     cost = newCost
-                    if (rel < tolerance) return
+                    for (ci in 0 until nc) {
+                        camR[ci] = newR[ci]
+                        camT[ci] = newT[ci]
+                    }
+                    newP.copyInto(px3)
+                    if (rel < tolerance) {
+                        writeBack(freeKf, camR, camT, leds, px3)
+                        return
+                    }
                 } else {
-                    for ((k, p) in savedPoses) poses[k] = p
-                    for ((l, x) in savedPts) points[l] = x
                     lambda *= 10
                 }
             }
-            if (!accepted) return
+            if (!accepted) {
+                writeBack(freeKf, camR, camT, leds, px3)
+                return
+            }
         }
+        writeBack(freeKf, camR, camT, leds, px3)
     }
 
-    private fun solveSchur(
-        nc: Int,
-        np: Int,
-        hpp: DoubleArray,
-        gp: DoubleArray,
-        hll: DoubleArray,
-        gl: DoubleArray,
-        hpl: HashMap<Long, DoubleArray>,
-        lambda: Double
-    ): Pair<DoubleArray, DoubleArray>? {
-        val n = 6 * nc
-        val s = DoubleArray(n * n)
-        val rhs = gp.copyOf()
-        for (c in 0 until nc) for (a in 0 until 6) for (b in 0 until 6) {
-            s[(6 * c + a) * n + 6 * c + b] = hpp[36 * c + a * 6 + b]
-        }
-        for (i in 0 until n) s[i * n + i] *= 1 + lambda
-        for (i in 0 until n) s[i * n + i] += 1e-12
-        // per point: inverse of damped Hll
-        val hllInv = DoubleArray(9 * np)
-        for (l in 0 until np) {
-            val m = DoubleArray(9) { hll[9 * l + it] }
-            for (k in 0 until 3) m[k * 3 + k] = m[k * 3 + k] * (1 + lambda) + 1e-12
-            val inv = CsMath.invert3(m) ?: return null
-            inv.copyInto(hllInv, 9 * l)
-        }
-        // group hpl by point
-        val byPoint = HashMap<Int, ArrayList<Pair<Int, DoubleArray>>>()
-        for ((key, b) in hpl) {
-            val c = (key / np).toInt()
-            val l = (key % np).toInt()
-            byPoint.getOrPut(l) { ArrayList() }.add(c to b)
-        }
-        for ((l, lst) in byPoint) {
-            val inv = DoubleArray(9) { hllInv[9 * l + it] }
-            // W_c * Hll^-1 for each camera
-            val wv = lst.map { (c, b) ->
-                val m = DoubleArray(18)
-                for (a in 0 until 6) for (j in 0 until 3) {
-                    m[a * 3 + j] = b[a * 3] * inv[j] + b[a * 3 + 1] * inv[3 + j] + b[a * 3 + 2] * inv[6 + j]
-                }
-                c to m
-            }
-            val g = doubleArrayOf(gl[3 * l], gl[3 * l + 1], gl[3 * l + 2])
-            for ((ci, m) in wv) {
-                for (a in 0 until 6) {
-                    rhs[6 * ci + a] -= m[a * 3] * g[0] + m[a * 3 + 1] * g[1] + m[a * 3 + 2] * g[2]
-                }
-                for ((cj, b) in lst) {
-                    for (a in 0 until 6) for (q in 0 until 6) {
-                        s[(6 * ci + a) * n + 6 * cj + q] -=
-                            m[a * 3] * b[q * 3] + m[a * 3 + 1] * b[q * 3 + 1] + m[a * 3 + 2] * b[q * 3 + 2]
-                    }
-                }
-            }
-        }
-        if (!CsMath.choleskySolve(s, rhs, n)) return null
-        val dp = rhs
-        val dl = DoubleArray(3 * np)
-        for (l in 0 until np) {
-            val g = doubleArrayOf(gl[3 * l], gl[3 * l + 1], gl[3 * l + 2])
-            for ((c, b) in byPoint[l] ?: emptyList()) {
-                for (j in 0 until 3) {
-                    var acc = 0.0
-                    for (a in 0 until 6) acc += b[a * 3 + j] * dp[6 * c + a]
-                    g[j] -= acc
-                }
-            }
-            for (j in 0 until 3) {
-                dl[3 * l + j] = hllInv[9 * l + j * 3] * g[0] + hllInv[9 * l + j * 3 + 1] * g[1] + hllInv[9 * l + j * 3 + 2] * g[2]
-            }
-        }
-        return dp to dl
+    private fun writeBack(freeKf: List<Long>, camR: Array<DoubleArray>, camT: Array<DoubleArray>, leds: List<Int>, px3: DoubleArray) {
+        for ((ci, k) in freeKf.withIndex()) poses[k] = Pose(camR[ci], camT[ci])
+        for ((l, led) in leds.withIndex()) points[led] = doubleArrayOf(px3[3 * l], px3[3 * l + 1], px3[3 * l + 2])
     }
 
-    private fun baCost(obs: List<Obs>, huber: Double): Double {
-        var c = 0.0
-        for (o in obs) {
-            val e = reprojErr(poses[o.kf]!!, points[o.led]!!, o.x, o.y)
-            c += if (e <= huber) 0.5 * e * e else huber * (e - 0.5 * huber)
-        }
-        return c
+    /** 3x3 inverse of [m] into [out] at [o] (cofactors); false when singular. */
+    private fun invert3Into(m: DoubleArray, out: DoubleArray, o: Int): Boolean {
+        val c0 = m[4] * m[8] - m[5] * m[7]
+        val c1 = m[5] * m[6] - m[3] * m[8]
+        val c2 = m[3] * m[7] - m[4] * m[6]
+        val det = m[0] * c0 + m[1] * c1 + m[2] * c2
+        if (abs(det) < 1e-300 || det.isNaN()) return false
+        val id = 1.0 / det
+        out[o] = c0 * id
+        out[o + 1] = (m[2] * m[7] - m[1] * m[8]) * id
+        out[o + 2] = (m[1] * m[5] - m[2] * m[4]) * id
+        out[o + 3] = c1 * id
+        out[o + 4] = (m[0] * m[8] - m[2] * m[6]) * id
+        out[o + 5] = (m[2] * m[3] - m[0] * m[5]) * id
+        out[o + 6] = c2 * id
+        out[o + 7] = (m[1] * m[6] - m[0] * m[7]) * id
+        out[o + 8] = (m[0] * m[4] - m[1] * m[3]) * id
+        return true
     }
 
     // ------------------------------------------------------------------ helpers

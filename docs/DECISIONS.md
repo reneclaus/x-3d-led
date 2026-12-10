@@ -404,3 +404,79 @@ This document records architectural and minor design decisions made during imple
   - Adding take 2 (thinned to 2400 keyframes) also gives 599 LEDs with the same accuracy, in 9.4 s.
 - **Existing trees**: a keyframe file built from all three 2026-12-10 takes is at `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/three_takes.kfs` (599 LEDs). It can be copied next to a profile of that tree to make it rescannable.
 
+### 6.28 Real-Time 3D Localisation During the Scan (2026-12-10)
+- **Request**: localise in 3D while scanning, ideally on the GPU, so that the scan can act on what is already placed.
+- **Profile of the batch solve** (take 1 on the desktop: 6.1 s SfM):
+  - PnP RANSAC with DLT/SVD: 44% of the samples.
+  - Bundle adjustment: 45%, most of it the dense Cholesky of the reduced camera system.
+  - The bundle adjustment was rewritten with flat arrays and preallocated blocks; the result is identical.
+- **Decision: incremental CPU SfM on a background thread, not the GPU.**
+  - `ColorScanSfm.update()` registers new keyframes against the current map (PnP seeded from the neighbouring keyframe) and triangulates new LEDs.
+  - It re-triangulates an LED from all its views whenever its view count doubles.
+  - Bundle adjustment: a local window (15 free keyframes plus 30 fixed) every 5 registrations, and a global pass (60 keyframes, 5 iterations) every 150.
+  - `LiveMapper` feeds it keyframes 1 s after capture, once their labels have settled, and decides which LEDs are localised (ALGORITHMS.md 7). The final solve starts from the live poses and the well-supported points (`ColorScanSolve.Seed`).
+  - The problem is small (at most a few hundred cameras and 600 points per adjustment) and irregular, and GLES compute is fp32 only. At a few percent of one desktop core there is nothing for the GPU to win.
+- **Replay** (`runColorScan --live`, three 2026-12-10 takes):
+
+  | | Take 1 | Take 2 | Take 3 |
+  |---|---|---|---|
+  | Live SfM CPU | 2.2 s over 79 s | 2.3 s over 91 s | 2.4 s over 114 s |
+  | Update p95 / max | 9 / 171 ms | 11 / 132 ms | 10 / 353 ms |
+  | Keyframes registered live | 755/756 | 760/769 | 834/834 |
+  | Localised live | 591 | 566 | 590 |
+  | Error at localisation | median 0.31 cm, worst 2.7 cm | 0.30 cm, worst 2.0 cm | 0.32 cm, worst 5.2 cm |
+  | Final solve | 2.2 s, 595 LEDs | 1.9 s, 594 LEDs | 1.9 s, 597 LEDs |
+
+  - The first pose comes 3–4 s into the scan.
+  - The map lags capture by the 1 s label delay.
+  - Without the seed the final solve took about 6 s.
+  - With the phone roughly 10× slower than the desktop, this should still be a fraction of one core. Phone timings are not yet measured: the snapshot carries `mapUpdateMs`, `mapLagMs` and registered/handed-over keyframe counts.
+- **Strand check**: on take 1 with LEDs going dark, LED 320 was falsely localised 68 cm away (a consistently mislabelled track passes the view checks). A localised LED must now have a well-placed strand neighbour within 2 steps at most 1.4 × 9.3 cm per step away. That removed it, and nothing else changed.
+- **Coverage**: once the map runs, CAPTURED means localised. The view-spread heuristic (6.25) is the fallback before the map initialises and if it fails. A failing map thread turns every LED back on.
+- **Known gap**: a rescan's live map only sees the new take, so LEDs that need views are rarely localised live and stay lit, which is the safe side. The final joint solve still places them.
+
+### 6.29 Localised LEDs Go Dark; Anchors Stay Lit, Dimmed (2026-12-10)
+- **Request**: once LEDs are localised well enough, turn off those not needed for tracking, and evaluate dimming the tracking LEDs so the unscanned ones are easy to see.
+- **Decision**:
+  - `ColorScanSettings.anchorStride = 4`: every 4th LED along the strand is a tracking anchor.
+  - Once localised, anchors are driven at `anchorLevel = 0.4` of the code level, with the same symbols. Other localised LEDs are off (symbol 0, which the decoder scores as off).
+  - `ScanLedDriver` reads `LiveColorScan.ledStates()` before every step, and the session receives the symbols as sent.
+  - In a rescan, LEDs placed earlier start dark or dimmed.
+  - Stride 0 keeps every LED lit and dims all localised ones.
+- **Simulation** (`runColorScan --simulate-off [--anchor-stride N] [--anchor-dim f]`):
+  - A labelling pass, then a replay without the blobs of dark LEDs. This also removes their unlabelled glow within 30 px; on the tree the glow goes dark with the LED. Without that, the glow produced false identifications.
+  - With `--anchor-dim`, dimmed anchors whose blob would fall below the detection threshold are removed too. LED output is linear: WLED's realtime `no-gc` is set.
+  - About a third of all blob observations disappear.
+  - Anchor stride at full level, take 1:
+
+    | Stride | Localised live | Placed | Note |
+    |---|---|---|---|
+    | 2 | 591 | 595 | |
+    | 3 | 589 | 595 | |
+    | 4 | 589 | 596 | 0.32 cm median at localisation, worst 2.1 cm |
+    | 6 | 590 | 598 | |
+    | 8 | 578 | 556 | registration fails: 531/645 keyframes |
+
+  - Stride 4 on takes 2 and 3: 560 and 588 localised live; 589 and 596 placed.
+  - A rescan (take 1's keyframes plus take 3) placed 598 LEDs, 0.06 cm median.
+  - Take 2 kept one false identification (LED 318, 47 cm) in the final solve.
+- **Dimming evaluation**:
+  - Brightness headroom: in take 3 (313k identified LED observations; blob signal = blurred peak − background), the share above the detection threshold of 40 at anchor level 70/50/35/25/18% is 99/94/84/70/52%. Green, the weakest channel, keeps 97/87/70/50/32%. This is a lower bound: 58% of blobs have saturated pixels.
+  - Colour classification at reduced brightness is not a concern. The Phase-0 sweep at 0.24 ms (about 25% of the light) classified as well as 1 ms (6.22), and dimmer blobs saturate less.
+  - Full pipeline at stride 4:
+
+    | Anchor level | Take 1 localised / placed | Take 3 localised / placed |
+    |---|---|---|
+    | 50% | 587 / 597 | 590 / 597 |
+    | 35% | 585 / 596 | 591 / 597 |
+    | 25% | 582 / 595 (610/672 keyframes registered live) | 581 / 594 |
+
+  - Stride 6 with dimmed anchors lost about 40 LEDs on take 1, or kept a 128 cm outlier on take 3.
+  - Choice: stride 4 with anchors at 40%. Unscanned LEDs are 2.5× brighter than anchors, about 1.6× in perceived brightness for point sources. Most of the tree, the localised non-anchors, is dark.
+  - WS2812 levels at 40%: red and blue 44, green 24.
+  - The current limit (3 A at 55 mA per LED) probably throttles a full-tree code slightly; dark LEDs relax it. Not measured.
+- **To verify on the phone**:
+  - Map update times and lag.
+  - Whether the dimmed anchors still decode at a distance.
+  - Whether the remaining lit LEDs are easy to spot.
+

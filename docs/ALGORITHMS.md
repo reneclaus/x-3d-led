@@ -96,9 +96,10 @@ Coverage, shown live as counts and yellow rings:
 
 - Per LED, the widest angle between its world viewing rays (rotation from the IMU, direction from
   the image). This is parallax: panning while standing still does not add to it.
-- **Captured** = identified in at least 5 keyframes with a spread of at least 12° (without IMU
-  data: 5 keyframes over 2 s). Under about 3° an LED is not placed; 3–10° gives the 3–6 cm
-  errors (6.25).
+- **Captured** = localised by the live map (section 7) once that map is running. Before that,
+  and if the map fails: identified in at least 5 keyframes with a spread of at least 12°
+  (without IMU data: 5 keyframes over 2 s). Under about 3° an LED is not placed; 3–10° gives
+  the 3–6 cm errors (6.25).
 - Yellow rings mark not-yet-captured LEDs in the image, interpolated between identified strand
   neighbours.
 
@@ -120,6 +121,59 @@ Coverage, shown live as counts and yellow rings:
    (except at the joins between 50-LED strings). LEDs seen from a narrow range of directions are
    re-estimated with a prior at the position interpolated from their neighbours. LEDs whose views
    split into two consistent positions take the one next to a neighbour (6.25).
+
+### Live map (6.28)
+
+The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, driven by
+`LiveMapper` on its own thread):
+
+- A keyframe joins the map 1 s after capture, once its tracks have been decoded (labels arrive
+  about 0.5 s after a track's first frame).
+- The map initialises after 20 keyframes, then registers each new keyframe by PnP from its
+  neighbour's pose and triangulates LEDs with new views. Each LED is re-triangulated robustly
+  from all of its views whenever its view count doubles, so an early two-view point cannot stick.
+- A local bundle adjustment every 5 registrations: the last 15 keyframes are free, with up to 30
+  earlier keyframes fixed. A global adjustment every 150 registrations: 60 keyframes, 5
+  iterations.
+- **Localised** LEDs:
+  - At least 8 views agree within 4 px, and they are at least 60% of the LED's views.
+  - The views span at least 15°.
+  - The RMS 3D uncertainty is at most 1 cm (1 px noise, poses taken as exact), converted to
+    metres with the median strand spacing.
+  - At least one strand neighbour within 2 steps passes the same checks and is no further than
+    1.4 × 9.3 cm per step. This rejects tracks that are consistently mislabelled.
+- On stop, the final solve starts from the live poses and the points most of whose views agree.
+  It does not initialise again: about 2 s instead of 6 s on the desktop.
+- Cost on the desktop, replaying the three 2026-12-10 takes: 2.2–2.4 s of CPU in total over
+  79–114 s scans. Per update the median is 0.5 ms and the 95th percentile about 10 ms; global
+  adjustments peak at 350 ms. That is a few percent of one core, so the phone's background
+  thread keeps up without the GPU.
+- Accuracy at the moment of localisation: median 0.3 cm, 95th percentile 1.0 cm, worst 5.2 cm
+  against the reference.
+
+### LEDs off and dimmed anchors (6.29)
+
+Once an LED is localised it only matters as a tracking feature:
+
+- Every 4th LED along the strand stays lit as an anchor, at 40% of the code level.
+- The other localised LEDs go dark: the driver sends symbol 0, which the decoder already scores
+  as "off".
+- What is still lit at full level is exactly what still needs scanning.
+- In a rescan, LEDs the earlier scans placed start out dark, or dimmed if they are anchors.
+
+Replay simulation (`runColorScan --simulate-off`):
+
+- A first pass labels every blob.
+- A second pass removes the blobs of LEDs that are off, from one step plus the display latency
+  after the decision, together with unlabelled glow within 30 px.
+- With `--anchor-dim`, it also removes dimmed anchor blobs that would fall below the detection
+  threshold (WLED does not gamma-correct realtime data, so output is linear).
+- Results:
+  - Anchor stride 2–6 at full level: 589–591 LEDs localised on take 1.
+  - Stride 8: registration breaks down (556 LEDs placed).
+  - Stride 4 with anchors at 35–50% matches full level (585–591 localised, 596–597 placed).
+    At 25% it starts to lose keyframes.
+  - Stride 6 with dimmed anchors loses LEDs or produces outliers.
 
 ## 8. Tree Frame
 
@@ -144,7 +198,7 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
 
 - LEDs the earlier solve placed from their own views count as captured from the start, so the
   counts and yellow rings point only at the LEDs that still need views (not placed or
-  strand-assisted).
+  strand-assisted). On the tree they start dark, except dimmed anchors.
 - On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
   multi-take desktop solve. Both walks see mostly the same LEDs, so they register into one frame
   without any point-cloud alignment. The result replaces the tree's map and its keyframes.

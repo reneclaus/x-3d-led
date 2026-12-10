@@ -56,15 +56,20 @@ object ColorScanSolve {
             }
     }
 
+    /** An earlier solution (e.g. the [LiveMapper]'s) to start from instead of initialising. */
+    class Seed(val poses: Map<Long, ColorScanSfm.Pose>, val points: Map<Int, DoubleArray>)
+
     /** [keyframes] as [ColorScanSession.keyframes] returns them (ids unique across sessions). */
     fun solve(
         keyframes: List<Triple<Long, IntArray, DoubleArray>>,
         fxPixels: Double,
-        config: ColorScanSfm.Config = ColorScanSfm.Config()
+        config: ColorScanSfm.Config = ColorScanSfm.Config(),
+        seed: Seed? = null
     ): Result {
         val t0 = System.nanoTime()
         val sfm = ColorScanSfm(fxPixels, config)
         for ((id, leds, xn) in keyframes) sfm.addKeyframe(id, leds, xn)
+        if (seed != null && seed.poses.size >= 2) sfm.seed(seed.poses, seed.points)
         val ok = sfm.solve()
         val res = sfm.residualsPx().sorted()
         fun q(f: Double) = if (res.isEmpty()) Double.NaN else res[((res.size - 1) * f).toInt()]

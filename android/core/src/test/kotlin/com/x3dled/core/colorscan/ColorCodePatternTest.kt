@@ -32,6 +32,37 @@ class ColorCodePatternTest {
     }
 
     @Test
+    fun driveStatesDarkenOrDimLeds() {
+        val out = ByteArray(1800)
+        val full = ByteArray(1800)
+        val g = gen()
+        gen().renderCode(5L, full)
+        val states = ByteArray(600) {
+            when {
+                it >= 300 -> ColorCodePattern.FULL
+                it % 4 == 0 -> ColorCodePattern.DIM
+                else -> ColorCodePattern.OFF
+            }
+        }
+        g.renderCode(5L, out, states, dimLevel = 0.4)
+        for (i in 0 until 600) {
+            val v = IntArray(3) { out[i * 3 + it].toInt() and 0xFF }.sum()
+            val f = IntArray(3) { full[i * 3 + it].toInt() and 0xFF }.sum()
+            when (states[i]) {
+                ColorCodePattern.OFF -> {
+                    assertEquals("LED $i", 0, v)
+                    assertEquals("LED $i", 0, g.symbols[i].toInt())
+                }
+                ColorCodePattern.DIM -> {
+                    assertEquals("LED $i", Math.round(0.4 * f).toInt(), v)
+                    assertTrue("LED $i keeps its symbol", g.symbols[i] in 1..3)
+                }
+                else -> assertEquals("LED $i", f, v)
+            }
+        }
+    }
+
+    @Test
     fun symbolsMapToConfiguredLevels() {
         val out = ByteArray(1800)
         val g = gen()

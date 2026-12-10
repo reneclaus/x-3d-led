@@ -467,6 +467,10 @@ private fun ScanBanner(s: LiveColorScan.Snapshot, modifier: Modifier) {
             append("%d / %d captured".format(s.captured, s.ledCount))
             if (s.weak > 0) append(" · %d need more views".format(s.weak))
             if (s.unseen > 0) append(" · %d not found".format(s.unseen))
+            if (s.mapKeyframes > 0) {
+                append("\n3D map: %d/%d views".format(s.mapRegistered, s.mapKeyframes))
+                if (s.ledsOff > 0) append(" · %d LEDs done (dark)".format(s.ledsOff))
+            }
             if (fast) append("\nSLOW DOWN")
             if (!s.latencyLocked) append("\nsyncing with the tree…")
             if (s.backlog > 30) append("\nphone is falling behind (%d frames)".format(s.backlog))

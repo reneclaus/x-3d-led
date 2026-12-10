@@ -50,7 +50,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 |---|---|
 | `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `Vec3`, `RgbBuffer`, WLED models. |
 | `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode), `DdpPacketizer`, `WledTransport` for tests. |
-| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve`, `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
+| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark or dim), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
 | `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, palettes, 3D noise and the built-in animations. |
 | `com.x3dled.core.cli` | `ColorScanMain` (replay recorded takes: `./gradlew :core:runColorScan`), WLED and animation smoke tests. |
 
@@ -63,7 +63,10 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
   - `ScanGlPipeline`: OES camera texture → GLES 3.1 compute blob detection → blobs, plus the portrait preview.
   - `ScanLedDriver`: sends the RGB code over DDP at 30 Hz (white aiming frames when idle).
   - `ScanImuRecorder`: game rotation vector (gravity, coverage) and, when recording, raw IMU.
-  - `LiveColorScan`: feeds a `ColorScanSession` on a worker thread and runs the solve.
+  - `LiveColorScan`:
+    - Feeds a `ColorScanSession` on a worker thread.
+    - Hands settled keyframes to a `LiveMapper` on a second thread; its per-LED drive states (full, dim, off) go to `ScanLedDriver`.
+    - Runs the final solve, seeded from the live map.
 - **Trees and playback**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `PlaybackController` with `AnimationPlaybackService` (foreground service streaming DDP).
 - **3D Viewer**: `Tree3DPreviewCanvas`, a Compose `Canvas` point-cloud renderer (drag to orbit, zoom, reference floor), testable under Robolectric.
 
