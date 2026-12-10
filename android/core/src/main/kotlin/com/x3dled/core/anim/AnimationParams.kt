@@ -17,5 +17,54 @@ data class AnimationParams(
     val axisAngleDeg: Float = 18.0f,
     val fireworkMaxSize: Float = 0.55f,
     val fireworkFrequency: Float = 1.5f,
-    val fireworkFadeWithSize: Boolean = true
-)
+    val fireworkFadeWithSize: Boolean = true,
+    val snakeCount: Int = 2,
+    val snakeLength: Float = 0.45f,
+    val flashlightConeDeg: Float = 20f,
+    val flashlightAmbient: Float = 0.12f,
+    val flashlightWarmth: Float = 0.35f,
+    val snowWindIntervalSec: Float = 30f,
+    val snowGustStrength: Float = 0.6f
+) {
+    /** Reads the value addressed by [key] (see [ParamSpec.key]); toggles read as 0 or 1. */
+    fun get(key: String): Float =
+        when (key) {
+            "brightness" -> brightness
+            "speed" -> speed
+            "scale" -> scale
+            "density" -> density
+            "fireworkMaxSize" -> fireworkMaxSize
+            "fireworkFrequency" -> fireworkFrequency
+            "fireworkFadeWithSize" -> if (fireworkFadeWithSize) 1f else 0f
+            "snakeCount" -> snakeCount.toFloat()
+            "snakeLength" -> snakeLength
+            "flashlightConeDeg" -> flashlightConeDeg
+            "flashlightAmbient" -> flashlightAmbient
+            "flashlightWarmth" -> flashlightWarmth
+            "snowWindIntervalSec" -> snowWindIntervalSec
+            "snowGustStrength" -> snowGustStrength
+            else -> 0f
+        }
+
+    /** Returns a copy with the value addressed by [key] set, clamped to [spec]'s range if given. */
+    fun with(key: String, raw: Float, spec: ParamSpec? = null): AnimationParams {
+        val v = if (spec != null) raw.coerceIn(spec.min, spec.max) else raw
+        return when (key) {
+            "brightness" -> copy(brightness = v)
+            "speed" -> copy(speed = v)
+            "scale" -> copy(scale = v)
+            "density" -> copy(density = v)
+            "fireworkMaxSize" -> copy(fireworkMaxSize = v)
+            "fireworkFrequency" -> copy(fireworkFrequency = v)
+            "fireworkFadeWithSize" -> copy(fireworkFadeWithSize = v >= 0.5f)
+            "snakeCount" -> copy(snakeCount = Math.round(v))
+            "snakeLength" -> copy(snakeLength = v)
+            "flashlightConeDeg" -> copy(flashlightConeDeg = v)
+            "flashlightAmbient" -> copy(flashlightAmbient = v)
+            "flashlightWarmth" -> copy(flashlightWarmth = v)
+            "snowWindIntervalSec" -> copy(snowWindIntervalSec = v)
+            "snowGustStrength" -> copy(snowGustStrength = v)
+            else -> this
+        }
+    }
+}

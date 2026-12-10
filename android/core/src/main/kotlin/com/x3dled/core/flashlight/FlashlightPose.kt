@@ -1,0 +1,97 @@
+package com.x3dled.core.flashlight
+
+import com.x3dled.core.anim.FlashlightAim
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/**
+ * How the camera sees: [tanHalfX] / [tanHalfY] are tan(half the field of view) along the image
+ * buffer's x / y axes, and [sensorOrientation] is the clockwise rotation (0/90/180/270) that turns
+ * the buffer upright on a phone held in its natural orientation.
+ */
+data class CameraModel(val tanHalfX: Double, val tanHalfY: Double, val sensorOrientation: Int)
+
+/**
+ * Tracks where the phone is, and which way it points, in the tree's frame (metres, z up, trunk on
+ * x = y = 0).
+ *
+ * The rotation sensor gives the phone's orientation; its heading is arbitrary, so the tree frame
+ * is defined by the first reading: the phone starts [standoff] metres from the tree, facing it,
+ * and that side becomes the tree's front. After that the camera refines the position: the lit tree
+ * appears at some place and size in the image, which fixes the phone's bearing from the tree and
+ * its distance (the tree's height is known). When the tree is out of view the last position holds
+ * and only the orientation keeps tracking.
+ */
+class FlashlightPose(
+    private val treeHeight: Double,
+    private val camera: CameraModel,
+    private val standoff: Double = 2.2,
+    private val eyeHeight: Double = 1.3
+) {
+    private var px = 0.0
+    private var py = 0.0
+    private var pz = eyeHeight
+    private var initialised = false
+
+    /** @param rot the device-to-world rotation, row-major 3x3 (as Android's rotation matrix). */
+    fun update(rot: DoubleArray, blob: TreeBlob?): FlashlightAim {
+        // The back camera looks along -z of the device frame.
+        val fx = -rot[2]
+        val fy = -rot[5]
+        val fz = -rot[8]
+        if (!initialised) {
+            val h = hypot(fx, fy)
+            val hx = if (h > 1e-3) fx / h else 0.0
+            val hy = if (h > 1e-3) fy / h else 1.0
+            px = -standoff * hx
+            py = -standoff * hy
+            pz = eyeHeight
+            initialised = true
+        }
+        if (blob != null && !blob.touchesEdge) {
+            // The tree's height runs along the device's vertical axis, which is the buffer's x axis
+            // for a sideways-mounted sensor.
+            val sideways = camera.sensorOrientation % 180 != 0
+            val spanVert = if (sideways) blob.spanX else blob.spanY
+            val tanVert = if (sideways) camera.tanHalfX else camera.tanHalfY
+            if (spanVert > 0.12) {
+                val dist = (treeHeight / (spanVert * 2.0 * tanVert)).coerceIn(0.8, 8.0)
+                val ray = worldRay(rot, blob.cx, blob.cy)
+                val ox = -dist * ray[0]
+                val oy = -dist * ray[1]
+                val oz = treeHeight * 0.5 - dist * ray[2]
+                px += (ox - px) * BLEND
+                py += (oy - py) * BLEND
+                pz += (oz - pz) * BLEND
+            }
+        }
+        val len = sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-9)
+        return FlashlightAim(px, py, pz, fx / len, fy / len, fz / len)
+    }
+
+    /** Unit ray in the world frame through the image point ([nx], [ny]) (centre-relative, 0.5 = edge). */
+    fun worldRay(rot: DoubleArray, nx: Double, ny: Double): DoubleArray {
+        val ax = 2.0 * nx * camera.tanHalfX
+        val ay = 2.0 * ny * camera.tanHalfY
+        val (right, down) =
+            when (((camera.sensorOrientation % 360) + 360) % 360) {
+                90 -> -ay to ax
+                180 -> -ax to -ay
+                270 -> ay to -ax
+                else -> ax to ay
+            }
+        // Device frame: x right, y up, z out of the screen; the camera looks along -z.
+        val dx = right
+        val dy = -down
+        val dz = -1.0
+        val wx = rot[0] * dx + rot[1] * dy + rot[2] * dz
+        val wy = rot[3] * dx + rot[4] * dy + rot[5] * dz
+        val wz = rot[6] * dx + rot[7] * dy + rot[8] * dz
+        val l = sqrt(wx * wx + wy * wy + wz * wz).coerceAtLeast(1e-9)
+        return doubleArrayOf(wx / l, wy / l, wz / l)
+    }
+
+    companion object {
+        private const val BLEND = 0.15
+    }
+}

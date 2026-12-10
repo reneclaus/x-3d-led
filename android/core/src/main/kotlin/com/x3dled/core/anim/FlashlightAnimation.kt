@@ -1,0 +1,127 @@
+package com.x3dled.core.anim
+
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.RgbBuffer
+import kotlin.math.acos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** A flashlight in the tree frame (metres, z up): where it is and the direction it points (unit). */
+data class FlashlightAim(
+    val ox: Double,
+    val oy: Double,
+    val oz: Double,
+    val dx: Double,
+    val dy: Double,
+    val dz: Double
+)
+
+/**
+ * A cone of light cast into the tree from wherever the phone points. The app's tracker publishes
+ * the phone's pose in [aim]; with no tracker running the beam sweeps over the tree by itself, so
+ * the effect still previews.
+ */
+object FlashlightAnimation : LedAnimation {
+    override val id: String = "flashlight"
+    override val displayName: String = "Flashlight"
+    override val description: String = "Point your phone at the tree and light it up like a torch."
+
+    /** Latest phone pose from the tracker; null when no tracker is running. */
+    @Volatile var aim: FlashlightAim? = null
+
+    override val parameters: List<ParamSpec> =
+        listOf(
+            ParamSpec.BRIGHTNESS,
+            ParamSpec(
+                "flashlightConeDeg",
+                "Cone Width",
+                "Half-angle of the beam; wider lights more of the tree.",
+                min = 6f,
+                max = 60f,
+                display = ParamDisplay.DEGREES
+            ),
+            ParamSpec(
+                "flashlightAmbient",
+                "Background Glow",
+                "A dim glow on the whole tree; also lets the camera find it.",
+                min = 0f,
+                max = 0.4f,
+                display = ParamDisplay.PERCENT
+            ),
+            ParamSpec(
+                "flashlightWarmth",
+                "Warmth",
+                "Beam colour from cool white to warm amber.",
+                min = 0f,
+                max = 1f,
+                display = ParamDisplay.PERCENT
+            )
+        )
+
+    override fun render(
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        outBuffer: RgbBuffer
+    ) {
+        val n = minOf(cloud.leds.size, outBuffer.ledCount)
+        if (n == 0) return
+        val a = aim ?: demoAim(TreeBounds.of(cloud), timeSec)
+        val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
+        val soft = half * 0.35
+        val warmth = params.flashlightWarmth.toDouble().coerceIn(0.0, 1.0)
+        val beamR = 255.0
+        val beamG = 244.0 - 44.0 * warmth
+        val beamB = 235.0 - 135.0 * warmth
+        val ambient = params.flashlightAmbient.toDouble().coerceIn(0.0, 0.5)
+        val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
+
+        for (i in 0 until n) {
+            val led = cloud.leds[i]
+            if (led.status == LedStatus.UNSEEN) {
+                outBuffer.setLed(i, 0, 0, 0)
+                continue
+            }
+            val vx = led.x - a.ox
+            val vy = led.y - a.oy
+            val vz = led.z - a.oz
+            val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
+            val cosA = ((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0)
+            val angle = acos(cosA)
+            val beam =
+                when {
+                    angle <= half - soft -> 1.0
+                    angle >= half + soft -> 0.0
+                    else -> {
+                        val t = (half + soft - angle) / (2 * soft)
+                        t * t * (3 - 2 * t)
+                    }
+                }
+            // Ambient is a cool, dim glow; the beam is added on top of it.
+            val r = 40.0 * ambient + beamR * beam
+            val g = 70.0 * ambient + beamG * beam
+            val b = 160.0 * ambient + beamB * beam
+            outBuffer.setLed(
+                i,
+                (r * bri).toInt().coerceIn(0, 255),
+                (g * bri).toInt().coerceIn(0, 255),
+                (b * bri).toInt().coerceIn(0, 255)
+            )
+        }
+    }
+
+    /** A beam that wanders over the tree from a spot 2.2 m in front of it. */
+    private fun demoAim(bounds: TreeBounds, t: Double): FlashlightAim {
+        val ox = 0.0
+        val oy = -2.2
+        val oz = bounds.zMax * 0.55
+        val tx = bounds.rMax * 0.7 * sin(0.7 * t)
+        val tz = bounds.zMax * (0.5 + 0.35 * sin(0.45 * t + 1.0))
+        val dx = tx - ox
+        val dy = 0.0 - oy
+        val dz = tz - oz
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        return FlashlightAim(ox, oy, oz, dx / len, dy / len, dz / len)
+    }
+}

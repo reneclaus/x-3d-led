@@ -9,6 +9,7 @@ import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.model.RgbBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,8 @@ class PlaybackController(
     private val stopServiceHook: (Context, Intent) -> Unit = { ctx, intent ->
         runCatching { ctx.stopService(intent) }
     },
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val aimSource: AimSource = FlashlightTracker(appContext)
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -63,8 +65,21 @@ class PlaybackController(
     }
 
     fun selectAnimation(animationId: String) {
+        if (animationId == _state.value.selectedAnimationId) return
+        AnimationRegistry.byId(animationId).reset()
         _state.update { it.copy(selectedAnimationId = animationId) }
+        syncAimSource()
         renderSingleFrame()
+    }
+
+    /** Runs the phone tracker only while the flashlight animation is actually playing. */
+    private fun syncAimSource() {
+        val s = _state.value
+        if (s.isPlaying && s.selectedAnimationId == FlashlightAnimation.id) {
+            aimSource.start(treeProfileStore.activeProfile.value.cloud)
+        } else {
+            aimSource.stop()
+        }
     }
 
     fun updateParams(transform: (AnimationParams) -> AnimationParams) {
@@ -89,7 +104,9 @@ class PlaybackController(
                 wledTargetName = conn?.device?.name
             )
         }
+        if (simTimeSec == 0.0) AnimationRegistry.byId(_state.value.selectedAnimationId).reset()
         startRenderLoop()
+        syncAimSource()
         if (notifyService && conn != null) {
             startServiceHook(appContext, AnimationPlaybackService.startIntent(appContext))
         }
@@ -101,6 +118,7 @@ class PlaybackController(
         renderJob?.cancel()
         renderJob = null
         _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
+        syncAimSource()
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
         if (notifyService && wasPlaying && conn != null) {
             startServiceHook(appContext, AnimationPlaybackService.pauseIntent(appContext))
@@ -112,6 +130,8 @@ class PlaybackController(
         renderJob?.cancel()
         renderJob = null
         simTimeSec = 0.0
+        aimSource.stop()
+        AnimationRegistry.byId(_state.value.selectedAnimationId).reset()
         _state.update {
             it.copy(
                 isPlaying = false,

@@ -11,6 +11,7 @@ import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import com.x3dled.core.anim.LedAnimation
+import com.x3dled.core.anim.ParamSpec
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -93,6 +94,16 @@ class PlayViewModel(
 
     fun setFireworkFadeWithSize(fadeWithSize: Boolean) {
         playbackController.updateParams { it.copy(fireworkFadeWithSize = fadeWithSize) }
+    }
+
+    /** Sets the parameter [spec] describes; sliders clamp to the spec's range, toggles take 0 or 1. */
+    fun setParam(spec: ParamSpec, value: Float) {
+        playbackController.updateParams { it.with(spec.key, value, spec) }
+    }
+
+    /** The one Play button: starts the animation, or stops it if it is running. */
+    fun togglePlayStop() {
+        if (playbackController.state.value.isPlaying) playbackController.stop() else playbackController.play()
     }
 
     fun togglePlayPause() {
