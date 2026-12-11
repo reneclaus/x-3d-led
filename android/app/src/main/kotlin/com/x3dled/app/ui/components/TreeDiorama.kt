@@ -70,18 +70,21 @@ internal class TreeDiorama(
     private val treeTop: Double
 ) {
     private val room = ROOM
-    private val wallHeight = maxOf(2.25, treeTop + 0.5)
+
+    /** Height of the tree's lowest LED above the floor. */
+    val lift = LIFT
+    private val wallHeight = maxOf(2.25, treeTop + LIFT + 0.5)
     private val pt = FloatArray(3)
     private val path = Path()
 
     private val presents: List<Present> =
         listOf(
-            Present(0.62, -0.30, 0.24, 0.24, 0.20, 0.35, Color(0xFFD94452), Color(0xFFF6D365)),
-            Present(0.30, -0.70, 0.20, 0.20, 0.15, -0.25, Color(0xFF4A89DC), Color(0xFFFFFFFF)),
-            Present(-0.20, -0.74, 0.30, 0.22, 0.17, 0.12, Color(0xFF37BC9B), Color(0xFFDA4453)),
-            Present(-0.68, -0.30, 0.22, 0.22, 0.22, 0.55, Color(0xFF967ADC), Color(0xFFFFCE54)),
-            Present(0.74, 0.28, 0.20, 0.20, 0.26, -0.4, Color(0xFFEC87C0), Color(0xFFFFFFFF)),
-            Present(-0.58, 0.52, 0.26, 0.26, 0.15, 0.2, Color(0xFFF6BB42), Color(0xFFD94452))
+            Present(0.62, -0.30, 0.24, 0.24, 0.20, 0.35, Color(0xFF8A4F57), Color(0xFFB5A573)),
+            Present(0.30, -0.70, 0.20, 0.20, 0.15, -0.25, Color(0xFF55708F), Color(0xFFB8B8B2)),
+            Present(-0.20, -0.74, 0.30, 0.22, 0.17, 0.12, Color(0xFF517F70), Color(0xFF8A4F57)),
+            Present(-0.68, -0.30, 0.22, 0.22, 0.22, 0.55, Color(0xFF70668F), Color(0xFFB5A06A)),
+            Present(0.74, 0.28, 0.20, 0.20, 0.26, -0.4, Color(0xFF8F6580), Color(0xFFB8B8B2)),
+            Present(-0.58, 0.52, 0.26, 0.26, 0.15, 0.2, Color(0xFF8F7A4D), Color(0xFF8A4F57))
         ).map { it.scaledTo(treeRadius) }
 
     private fun Present.scaledTo(r: Double): Present {
@@ -104,7 +107,7 @@ internal class TreeDiorama(
         var y = -room
         while (y < room - 1e-6) {
             val y1 = minOf(y + plank, room)
-            val c = if (i % 2 == 0) Color(0xFFB07F52) else Color(0xFFA37448)
+            val c = if (i % 2 == 0) Color(0xFF5B4838) else Color(0xFF54422F)
             quad(p, c, -room, y, 0.0, room, y, 0.0, room, y1, 0.0, -room, y1, 0.0)
             y += plank
             i++
@@ -117,9 +120,9 @@ internal class TreeDiorama(
         }
         // Round rug under the tree.
         val rugR = maxOf(0.95, treeRadius * 1.5)
-        ring(p, Color(0xFF8E2F3F), 0.0, 0.0, 0.002, rugR)
-        ring(p, Color(0xFFF1E4C8), 0.0, 0.0, 0.003, rugR * 0.86)
-        ring(p, Color(0xFFB8465A), 0.0, 0.0, 0.004, rugR * 0.78)
+        ring(p, Color(0xFF4E2F36), 0.0, 0.0, 0.002, rugR)
+        ring(p, Color(0xFF7D7667), 0.0, 0.0, 0.003, rugR * 0.86)
+        ring(p, Color(0xFF603A42), 0.0, 0.0, 0.004, rugR * 0.78)
     }
 
     private fun DrawScope.drawWalls(p: Projector) {
@@ -127,8 +130,8 @@ internal class TreeDiorama(
         val stripe = 0.25
         // Wall A: plane y = room, wall B: plane x = room; u runs along each, the corner at u = room.
         for (wall in 0..1) {
-            val base = if (wall == 0) Color(0xFF394A73) else Color(0xFF42557F)
-            val alt = if (wall == 0) Color(0xFF30406A) else Color(0xFF384A74)
+            val base = if (wall == 0) Color(0xFF28303F) else Color(0xFF2C3545)
+            val alt = if (wall == 0) Color(0xFF252C3A) else Color(0xFF283040)
             quadWall(p, wall, base, -room, room, 0.0, h)
             var u = -room
             var i = 0
@@ -138,11 +141,11 @@ internal class TreeDiorama(
                 i++
             }
             // Wainscot panel and rail, then baseboard.
-            quadWall(p, wall, Color(0xFF2B3862), -room, room, 0.0, 0.55)
-            quadWall(p, wall, Color(0xFFE9DFC9), -room, room, 0.52, 0.58)
-            quadWall(p, wall, Color(0xFFE9DFC9), -room, room, 0.0, 0.09)
+            quadWall(p, wall, Color(0xFF202735), -room, room, 0.0, 0.55)
+            quadWall(p, wall, Color(0xFF7F796D), -room, room, 0.52, 0.58)
+            quadWall(p, wall, Color(0xFF7F796D), -room, room, 0.0, 0.09)
             // Crown moulding.
-            quadWall(p, wall, Color(0xFFE9DFC9), -room, room, h - 0.07, h)
+            quadWall(p, wall, Color(0xFF7F796D), -room, room, h - 0.07, h)
         }
         // Corner seam.
         wallLine(p, 0, room, 0.0, room, h, Color(0x55000000), 2f)
@@ -152,38 +155,38 @@ internal class TreeDiorama(
         val wu1 = 0.15
         val wz0 = 0.95
         val wz1 = 1.8
-        quadWall(p, 0, Color(0xFFE9DFC9), wu0 - 0.06, wu1 + 0.06, wz0 - 0.06, wz1 + 0.06)
-        quadWall(p, 0, Color(0xFF0E1A3A), wu0, wu1, wz0, wz1)
+        quadWall(p, 0, Color(0xFF7F796D), wu0 - 0.06, wu1 + 0.06, wz0 - 0.06, wz1 + 0.06)
+        quadWall(p, 0, Color(0xFF0A1122), wu0, wu1, wz0, wz1)
         val moon = wallPoint(0, -0.12, 1.55)
-        disc(p, moon, 0.075, Color(0xFFFFF3C4))
-        disc(p, wallPoint(0, -0.16, 1.58), 0.065, Color(0xFF0E1A3A))
+        disc(p, moon, 0.075, Color(0xFFB5B193))
+        disc(p, wallPoint(0, -0.16, 1.58), 0.065, Color(0xFF0A1122))
         val stars = listOf(-0.45 to 1.7, -0.3 to 1.35, 0.0 to 1.7, 0.05 to 1.25, -0.5 to 1.12, -0.25 to 1.62)
-        for ((su, sz) in stars) disc(p, wallPoint(0, su, sz), 0.012, Color(0xFFFFFFFF))
+        for ((su, sz) in stars) disc(p, wallPoint(0, su, sz), 0.012, Color(0xFFB8B8B2))
         val mu = (wu0 + wu1) / 2
         val mz = (wz0 + wz1) / 2
-        quadWall(p, 0, Color(0xFFE9DFC9), mu - 0.02, mu + 0.02, wz0, wz1)
-        quadWall(p, 0, Color(0xFFE9DFC9), wu0, wu1, mz - 0.02, mz + 0.02)
-        quadWall(p, 0, Color(0xFFE9DFC9), wu0 - 0.1, wu1 + 0.1, wz0 - 0.1, wz0 - 0.05)
-        quadWall(p, 0, Color(0xFFD94452), wu1 + 0.06, wu1 + 0.22, wz0 - 0.1, wz1 + 0.1)
-        quadWall(p, 0, Color(0xFFD94452), wu0 - 0.22, wu0 - 0.06, wz0 - 0.1, wz1 + 0.1)
+        quadWall(p, 0, Color(0xFF7F796D), mu - 0.02, mu + 0.02, wz0, wz1)
+        quadWall(p, 0, Color(0xFF7F796D), wu0, wu1, mz - 0.02, mz + 0.02)
+        quadWall(p, 0, Color(0xFF7F796D), wu0 - 0.1, wu1 + 0.1, wz0 - 0.1, wz0 - 0.05)
+        quadWall(p, 0, Color(0xFF8A4F57), wu1 + 0.06, wu1 + 0.22, wz0 - 0.1, wz1 + 0.1)
+        quadWall(p, 0, Color(0xFF8A4F57), wu0 - 0.22, wu0 - 0.06, wz0 - 0.1, wz1 + 0.1)
 
         // Framed picture on wall B: a tiny tree on a warm card.
         val pu0 = -0.25
         val pu1 = 0.35
         val pz0 = 1.15
         val pz1 = 1.7
-        quadWall(p, 1, Color(0xFFC9964F), pu0 - 0.05, pu1 + 0.05, pz0 - 0.05, pz1 + 0.05)
-        quadWall(p, 1, Color(0xFFF7EBCB), pu0, pu1, pz0, pz1)
+        quadWall(p, 1, Color(0xFF6E5A3F), pu0 - 0.05, pu1 + 0.05, pz0 - 0.05, pz1 + 0.05)
+        quadWall(p, 1, Color(0xFF8E8878), pu0, pu1, pz0, pz1)
         val cu = (pu0 + pu1) / 2
-        triWall(p, 1, Color(0xFF2E8B57), cu - 0.13, pz0 + 0.08, cu + 0.13, pz0 + 0.08, cu, pz1 - 0.08)
-        quadWall(p, 1, Color(0xFF6B4A2B), cu - 0.02, cu + 0.02, pz0 + 0.03, pz0 + 0.08)
-        disc(p, wallPoint(1, cu, pz1 - 0.08), 0.02, Color(0xFFFFD34D))
+        triWall(p, 1, Color(0xFF3C5C49), cu - 0.13, pz0 + 0.08, cu + 0.13, pz0 + 0.08, cu, pz1 - 0.08)
+        quadWall(p, 1, Color(0xFF4A3A2A), cu - 0.02, cu + 0.02, pz0 + 0.03, pz0 + 0.08)
+        disc(p, wallPoint(1, cu, pz1 - 0.08), 0.02, Color(0xFF9A8A55))
     }
 
     private fun DrawScope.drawShadows(p: Projector) {
-        ring(p, Color(0x55000000), 0.0, 0.0, 0.006, treeRadius * 0.95)
+        ring(p, Color(0x44000000), 0.0, 0.0, 0.006, treeRadius * 0.7)
         for (pr in presents) {
-            ring(p, Color(0x55000000), pr.x + 0.03, pr.y + 0.03, 0.006, maxOf(pr.w, pr.d) * 0.85)
+            ring(p, Color(0x44000000), pr.x + 0.03, pr.y + 0.03, 0.006, maxOf(pr.w, pr.d) * 0.85)
         }
     }
 
@@ -284,7 +287,7 @@ internal class TreeDiorama(
 
     fun drawTrunk(scope: DrawScope, p: Projector) {
         val r = 0.05
-        val top = maxOf(treeBottom, 0.08) + 0.02
+        val top = treeBottom + LIFT + 0.02
         for (i in 0 until 8) {
             val a0 = i * 2 * PI / 8
             val a1 = (i + 1) * 2 * PI / 8
@@ -304,8 +307,8 @@ internal class TreeDiorama(
 
     private val coneSegments = 40
     private fun coneRadius() = treeRadius * 1.08
-    private fun coneBase() = (treeBottom - 0.06).coerceAtLeast(0.0)
-    private fun coneApex() = treeTop + 0.07
+    private fun coneBase() = (treeBottom - 0.06).coerceAtLeast(0.0) + LIFT
+    private fun coneApex() = treeTop + LIFT + 0.07
 
     /** Faces of the green cone turned away from (back) or toward (front) the camera. */
     fun drawCone(scope: DrawScope, p: Projector, front: Boolean) {
@@ -322,7 +325,7 @@ internal class TreeDiorama(
             if (isFront != front) continue
             val light = (0.5 + 0.5 * (-nx * 0.6 - ny * 0.4 + 0.3)).coerceIn(0.0, 1.0).toFloat()
             val green = lerp(Color(0xFF1B7F46), Color(0xFF7BE0A0), light)
-            val alpha = if (front) 0.17f else 0.13f
+            val alpha = if (front) 0.2f else 0.15f
             scope.tri(
                 p, green.copy(alpha = alpha),
                 r * cos(a0), r * sin(a0), z0, r * cos(a1), r * sin(a1), z0, 0.0, 0.0, z1
@@ -372,7 +375,7 @@ internal class TreeDiorama(
 
     /** Camera-space depth of the tree's axis, used to order presents around it. */
     fun axisDepth(p: Projector): Float {
-        p.project(0.0, 0.0, (treeBottom + treeTop) / 2, pt)
+        p.project(0.0, 0.0, (treeBottom + treeTop) / 2 + LIFT, pt)
         return pt[2]
     }
 
@@ -502,6 +505,7 @@ internal class TreeDiorama(
 
     companion object {
         const val ROOM = 1.05
+        const val LIFT = 0.22
         const val AZIMUTH = 0.7853982
         val CORNERS = arrayOf(doubleArrayOf(-1.0, -1.0), doubleArrayOf(1.0, -1.0), doubleArrayOf(1.0, 1.0), doubleArrayOf(-1.0, 1.0))
     }

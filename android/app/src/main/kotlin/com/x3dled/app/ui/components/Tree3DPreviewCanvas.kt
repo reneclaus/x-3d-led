@@ -75,14 +75,14 @@ fun Tree3DPreviewCanvas(
     var azimuthRad by remember {
         mutableFloatStateOf(if (diorama) TreeDiorama.AZIMUTH.toFloat() else 0.55f)
     }
-    var elevationRad by remember { mutableFloatStateOf(if (diorama) -0.5f else 0.28f) }
+    var elevationRad by remember { mutableFloatStateOf(if (diorama) -0.3f else 0.28f) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var showRoom by remember { mutableStateOf(true) }
 
     val zMid =
-        remember(cloud) {
+        remember(cloud, diorama) {
             val active = cloud.leds.filter { it.status != LedStatus.UNSEEN }
-            if (active.isEmpty()) 0.85 else active.map { it.z }.average()
+            (if (active.isEmpty()) 0.85 else active.map { it.z }.average()) + (if (diorama) TreeDiorama.LIFT else 0.0)
         }
 
     val scene =
@@ -103,7 +103,7 @@ fun Tree3DPreviewCanvas(
         modifier =
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(if (diorama) Color(0xFF121A2B) else Color(0xFF0B1018))
+            .background(if (diorama) Color(0xFF0D121C) else Color(0xFF0B1018))
             .then(
                 if (interactive) {
                     Modifier.pointerInput(Unit) {
@@ -217,7 +217,7 @@ fun Tree3DPreviewCanvas(
             val projected = ArrayList<ProjectedLed>(leds.size)
             for (led in leds) {
                 if (led.status == LedStatus.UNSEEN) continue
-                val p = projectPoint(led.x, led.y, led.z) ?: continue
+                val p = projectPoint(led.x, led.y, led.z + (scene?.lift ?: 0.0)) ?: continue
                 val zCam = p.third
                 val baseRadius =
                     when (colorMode) {
