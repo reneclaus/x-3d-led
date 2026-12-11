@@ -66,7 +66,6 @@ class PlayScreenTest {
 
         val first = AnimationRegistry.all.first()
         composeRule.onNodeWithText(first.displayName).assertIsDisplayed()
-        composeRule.onNodeWithText("Demo Tree (500 LEDs)").assertIsDisplayed()
 
         // Swiping the page left moves to the next animation.
         composeRule.onNodeWithTag("anim_pager").performTouchInput { swipeLeft() }

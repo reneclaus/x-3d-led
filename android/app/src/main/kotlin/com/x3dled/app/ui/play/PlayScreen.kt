@@ -84,7 +84,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
-import com.x3dled.app.wled.ConnectionState
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
@@ -92,7 +91,6 @@ import com.x3dled.core.anim.ParamKind
 import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
-import java.util.Locale
 
 /**
  * The 3D animations page: a swipeable strip of panels (each a title over a read-only render of
@@ -165,7 +163,6 @@ fun PlayScreen(
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            StatusRow(uiState)
             if (uiState.activeProfile.isDemo) {
                 DemoHint(onScanTree)
             }
@@ -415,34 +412,6 @@ private fun DemoHint(onScanTree: () -> Unit) {
         TextButton(onClick = onScanTree, modifier = Modifier.testTag("play_scan_tree")) {
             Text("Scan your tree")
         }
-    }
-}
-
-@Composable
-private fun StatusRow(uiState: PlayUiState) {
-    val playback = uiState.playback
-    val fps = String.format(Locale.US, "%.0f", playback.measuredFps)
-    val badge =
-        when (val c = uiState.connectionState) {
-            is ConnectionState.Connected ->
-                if (playback.isPlaying) "Playing on tree • $fps FPS" else "Ready: ${c.info.name}"
-            else -> if (playback.isPlaying) "Tree disconnected" else "Not connected"
-        }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = uiState.activeProfile.name,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = badge,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
     }
 }
 
