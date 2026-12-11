@@ -127,8 +127,8 @@ fun Tree3DPreviewCanvas(
             val sinAz = sin(azimuthRad.toDouble())
             val cosEl = cos(elevationRad.toDouble())
             val sinEl = sin(elevationRad.toDouble())
-            val camDist = (if (scene != null) 4.1 else 3.2) / zoom.toDouble().coerceIn(0.4, 2.8)
-            val focalPx = min(size.width, size.height) * 1.18f
+            val camDist = (if (scene != null) 7.0 else 3.2) / zoom.toDouble().coerceIn(0.4, 2.8)
+            val focalPx = min(size.width, size.height) * (if (scene != null) 2.0f else 1.18f)
             val cx = size.width * 0.5f
             val cy = size.height * (if (scene != null) 0.5f else 0.52f)
             val projector =
@@ -223,7 +223,7 @@ fun Tree3DPreviewCanvas(
                     when (colorMode) {
                         TreePreviewColorMode.LIVE_RGB ->
                             if (scene != null) {
-                                (12f / zCam.toFloat()).coerceIn(2.4f, 9f)
+                                (20f / zCam.toFloat()).coerceIn(2.4f, 9f)
                             } else {
                                 (7.5f / zCam.toFloat()).coerceIn(2.5f, 9f)
                             }
