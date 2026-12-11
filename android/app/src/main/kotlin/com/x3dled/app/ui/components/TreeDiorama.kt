@@ -326,24 +326,30 @@ internal class TreeDiorama(
             val light = (0.5 + 0.5 * (-nx * 0.6 - ny * 0.4 + 0.3)).coerceIn(0.0, 1.0).toFloat()
             val green = lerp(Color(0xFF1B7F46), Color(0xFF7BE0A0), light)
             val alpha = if (front) 0.2f else 0.15f
-            scope.tri(
-                p, green.copy(alpha = alpha),
-                r * cos(a0), r * sin(a0), z0, r * cos(a1), r * sin(a1), z0, 0.0, 0.0, z1
-            )
-        }
-        if (front) {
-            // A soft rim along the base edge on the camera side.
-            for (i in 0 until coneSegments) {
-                val a0 = i * 2 * PI / coneSegments
-                val a1 = (i + 1) * 2 * PI / coneSegments
-                val mid = (a0 + a1) / 2
-                if ((p.camX - r * cos(mid)) * cos(mid) + (p.camY - r * sin(mid)) * sin(mid) <= 0) continue
-                scope.line(
-                    p, Color(0x66A8F0C0),
-                    r * cos(a0), r * sin(a0), z0, r * cos(a1), r * sin(a1), z0, 1.5f
+            // Stack of bands whose opacity fades to nothing at the base, so the cone has no hard
+            // lower edge.
+            for (k in 0 until CONE_BANDS) {
+                val f0 = k.toDouble() / CONE_BANDS
+                val f1 = (k + 1).toDouble() / CONE_BANDS
+                val fade = bandFade((f0 + f1) / 2).toFloat()
+                if (fade <= 0.01f) continue
+                val ra0 = r * (1 - f0)
+                val ra1 = r * (1 - f1)
+                val za = z0 + (z1 - z0) * f0
+                val zb = z0 + (z1 - z0) * f1
+                scope.quad(
+                    p, green.copy(alpha = alpha * fade),
+                    ra0 * cos(a0), ra0 * sin(a0), za, ra0 * cos(a1), ra0 * sin(a1), za,
+                    ra1 * cos(a1), ra1 * sin(a1), zb, ra1 * cos(a0), ra1 * sin(a0), zb
                 )
             }
         }
+    }
+
+    /** Opacity of the cone at height fraction [f]: zero at the base, full from [FADE_TOP] up. */
+    private fun bandFade(f: Double): Double {
+        val t = (f / FADE_TOP).coerceIn(0.0, 1.0)
+        return t * t * (3 - 2 * t)
     }
 
     fun drawStar(scope: DrawScope, p: Projector) {
@@ -506,6 +512,8 @@ internal class TreeDiorama(
     companion object {
         const val ROOM = 1.05
         const val LIFT = 0.22
+        private const val CONE_BANDS = 12
+        private const val FADE_TOP = 0.4
         const val AZIMUTH = 0.7853982
         val CORNERS = arrayOf(doubleArrayOf(-1.0, -1.0), doubleArrayOf(1.0, -1.0), doubleArrayOf(1.0, 1.0), doubleArrayOf(-1.0, 1.0))
     }
