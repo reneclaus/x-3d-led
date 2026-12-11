@@ -92,7 +92,7 @@ class WledClientTest {
                         httpPort = httpServer.port,
                         ddpPort = udpListener.localPort
                     )
-                val client = WledClient(device)
+                val client = WledClient(device, maxFrameRateHz = 0.0)
                 try {
                     assertTrue(
                         client.enableLiveStream(brightness = 128).isSuccess
@@ -121,5 +121,39 @@ class WledClientTest {
                 }
             }
         }
+    }
+
+    private class CountingTransport : WledTransport {
+        var packets = 0
+        override suspend fun httpGet(url: String) = "{}"
+
+        override suspend fun httpPostJson(url: String, jsonBody: String) = "{}"
+
+        override suspend fun sendUdpPackets(host: String, port: Int, packets: List<ByteArray>) {
+            this.packets += packets.size
+        }
+    }
+
+    @Test
+    fun `frames above the rate limit are dropped so the controller is never flooded`() = runTest {
+        val device = WledDevice(name = "d", host = "h", httpPort = 80, ddpPort = 4048)
+        val transport = CountingTransport()
+        var now = 0L
+        val client = WledClient(device, transport, maxFrameRateHz = 30.0, clockNs = { now })
+        val frame = RgbBuffer(100)
+        // A caller rendering at 1 kHz for one second.
+        var sent = 0
+        for (i in 0 until 1000) {
+            now = i * 1_000_000L
+            val before = transport.packets
+            assertTrue(client.sendFrame(frame).isSuccess)
+            if (transport.packets > before) sent++
+        }
+        assertTrue(sent in 29..31, "sent $sent frames in one second")
+        // Slower callers are not held back.
+        val before = transport.packets
+        now += 1_000_000_000L
+        client.sendFrame(frame)
+        assertEquals(before + 1, transport.packets)
     }
 }

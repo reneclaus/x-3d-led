@@ -14,12 +14,37 @@ import kotlinx.serialization.json.put
 
 /**
  * High-level WLED controller client supporting HTTP JSON inspection/control and UDP DDP streaming.
+ *
+ * Frame streaming is rate limited so no caller can flood the controller: it shows at most about
+ * 42 frames/s (a 600 LED strip), and past that it drops packets, which makes animations stutter,
+ * loses timed codes, and can starve the controller of memory. [sendFrame] therefore sends at most
+ * [maxFrameRateHz] frames per second and silently skips the frames above that; a caller that
+ * renders faster just has its extra frames dropped.
+ * Pass 0 to disable the limit (tests).
  */
 class WledClient(
     private val device: WledDevice,
     private val transport: WledTransport = JvmWledTransport(),
-    private val packetizer: DdpPacketizer = DdpPacketizer()
+    private val packetizer: DdpPacketizer = DdpPacketizer(),
+    private val maxFrameRateHz: Double = DEFAULT_MAX_FRAME_RATE_HZ,
+    private val clockNs: () -> Long = System::nanoTime
 ) {
+    private val minFrameIntervalNs: Long =
+        if (maxFrameRateHz > 0.0) (1e9 / maxFrameRateHz).toLong() else 0L
+    private val frameGate = Any()
+    private var nextFrameAtNs = Long.MIN_VALUE
+
+    /** True when a frame may be sent now (and reserves the slot), false to drop it. Never queues. */
+    private fun admitFrame(): Boolean {
+        if (minFrameIntervalNs == 0L) return true
+        synchronized(frameGate) {
+            val now = clockNs()
+            if (nextFrameAtNs != Long.MIN_VALUE && now < nextFrameAtNs) return false
+            nextFrameAtNs = now + minFrameIntervalNs
+            return true
+        }
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun baseUrl(): String {
@@ -71,6 +96,7 @@ class WledClient(
      * Streams a full per-LED RGB frame to WLED via UDP DDP (`device.ddpPort`).
      */
     suspend fun sendFrame(rgbBuffer: RgbBuffer): Result<Unit> = runCatching {
+        if (!admitFrame()) return@runCatching
         val packets = packetizer.buildPackets(rgbBuffer)
         transport.sendUdpPackets(device.host, device.ddpPort, packets)
     }
@@ -79,6 +105,7 @@ class WledClient(
      * Streams a raw RGB byte array (`3 * ledCount` bytes) via UDP DDP.
      */
     suspend fun sendFrame(rgbBytes: ByteArray): Result<Unit> = runCatching {
+        if (!admitFrame()) return@runCatching
         val packets = packetizer.buildPackets(rgbBytes)
         transport.sendUdpPackets(device.host, device.ddpPort, packets)
     }
@@ -88,6 +115,9 @@ class WledClient(
     }
 
     companion object {
+        /** About 30 frames/s: under what the controller can show (see the class comment). */
+        const val DEFAULT_MAX_FRAME_RATE_HZ = 30.0
+
         fun parseWledInfo(
             rawJson: String,
             ddpPort: Int = DdpPacketizer.DEFAULT_DDP_PORT

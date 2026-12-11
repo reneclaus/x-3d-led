@@ -125,6 +125,8 @@ class TreesViewModel(
      */
     fun prepareScan(rescanId: String?) {
         stopShowingStatusOnTree()
+        // The scan drives the tree itself: two streams to one controller would flood it.
+        playbackController.pause()
         store.requestRescan(rescanId)
     }
 
