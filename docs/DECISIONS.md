@@ -587,3 +587,23 @@ This document records architectural and minor design decisions made during imple
 
     - Checked against the reference map brought into each solve's frame, 0–2 gated tracks per take are more than 25 px off. They are LEDs 190, 230, 295 and 320 (320 is itself 3.4 cm off in the reference), and look like reflections of the right LED, which plain decoding also suffers from.
     - In the 13:49 rescan, four LEDs seen only in the earlier scans (59, 62, 69, 197) ended up strand-assisted. Their observations are identical in both runs: the gated live map seeded a slightly different final solve.
+
+### 6.33 Projected GIF and the Lock Sweep (2026-12-11)
+
+Not yet tried on a phone; everything below is from synthetic scenes in unit tests.
+
+- **Projected GIF** (`ProjectionAnimation`): every LED shows the pixel of the picture on the line from the viewer's eye through that LED, so from the couch the tree is a screen.
+  - Only the eye position matters (the picture plane is vertical, facing the trunk), so a lock needs the phone's position, not its orientation.
+  - The picture's height spans the tree's projected height (times the Scale control), centred on the tree's projected bounding box. It is shrunk to at most 96 px a side first: LEDs are far coarser.
+  - Default picture: a dancing Santa drawn in code (`DancingSanta`). "Choose GIF" opens the system picker; `GifDecoder` is our own (LZW, interlace, local palettes, transparency, disposal) so it runs the same on the phone and in tests.
+- **Lock sweep** (`LockSweep`, `LockDecoder`): on Lock the tree plays a radar-style code and the camera reads it.
+  - Dark lead-in (baseline), then four passes of 1.5 s with 0.4 s dark gaps: a beam turning clockwise, then back, then a plane rising, then falling. A pass lights an LED when the beam/plane reaches its azimuth/height (cos² profile, ±14° and ±10 cm).
+  - The decoder keeps per pixel and pass when the brightness peaked (parabola through the neighbouring frames), finds the lit spots as local maxima, and reads each spot's azimuth and height from its peak times.
+  - The forward/back pairs cancel the strip-to-camera delay (measured as half the difference of the two readings, median over spots, within ±0.35 s).
+  - Each spot goes to the LED with that azimuth and height (within 14° and 14 cm), `Pnp` (DLT in RANSAC, 12 px) gives the pose, then 5 rounds of project-every-LED, match-nearest, Gauss-Newton tighten it to 3 px gates. Success needs at least 14 matched spots and an RMS of at most 4 px.
+  - The rotation sensor stabilises frames against hand shake (rotation only), the camera is at a fixed 1 ms, ISO 400 so LEDs are small bright spots, and the stream is the 4:3 size nearest 1280 wide.
+  - Synthetic results (450 LEDs, 640x480, noise, 0.4° shake, 120–200 ms delay): 222–245 spots matched, 0.9–1.4 px RMS, eye within a few cm, delay within 40 ms, sideways sensor too.
+- **Flashlight calibration**: the same lock gives the phone's position and `yawRad`, the turn about the vertical between the rotation sensor's frame and the tree's (from matching a grid of rays). `FlashlightPose.calibrate` pins the position (the viewer sits still and waves the phone) and rotates the beam direction by the yaw, so the beam leaves from the phone and points where the phone points. Until a lock the old behaviour stays: assume the phone starts 2.2 m from the tree facing it, refine with the lit tree's bounding box. After a lock the camera is not opened for the flashlight at all.
+- The tracker stops the flashlight's camera before a lock (one client at a time) and restarts it after.
+- To check on a phone: Play > Projected GIF > Lock view, watch the sweep, then see whether the picture reads from where you stand (`adb logcat -s LockTracker` prints frames and the result: spots, matched, RMS, delay). Likely trouble: exposure (spots saturated or lost in a bright room), the 30 fps frame rate vs the 1.5 s passes, a delay beyond the ±0.35 s the pairs can resolve.
+- Not done: the flashlight does not yet track the phone's position while moving; the lock is not saved across app restarts.

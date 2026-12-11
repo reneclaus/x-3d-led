@@ -110,7 +110,8 @@ class LockDecoderTest {
         eye: DoubleArray,
         jitterDeg: Double,
         lagSec: Double,
-        useSensor: Boolean
+        useSensor: Boolean,
+        gyroYaw: Double = 0.0
     ): LockResult? {
         val cloud = cone()
         val base = lookAt(eye, doubleArrayOf(0.0, 0.0, 0.9))
@@ -125,7 +126,9 @@ class LockDecoderTest {
             val rc = CsMath.mulVec3(r, eye)
             val pose = CamPose(r, doubleArrayOf(-rc[0], -rc[1], -rc[2]))
             val frame = render(cloud, pose, cam, t, lagSec, rnd)
-            dec.addFrame(t, frame, w, if (useSensor) sensorRot(pose, cam.sensorOrientation) else null)
+            // The sensor's frame is turned about the vertical by -gyroYaw from the tree's.
+            val gyro = if (useSensor) CsMath.mul3(CsMath.rodrigues(doubleArrayOf(0.0, 0.0, -gyroYaw)), sensorRot(pose, cam.sensorOrientation)) else null
+            dec.addFrame(t, frame, w, gyro)
             t += 1.0 / 30
         }
         return dec.solve()
@@ -148,6 +151,18 @@ class LockDecoderTest {
         assertNotNull(res)
         println(res)
         assertEquals(0.0, hypot(res!!.eye[0] - eye[0], hypot(res.eye[1] - eye[1], res.eye[2] - eye[2])), 0.12)
+    }
+
+    @Test
+    fun reportsHowTheSensorsFrameIsTurnedFromTheTrees() {
+        for ((cam, yaw) in listOf(cam0 to 0.9, cam90 to -2.2)) {
+            val eye = doubleArrayOf(0.5, -3.0, 1.2)
+            val res = run(cam, eye, jitterDeg = 0.2, lagSec = 0.1, useSensor = true, gyroYaw = yaw)
+            assertNotNull(res)
+            var d = res!!.yawRad!! - yaw
+            d = Math.atan2(sin(d), cos(d))
+            assertEquals(0.0, d, 0.03)
+        }
     }
 
     @Test

@@ -1,6 +1,6 @@
 package com.x3dled.core.anim
 
-import com.x3dled.core.flashlight.LockSweep
+import com.x3dled.core.flashlight.LockState
 import com.x3dled.core.gif.DancingSanta
 import com.x3dled.core.gif.GifFrames
 import com.x3dled.core.model.LedCloud
@@ -30,25 +30,19 @@ object ProjectionAnimation : LedAnimation {
     /** Where the viewer sits in the tree frame; null until a lock succeeds (a default view). */
     @Volatile var eye: DoubleArray? = null
 
-    @Volatile private var lockStartNs = 0L
-
     /** Seconds since [beginLock] while a lock is running, else null. */
-    fun lockElapsedSec(nowNs: Long = System.nanoTime()): Double? =
-        lockStartNs.takeIf { it != 0L }?.let { (nowNs - it) / 1e9 }
+    fun lockElapsedSec(nowNs: Long = System.nanoTime()): Double? = LockState.elapsedSec(nowNs)
 
     val isLocking: Boolean
-        get() = lockStartNs != 0L
+        get() = LockState.isLocking
 
     /** Starts the lock sweep; returns the clock reading ([System.nanoTime]) it began at. */
-    fun beginLock(nowNs: Long = System.nanoTime()): Long {
-        lockStartNs = nowNs
-        return nowNs
-    }
+    fun beginLock(nowNs: Long = System.nanoTime()): Long = LockState.begin(nowNs)
 
     /** Ends the sweep; [newEye] is the solved viewpoint, or null to keep the previous one. */
     fun endLock(newEye: DoubleArray?) {
         if (newEye != null) eye = newEye
-        lockStartNs = 0L
+        LockState.end()
     }
 
     override fun render(
@@ -61,16 +55,7 @@ object ProjectionAnimation : LedAnimation {
         if (n == 0) return
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
 
-        val lockT = lockElapsedSec()
-        if (lockT != null) {
-            val zMax = LockSweep.treeHeight(cloud)
-            for (i in 0 until n) {
-                // Full power whatever the brightness setting: the camera has to see it.
-                val v = (255 * LockSweep.intensity(cloud, i, lockT, zMax)).toInt()
-                outBuffer.setLed(i, v, v, v)
-            }
-            return
-        }
+        if (LockState.renderSweep(cloud, outBuffer)) return
 
         val picture = gif ?: DancingSanta.frames
         val frame = picture.frameAt(timeSec * params.speed)

@@ -82,7 +82,8 @@ class PlaybackController(
     /** Runs the phone tracker only while the flashlight animation is actually playing. */
     private fun syncAimSource() {
         val s = _state.value
-        if (s.isPlaying && s.selectedAnimationId == FlashlightAnimation.id) {
+        // The lock needs the camera to itself.
+        if (s.isPlaying && !s.isLocking && s.selectedAnimationId == FlashlightAnimation.id) {
             aimSource.start(treeProfileStore.activeProfile.value.cloud)
         } else {
             aimSource.stop()
@@ -90,15 +91,25 @@ class PlaybackController(
     }
 
     /**
-     * Locks the projection to where the phone is: plays the lock sweep on the tree while the camera
-     * watches it, then the picture is projected for that viewpoint.
+     * Finds where the phone is: plays the lock sweep on the tree while the camera watches it. The
+     * projection then shows its picture for that viewpoint; the flashlight starts its beam from
+     * there and with the sensor's heading matched to the tree's.
      */
     fun startLock() {
-        if (_state.value.selectedAnimationId != ProjectionAnimation.id || _state.value.isLocking) return
-        if (!_state.value.isPlaying) play()
+        val id = _state.value.selectedAnimationId
+        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id) || _state.value.isLocking) return
         _state.update { it.copy(isLocking = true, lockMessage = "Locking: hold the phone still on the tree...") }
+        if (!_state.value.isPlaying) play()
+        syncAimSource()
         lockSource.lock(treeProfileStore.activeProfile.value.cloud) { outcome ->
+            val r = outcome.result
+            if (outcome.success && r != null) {
+                if (id == ProjectionAnimation.id) ProjectionAnimation.eye = r.eye
+                val yaw = r.yawRad
+                if (id == FlashlightAnimation.id && yaw != null) aimSource.calibrate(r.eye, yaw)
+            }
             _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
+            syncAimSource()
         }
     }
 
@@ -149,6 +160,7 @@ class PlaybackController(
         if (_state.value.isLocking) {
             lockSource.cancel()
             _state.update { it.copy(isLocking = false) }
+            syncAimSource()
         }
     }
 

@@ -210,7 +210,8 @@ private fun AnimationPanel(
             TreeView(cloud, still)
         }
         AnimationTitle(animation) {
-            if (animation.id == ProjectionAnimation.id && live) ProjectionControls(viewModel)
+            if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
+            if (live && animation.id == FlashlightAnimation.id) FlashlightCalibration(viewModel)
         }
     }
 }
@@ -450,6 +451,26 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
     if (note != null) {
         Text(
             text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/**
+ * Calibrate: sit where you will use the flashlight and point the phone at the tree. The sweep
+ * tells the app exactly where you are, so the beam leaves from the phone, not from a guess.
+ */
+@Composable
+private fun FlashlightCalibration(viewModel: PlayViewModel) {
+    val state by viewModel.screenState.collectAsStateWithLifecycle()
+    OutlinedButton(onClick = viewModel::lockView, enabled = !state.playback.isLocking) {
+        Text(if (state.playback.isLocking) "Calibrating..." else "Calibrate position")
+    }
+    state.playback.lockMessage?.let {
+        Text(
+            text = it,
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center

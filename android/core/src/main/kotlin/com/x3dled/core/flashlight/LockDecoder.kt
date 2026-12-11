@@ -17,7 +17,12 @@ class LockResult(
     val spots: Int,
     val matched: Int,
     val rmsPx: Double,
-    val latencySec: Double
+    val latencySec: Double,
+    /**
+     * How far the rotation sensor's frame is turned about the vertical from the tree's: a gyro
+     * direction `g` is `Rz(yawRad) g` in the tree frame. Null without a sensor.
+     */
+    val yawRad: Double? = null
 ) {
     override fun toString() =
         "LockResult(eye=${eye.joinToString(prefix = "[", postfix = "]") { "%.2f".format(it) }}, " +
@@ -281,7 +286,29 @@ class LockDecoder(
             rms = Pnp.rms(pose, oa, ia, all) * focalPx
         }
         if (matched < config.minInliers || rms > 4.0) return null
-        return LockResult(pose, pose.centre(), spots.size, matched, rms, latency)
+        return LockResult(pose, pose.centre(), spots.size, matched, rms, latency, yawOf(pose))
+    }
+
+    /** The turn about the vertical that carries the sensor's world frame onto the tree's. */
+    private fun yawOf(pose: CamPose): Double? {
+        val rot = refRot ?: return null
+        var sc = 0.0
+        var ss = 0.0
+        for (fx in doubleArrayOf(-0.4, 0.0, 0.4)) {
+            for (fy in doubleArrayOf(-0.4, 0.0, 0.4)) {
+                val ax = fx * tanX
+                val ay = fy * tanY
+                val g = geometry.toWorld(rot, ax, ay)
+                // The same ray in the tree frame: R^T (ax, ay, 1).
+                val tx = pose.r[0] * ax + pose.r[3] * ay + pose.r[6]
+                val ty = pose.r[1] * ax + pose.r[4] * ay + pose.r[7]
+                val tz = pose.r[2] * ax + pose.r[5] * ay + pose.r[8]
+                val l = kotlin.math.sqrt(tx * tx + ty * ty + tz * tz)
+                sc += (tx / l) * g[0] + (ty / l) * g[1]
+                ss += (ty / l) * g[0] - (tx / l) * g[1]
+            }
+        }
+        return kotlin.math.atan2(ss, sc)
     }
 
     private fun findSpots(): List<Spot> {

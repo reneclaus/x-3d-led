@@ -1,5 +1,6 @@
 package com.x3dled.core.anim
 
+import com.x3dled.core.flashlight.LockState
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
@@ -67,6 +68,7 @@ object FlashlightAnimation : LedAnimation {
     ) {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
+        if (LockState.renderSweep(cloud, outBuffer)) return
         val a = aim ?: demoAim(TreeBounds.of(cloud), timeSec)
         val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
         val soft = half * 0.35

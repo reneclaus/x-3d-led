@@ -70,4 +70,22 @@ class FlashlightPoseTest {
     fun detectorReturnsNothingForAFlatImage() {
         assertNull(TreeBlobDetector.detect(ByteArray(160 * 120) { 30 }, 160, 120))
     }
+
+    @Test
+    fun calibrationPinsThePositionAndTurnsTheSensorFrame() {
+        val pose = FlashlightPose(1.8, cam)
+        // Sensor frame is turned 90 degrees about the vertical from the tree's: the phone, looking
+        // along sensor +y, looks along the tree's -x.
+        pose.calibrate(doubleArrayOf(2.0, 0.5, 1.1), Math.PI / 2)
+        var aim = pose.update(facingPlusY, null)
+        assertEquals(-1.0, aim.dx, 1e-9)
+        assertEquals(0.0, aim.dy, 1e-9)
+        assertEquals(2.0, aim.ox, 1e-9)
+        // A blob no longer drags the position.
+        val blob = TreeBlob(0.0, 0.0, 0.4, 0.3, touchesEdge = false)
+        repeat(30) { aim = pose.update(facingPlusY, blob) }
+        assertEquals(2.0, aim.ox, 1e-9)
+        assertEquals(0.5, aim.oy, 1e-9)
+        assertEquals(1.1, aim.oz, 1e-9)
+    }
 }

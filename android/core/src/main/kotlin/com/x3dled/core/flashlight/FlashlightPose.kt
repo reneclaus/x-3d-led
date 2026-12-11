@@ -32,12 +32,32 @@ class FlashlightPose(
     private var py = 0.0
     private var pz = eyeHeight
     private var initialised = false
+    private var calibrated = false
+    private var cosYaw = 1.0
+    private var sinYaw = 0.0
+
+    /**
+     * Pins the phone at [eye] (tree frame) with the rotation sensor's frame turned by [yawRad]
+     * about the vertical from the tree's, as found by a lock. After that the position is held (the
+     * viewer sits still and waves the phone) and only the orientation follows the sensor.
+     */
+    fun calibrate(eye: DoubleArray, yawRad: Double) {
+        px = eye[0]
+        py = eye[1]
+        pz = eye[2]
+        cosYaw = kotlin.math.cos(yawRad)
+        sinYaw = kotlin.math.sin(yawRad)
+        calibrated = true
+        initialised = true
+    }
 
     /** @param rot the device-to-world rotation, row-major 3x3 (as Android's rotation matrix). */
     fun update(rot: DoubleArray, blob: TreeBlob?): FlashlightAim {
         // The back camera looks along -z of the device frame.
-        val fx = -rot[2]
-        val fy = -rot[5]
+        val gx = -rot[2]
+        val gy = -rot[5]
+        val fx = cosYaw * gx - sinYaw * gy
+        val fy = sinYaw * gx + cosYaw * gy
         val fz = -rot[8]
         if (!initialised) {
             val h = hypot(fx, fy)
@@ -48,7 +68,7 @@ class FlashlightPose(
             pz = eyeHeight
             initialised = true
         }
-        if (blob != null && !blob.touchesEdge) {
+        if (!calibrated && blob != null && !blob.touchesEdge) {
             // The tree's height runs along the device's vertical axis, which is the buffer's x axis
             // for a sideways-mounted sensor.
             val sideways = camera.sensorOrientation % 180 != 0

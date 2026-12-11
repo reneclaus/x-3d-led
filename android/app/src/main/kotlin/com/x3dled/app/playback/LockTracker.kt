@@ -11,16 +11,22 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.flashlight.CameraGeometry
 import com.x3dled.core.flashlight.CameraModel
 import com.x3dled.core.flashlight.LockDecoder
+import com.x3dled.core.flashlight.LockResult
+import com.x3dled.core.flashlight.LockState
 import com.x3dled.core.flashlight.LockSweep
 import com.x3dled.core.model.LedCloud
 import kotlin.math.hypot
 
 /** How a lock ended: [message] is for the user. */
-data class LockOutcome(val success: Boolean, val message: String)
+data class LockOutcome(
+    val success: Boolean,
+    val message: String,
+    /** The solved pose when [success]. */
+    val result: LockResult? = null
+)
 
 /** Finds where the phone is relative to the tree when the user presses Lock. */
 interface LockSource {
@@ -33,7 +39,7 @@ interface LockSource {
 /**
  * Plays the [LockSweep] on the tree and watches it with the back camera: the camera looks at the
  * tree, the sweep tells which LED is which (see [LockDecoder]), and PnP gives the phone's position,
- * which [ProjectionAnimation] then uses as the viewer's eye. The rotation sensor stabilises the
+ * which the projection uses as the viewer's eye and the flashlight as its origin. The rotation sensor stabilises the
  * image against hand shake.
  */
 class LockTracker(private val context: Context) : LockSource {
@@ -107,7 +113,7 @@ class LockTracker(private val context: Context) : LockSource {
                 // Let the exposure settle for a few frames before the sweep begins.
                 if (startNs == 0L) {
                     if (f.timeNs - firstFrameNs < SETTLE_NS) return@open
-                    startNs = ProjectionAnimation.beginLock()
+                    startNs = LockState.begin()
                 }
                 val t = (f.timeNs - startNs) / 1e9
                 if (t >= 0) {
@@ -120,12 +126,12 @@ class LockTracker(private val context: Context) : LockSource {
                     finished = true
                     val result = runCatching { decoder.solve() }.getOrNull()
                     Log.i(TAG, "lock: $frames frames, result=$result")
-                    ProjectionAnimation.endLock(result?.eye)
+                    LockState.end()
                     finish(
                         onDone,
                         if (result != null) {
                             val d = hypot(result.eye[0], result.eye[1])
-                            LockOutcome(true, "Locked: you are %.1f m from the tree.".format(d))
+                            LockOutcome(true, "Locked: you are %.1f m from the tree.".format(d), result)
                         } else {
                             LockOutcome(
                                 false,
@@ -139,7 +145,7 @@ class LockTracker(private val context: Context) : LockSource {
                 Log.w(TAG, "lock failed: $why")
                 if (!finished) {
                     finished = true
-                    ProjectionAnimation.endLock(null)
+                    LockState.end()
                     finish(onDone, LockOutcome(false, "Camera problem: $why"))
                 }
             }
@@ -149,7 +155,7 @@ class LockTracker(private val context: Context) : LockSource {
             {
                 if (!finished) {
                     finished = true
-                    ProjectionAnimation.endLock(null)
+                    LockState.end()
                     finish(onDone, LockOutcome(false, "No camera frames arrived."))
                 }
             },
@@ -160,7 +166,7 @@ class LockTracker(private val context: Context) : LockSource {
     @Synchronized
     override fun cancel() {
         if (!running) return
-        ProjectionAnimation.endLock(null)
+        LockState.end()
         teardown()
     }
 

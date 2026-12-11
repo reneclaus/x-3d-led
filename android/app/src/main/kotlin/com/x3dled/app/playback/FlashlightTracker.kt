@@ -32,6 +32,9 @@ interface AimSource {
     fun start(cloud: LedCloud)
 
     fun stop()
+
+    /** Pins the phone at [eye] with the sensor frame turned [yawRad] from the tree's (a lock). */
+    fun calibrate(eye: DoubleArray, yawRad: Double) = Unit
 }
 
 /**
@@ -51,6 +54,9 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private var running = false
 
     @Volatile private var blob: TreeBlob? = null
+
+    /** The last lock's eye and yaw: applied whenever tracking (re)starts. */
+    private var calibration: Pair<DoubleArray, Double>? = null
 
     @Volatile private var blobAtMs = 0L
 
@@ -88,14 +94,25 @@ class FlashlightTracker(private val context: Context) : AimSource {
         val h = Handler(t.looper)
         handler = h
         val model = cameraModel()
-        pose = FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90))
+        pose =
+            FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90)).also { p ->
+                calibration?.let { (eye, yaw) -> p.calibrate(eye, yaw) }
+            }
         sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME, h)
-        if (model != null &&
+        // A lock has fixed the phone's position: the camera is not needed to find the tree.
+        if (calibration == null &&
+            model != null &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             openCamera(h)
         }
+    }
+
+    @Synchronized
+    override fun calibrate(eye: DoubleArray, yawRad: Double) {
+        calibration = eye to yawRad
+        pose?.calibrate(eye, yawRad)
     }
 
     @Synchronized
