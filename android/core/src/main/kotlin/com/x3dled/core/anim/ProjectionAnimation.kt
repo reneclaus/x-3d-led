@@ -1,0 +1,162 @@
+package com.x3dled.core.anim
+
+import com.x3dled.core.flashlight.LockSweep
+import com.x3dled.core.gif.DancingSanta
+import com.x3dled.core.gif.GifFrames
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.RgbBuffer
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.min
+
+/**
+ * A picture (a GIF) projected through the tree: every LED shows the pixel of the picture that lies
+ * along the line from the viewer's eye through that LED, so from the couch the tree looks like a
+ * screen. The eye is where the phone was when the user pressed Lock; [beginLock] starts the
+ * sweep the tracker reads to find it, and [endLock] hands the answer back.
+ */
+object ProjectionAnimation : LedAnimation {
+    override val id: String = "gif_projection"
+    override val displayName: String = "Projected GIF"
+    override val description: String =
+        "Sit where you will watch from, point the phone at the tree and tap Lock: the tree plays the GIF for that view."
+
+    override val parameters: List<ParamSpec> = listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE)
+
+    /** The picture; null shows the built-in dancing Santa. */
+    @Volatile var gif: GifFrames? = null
+
+    /** Where the viewer sits in the tree frame; null until a lock succeeds (a default view). */
+    @Volatile var eye: DoubleArray? = null
+
+    @Volatile private var lockStartNs = 0L
+
+    /** Seconds since [beginLock] while a lock is running, else null. */
+    fun lockElapsedSec(nowNs: Long = System.nanoTime()): Double? =
+        lockStartNs.takeIf { it != 0L }?.let { (nowNs - it) / 1e9 }
+
+    val isLocking: Boolean
+        get() = lockStartNs != 0L
+
+    /** Starts the lock sweep; returns the clock reading ([System.nanoTime]) it began at. */
+    fun beginLock(nowNs: Long = System.nanoTime()): Long {
+        lockStartNs = nowNs
+        return nowNs
+    }
+
+    /** Ends the sweep; [newEye] is the solved viewpoint, or null to keep the previous one. */
+    fun endLock(newEye: DoubleArray?) {
+        if (newEye != null) eye = newEye
+        lockStartNs = 0L
+    }
+
+    override fun render(
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        outBuffer: RgbBuffer
+    ) {
+        val n = min(cloud.leds.size, outBuffer.ledCount)
+        if (n == 0) return
+        val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
+
+        val lockT = lockElapsedSec()
+        if (lockT != null) {
+            val zMax = LockSweep.treeHeight(cloud)
+            for (i in 0 until n) {
+                // Full power whatever the brightness setting: the camera has to see it.
+                val v = (255 * LockSweep.intensity(cloud, i, lockT, zMax)).toInt()
+                outBuffer.setLed(i, v, v, v)
+            }
+            return
+        }
+
+        val picture = gif ?: DancingSanta.frames
+        val frame = picture.frameAt(timeSec * params.speed)
+        val bounds = TreeBounds.of(cloud)
+        val e = eye ?: doubleArrayOf(0.0, -2.5, bounds.zMax * 0.6)
+
+        // The viewer looks horizontally at the trunk: the picture plane stays upright.
+        var fx = -e[0]
+        var fy = -e[1]
+        val fl = hypot(fx, fy).coerceAtLeast(1e-6)
+        fx /= fl
+        fy /= fl
+        val rx = fy
+        val ry = -fx
+
+        val u = DoubleArray(n)
+        val v = DoubleArray(n)
+        val ok = BooleanArray(n)
+        var u0 = Double.MAX_VALUE
+        var u1 = -Double.MAX_VALUE
+        var v0 = Double.MAX_VALUE
+        var v1 = -Double.MAX_VALUE
+        for (i in 0 until n) {
+            val led = cloud.leds[i]
+            if (led.status == LedStatus.UNSEEN) continue
+            val dx = led.x - e[0]
+            val dy = led.y - e[1]
+            val dz = led.z - e[2]
+            val depth = dx * fx + dy * fy
+            if (depth < 0.1) continue
+            u[i] = (dx * rx + dy * ry) / depth
+            v[i] = dz / depth
+            ok[i] = true
+            u0 = min(u0, u[i]); u1 = kotlin.math.max(u1, u[i])
+            v0 = min(v0, v[i]); v1 = kotlin.math.max(v1, v[i])
+        }
+        if (u0 > u1) {
+            for (i in 0 until n) outBuffer.setLed(i, 0, 0, 0)
+            return
+        }
+        // The picture's height spans the tree's projected height, times the scale control.
+        val picH = (v1 - v0) * params.scale.toDouble().coerceIn(0.3, 3.0)
+        val picW = picH * picture.width / picture.height
+        val uc = (u0 + u1) / 2
+        val vc = (v0 + v1) / 2
+
+        for (i in 0 until n) {
+            if (!ok[i]) {
+                outBuffer.setLed(i, 0, 0, 0)
+                continue
+            }
+            val gx = ((u[i] - uc) / picW + 0.5) * picture.width - 0.5
+            val gy = (0.5 - (v[i] - vc) / picH) * picture.height - 0.5
+            val c = sample(frame, picture.width, picture.height, gx, gy)
+            outBuffer.setLed(
+                i,
+                (((c shr 16) and 0xFF) * bri).toInt(),
+                (((c shr 8) and 0xFF) * bri).toInt(),
+                ((c and 0xFF) * bri).toInt()
+            )
+        }
+    }
+
+    /** Bilinear sample over black; transparent pixels count as black. Returns 0xRRGGBB. */
+    private fun sample(px: IntArray, w: Int, h: Int, gx: Double, gy: Double): Int {
+        // Outside the picture is black; inside, the edge pixels extend to its border.
+        if (gx < -0.5 || gy < -0.5 || gx > w - 0.5 || gy > h - 0.5) return 0
+        val x = gx.coerceIn(0.0, w - 1.0)
+        val y = gy.coerceIn(0.0, h - 1.0)
+        val x0 = floor(x).toInt()
+        val y0 = floor(y).toInt()
+        val fx = x - x0
+        val fy = y - y0
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        for (k in 0 until 4) {
+            val xi = min(x0 + (k and 1), w - 1)
+            val yi = min(y0 + (k shr 1), h - 1)
+            val wgt = (if (k and 1 == 1) fx else 1 - fx) * (if (k shr 1 == 1) fy else 1 - fy)
+            val p = px[yi * w + xi]
+            val a = (p ushr 24) / 255.0
+            r += wgt * a * ((p shr 16) and 0xFF)
+            g += wgt * a * ((p shr 8) and 0xFF)
+            b += wgt * a * (p and 0xFF)
+        }
+        return (r.toInt().coerceIn(0, 255) shl 16) or (g.toInt().coerceIn(0, 255) shl 8) or b.toInt().coerceIn(0, 255)
+    }
+}

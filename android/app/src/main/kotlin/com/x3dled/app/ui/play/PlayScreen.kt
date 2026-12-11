@@ -47,6 +47,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.x3dled.core.anim.ProjectionAnimation
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -203,7 +209,9 @@ private fun AnimationPanel(
             val still = remember(animation.id, cloud) { stillFrame(animation, cloud) }
             TreeView(cloud, still)
         }
-        AnimationTitle(animation)
+        AnimationTitle(animation) {
+            if (animation.id == ProjectionAnimation.id && live) ProjectionControls(viewModel)
+        }
     }
 }
 
@@ -380,7 +388,7 @@ private fun StatusRow(uiState: PlayUiState) {
 }
 
 @Composable
-private fun AnimationTitle(animation: LedAnimation) {
+private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Unit = {}) {
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 14.dp, start = 16.dp, end = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -399,6 +407,53 @@ private fun AnimationTitle(animation: LedAnimation) {
             textAlign = TextAlign.Center
         )
         if (animation.id == FlashlightAnimation.id) CameraAccessNote()
+        extras()
+    }
+}
+
+/**
+ * The projection's controls: Lock (point the phone at the tree from where you will watch, and the
+ * picture is set up for that view) and a GIF picker.
+ */
+@Composable
+private fun ProjectionControls(viewModel: PlayViewModel) {
+    val state by viewModel.screenState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var gifNote by remember { mutableStateOf<String?>(null) }
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val ok =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            }.getOrNull()?.let(viewModel::setGif) ?: false
+                        }
+                    gifNote = if (ok) null else "That file isn't a GIF this app can read."
+                }
+            }
+        }
+    CameraAccessNote()
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = viewModel::lockView,
+            enabled = !state.playback.isLocking,
+            modifier = Modifier.testTag("lock_button")
+        ) {
+            Text(if (state.playback.isLocking) "Locking..." else "Lock view")
+        }
+        OutlinedButton(onClick = { picker.launch("image/gif") }) { Text("Choose GIF") }
+    }
+    val note = gifNote ?: state.playback.lockMessage
+    if (note != null) {
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center
+        )
     }
 }
 

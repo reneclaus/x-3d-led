@@ -10,6 +10,7 @@ import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.FlashlightAnimation
+import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.model.RgbBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,11 @@ data class PlaybackState(
     val isStreamingToWled: Boolean = false,
     val wledTargetName: String? = null,
     val latestRgb: ByteArray? = null,
-    val frameSequence: Long = 0L
+    val frameSequence: Long = 0L,
+    /** The projection animation is looking for the phone (the lock sweep is playing). */
+    val isLocking: Boolean = false,
+    /** What the last lock attempt said, for the user; null before any. */
+    val lockMessage: String? = null
 )
 
 /**
@@ -49,7 +54,8 @@ class PlaybackController(
         runCatching { ctx.stopService(intent) }
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val aimSource: AimSource = FlashlightTracker(appContext)
+    private val aimSource: AimSource = FlashlightTracker(appContext),
+    private val lockSource: LockSource = LockTracker(appContext)
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -66,6 +72,7 @@ class PlaybackController(
 
     fun selectAnimation(animationId: String) {
         if (animationId == _state.value.selectedAnimationId) return
+        cancelLock()
         AnimationRegistry.byId(animationId).reset()
         _state.update { it.copy(selectedAnimationId = animationId) }
         syncAimSource()
@@ -79,6 +86,19 @@ class PlaybackController(
             aimSource.start(treeProfileStore.activeProfile.value.cloud)
         } else {
             aimSource.stop()
+        }
+    }
+
+    /**
+     * Locks the projection to where the phone is: plays the lock sweep on the tree while the camera
+     * watches it, then the picture is projected for that viewpoint.
+     */
+    fun startLock() {
+        if (_state.value.selectedAnimationId != ProjectionAnimation.id || _state.value.isLocking) return
+        if (!_state.value.isPlaying) play()
+        _state.update { it.copy(isLocking = true, lockMessage = "Locking: hold the phone still on the tree...") }
+        lockSource.lock(treeProfileStore.activeProfile.value.cloud) { outcome ->
+            _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
         }
     }
 
@@ -125,7 +145,15 @@ class PlaybackController(
         }
     }
 
+    private fun cancelLock() {
+        if (_state.value.isLocking) {
+            lockSource.cancel()
+            _state.update { it.copy(isLocking = false) }
+        }
+    }
+
     fun stop(notifyService: Boolean = true) {
+        cancelLock()
         activeLoopToken = null
         renderJob?.cancel()
         renderJob = null

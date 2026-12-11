@@ -12,6 +12,8 @@ import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamSpec
+import com.x3dled.core.anim.ProjectionAnimation
+import com.x3dled.core.gif.GifDecoder
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -19,6 +21,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlin.math.roundToInt
+
+/** The longest side, in pixels, a projected GIF is shrunk to: LEDs are far coarser than that. */
+private const val GIF_MAX_SIDE = 96
 
 data class PlayUiState(
     val activeProfile: TreeProfile,
@@ -132,6 +137,19 @@ class PlayViewModel(
     /** The one Play button: starts the animation, or stops it if it is running. */
     fun togglePlayStop() {
         if (playbackController.state.value.isPlaying) playbackController.stop() else playbackController.play()
+    }
+
+    /** Locks the projected picture to where the phone is now. */
+    fun lockView() {
+        playbackController.startLock()
+    }
+
+    /** Uses the GIF in [bytes] for the projection animation; false if it cannot be read. */
+    fun setGif(bytes: ByteArray): Boolean {
+        val gif = GifDecoder.decode(bytes)?.downscaled(GIF_MAX_SIDE) ?: return false
+        ProjectionAnimation.gif = gif
+        playbackController.renderSingleFrame()
+        return true
     }
 
     fun togglePlayPause() {
