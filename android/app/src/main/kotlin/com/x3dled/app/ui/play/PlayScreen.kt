@@ -32,7 +32,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -159,12 +164,14 @@ fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(2.dp))
         }
 
+        val paramScroll = rememberScrollState()
         ParametersOverlay(
             visible = showParams,
+            scrollState = paramScroll,
             onDismiss = { showParams = false },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            ParametersPanel(viewModel, uiState)
+            ParametersPanel(viewModel, uiState, paramScroll)
         }
     }
 }
@@ -217,6 +224,7 @@ private fun stillFrame(animation: LedAnimation, cloud: LedCloud): ByteArray {
 @Composable
 private fun ParametersOverlay(
     visible: Boolean,
+    scrollState: ScrollState,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -248,6 +256,7 @@ private fun ParametersOverlay(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.7f)
+                    .pullDownToDismiss(scrollState, onDismiss)
                     .testTag("params_sheet")
             ) {
                 Column {
@@ -289,6 +298,31 @@ private fun ParametersOverlay(
 }
 
 private const val SWIPE_UP_PX = 80f
+
+/**
+ * Closes the panel when a mostly-vertical drag moves down by [SWIPE_UP_PX] anywhere on it, as long
+ * as the panel's content was scrolled to the top when the touch began. It only watches (it never
+ * consumes), so sliders and scrolling work as usual.
+ */
+private fun Modifier.pullDownToDismiss(scrollState: ScrollState, onDismiss: () -> Unit): Modifier =
+    pointerInput(scrollState) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val atTop = scrollState.value == 0
+            var dx = 0f
+            var dy = 0f
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull() ?: break
+                dx += change.positionChange().x
+                dy += change.positionChange().y
+                if (atTop && dy > SWIPE_UP_PX && dy > 2f * kotlin.math.abs(dx)) {
+                    onDismiss()
+                    break
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
 
 @Composable
 private fun StatusRow(uiState: PlayUiState) {
@@ -420,14 +454,18 @@ private fun PlayStopButton(isPlaying: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ParametersPanel(viewModel: PlayViewModel, uiState: PlayUiState) {
+private fun ParametersPanel(
+    viewModel: PlayViewModel,
+    uiState: PlayUiState,
+    scrollState: ScrollState
+) {
     val playback = uiState.playback
     val animation = uiState.animations.first { it.id == playback.selectedAnimationId }
     Column(
         modifier =
         Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp)
             .padding(bottom = 16.dp)
             .navigationBarsPadding(),

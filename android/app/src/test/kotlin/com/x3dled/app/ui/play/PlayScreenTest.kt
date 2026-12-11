@@ -10,6 +10,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -114,6 +116,29 @@ class PlayScreenTest {
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         assertFalse(vm.uiState.value.playback.params.fireworkFadeWithSize)
+    }
+
+    @Test
+    fun swipingDownOnTheParametersPanelClosesIt() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithContentDescription("Show parameters").performClick()
+        composeRule.onNodeWithTag("params_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("params_sheet").performTouchInput { swipeDown() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("params_sheet").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test
