@@ -54,10 +54,9 @@ class PlayScreenshotTest {
         val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
         for (anim in vm.uiState.value.animations) {
             vm.selectAnimation(anim.id)
-            // Step the simulation so time-based animations have something on screen.
-            controller.play(notifyService = false)
+            // The 3D view animates by itself while the page shows: let it run a little.
             Thread.sleep(800)
-            controller.pause(notifyService = false)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
             composeRule.waitForIdle()
             val view = composeRule.activity.window.decorView
             val bmp = Bitmap.createBitmap(1080, 2100, Bitmap.Config.ARGB_8888)

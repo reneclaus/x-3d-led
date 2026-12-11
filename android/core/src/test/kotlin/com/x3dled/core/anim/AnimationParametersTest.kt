@@ -1,0 +1,91 @@
+package com.x3dled.core.anim
+
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedPoint
+import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.model.TreeNormalizer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The Play screen shows an animation's [LedAnimation.parameters] and nothing else, so that list
+ * must be exactly what its render reads: each listed parameter changes the picture, and moving any
+ * parameter it does not list changes nothing.
+ */
+class AnimationParametersTest {
+    private val cloud: LedCloud =
+        TreeNormalizer.normalize(
+            "t",
+            (0 until 400).map { idx ->
+                val u = idx.toDouble() / 399
+                val r = (1.0 - 0.88 * u) * 0.62
+                val th = u * 15.0 * 2.0 * PI
+                LedPoint(idx, r * cos(th), r * sin(th), u * 1.8, status = LedStatus.MEASURED)
+            }
+        )
+
+    /** Every parameter the panel can offer, with two clearly different settings. */
+    private val all: Map<String, Pair<AnimationParams, AnimationParams>> =
+        buildMap {
+            val base = AnimationParams()
+            put("palette", base.copy(paletteId = ColorPalette.RAINBOW.id) to base.copy(paletteId = ColorPalette.FIRE.id))
+            listOf(
+                "brightness" to (0.3f to 1f),
+                "speed" to (0.4f to 2.5f),
+                "scale" to (0.5f to 2.5f),
+                "density" to (0.1f to 0.9f),
+                "fireworkMaxSize" to (0.3f to 1.1f),
+                "fireworkFrequency" to (0.5f to 4f),
+                "fireworkFadeWithSize" to (0f to 1f),
+                "snakeCount" to (1f to 5f),
+                "snakeLength" to (0.2f to 0.9f),
+                "flashlightConeDeg" to (10f to 50f),
+                "flashlightAmbient" to (0f to 0.3f),
+                "flashlightWarmth" to (0f to 1f),
+                "snowWindIntervalSec" to (10f to 80f),
+                "snowGustStrength" to (0.25f to 1f)
+            ).forEach { (key, v) -> put(key, base.with(key, v.first) to base.with(key, v.second)) }
+        }
+
+    /** Frames over a stretch of time (long enough for Snowdrift's gusts), from a fresh start. */
+    private fun film(anim: LedAnimation, params: AnimationParams): List<ByteArray> {
+        anim.reset()
+        val buf = RgbBuffer(cloud.ledCount)
+        return listOf(0.5, 2.0, 4.5, 9.0, 20.0, 45.0, 70.0, 95.0).map { t ->
+            anim.render(cloud, t, params, buf)
+            buf.bytes.copyOf()
+        }.also { anim.reset() }
+    }
+
+    private fun differs(anim: LedAnimation, pair: Pair<AnimationParams, AnimationParams>): Boolean {
+        val a = film(anim, pair.first)
+        val b = film(anim, pair.second)
+        return a.indices.any { !a[it].contentEquals(b[it]) }
+    }
+
+    @Test
+    fun everyListedParameterChangesThePicture() {
+        for (anim in AnimationRegistry.all) {
+            for (spec in anim.parameters) {
+                val pair = all[spec.key] ?: error("${anim.id}: no test values for ${spec.key}")
+                assertTrue("${anim.id} lists ${spec.key} but ignores it", differs(anim, pair))
+            }
+        }
+    }
+
+    @Test
+    fun noUnlistedParameterChangesThePicture() {
+        for (anim in AnimationRegistry.all) {
+            val listed = anim.parameters.map { it.key }.toSet()
+            for ((key, pair) in all) {
+                if (key in listed) continue
+                assertFalse("${anim.id} reads $key but does not list it", differs(anim, pair))
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.flashlight.CamPose
 import com.x3dled.core.flashlight.LockResult
 import com.x3dled.core.model.LedCloud
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,12 +67,14 @@ class PlaybackLockTest {
     private val lock = FakeLock()
     private val aim = FakeAim()
 
-    private fun controller(): PlaybackController {
+    private fun controller(connected: Boolean = true): PlaybackController {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val repo = WledRepository()
+        if (connected) runBlocking { repo.connectDemo(500).getOrThrow() }
         return PlaybackController(
             appContext = ctx,
             treeProfileStore = TreeProfileStore(ctx),
-            wledRepository = WledRepository(),
+            wledRepository = repo,
             startServiceHook = { _, _ -> },
             stopServiceHook = { _, _ -> },
             aimSource = aim,
@@ -148,6 +151,17 @@ class PlaybackLockTest {
         c.selectAnimation("snake")
         assertFalse(aim.running)
         c.stop()
+    }
+
+    @Test
+    fun lockingNeedsAConnectedTree() {
+        val c = controller(connected = false)
+        c.selectAnimation(ProjectionAnimation.id)
+        c.startLock()
+        assertFalse(c.state.value.isLocking)
+        assertFalse(c.state.value.isPlaying)
+        assertNull(lock.pending)
+        assertTrue(c.state.value.lockMessage!!.contains("Connect"))
     }
 
     @Test

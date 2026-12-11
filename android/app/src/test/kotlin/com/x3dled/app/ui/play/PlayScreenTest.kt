@@ -13,6 +13,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import com.x3dled.core.anim.VolumetricFireAnimation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
@@ -65,6 +71,7 @@ class PlayScreenTest {
         // Swiping the page left moves to the next animation.
         composeRule.onNodeWithTag("anim_pager").performTouchInput { swipeLeft() }
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
             vm.uiState.value.playback.selectedAnimationId == AnimationRegistry.all[1].id
         }
 
@@ -76,6 +83,7 @@ class PlayScreenTest {
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals(ColorPalette.FIRE.id, vm.uiState.value.playback.params.paletteId)
     }
 
@@ -115,6 +123,7 @@ class PlayScreenTest {
         composeRule.onNodeWithTag("param_fireworkFadeWithSize")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertFalse(vm.uiState.value.playback.params.fireworkFadeWithSize)
     }
 
@@ -146,6 +155,7 @@ class PlayScreenTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val repo = WledRepository()
+        runBlocking { repo.connectDemo(500).getOrThrow() }
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -169,7 +179,109 @@ class PlayScreenTest {
         composeRule.onNodeWithText("Stop").assertIsDisplayed()
 
         composeRule.onNodeWithTag("play_toggle_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) { !vm.uiState.value.playback.isPlaying }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            !vm.uiState.value.playback.isPlaying
+        }
         composeRule.onNodeWithText("Play").assertIsDisplayed()
+        runBlocking { repo.disconnect() }
+    }
+
+    @Test
+    fun withoutATreeThePreviewAnimatesButPlayIsOff() {
+        val vm = viewModel()
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithTag("play_toggle_button").assertIsNotEnabled()
+        // The 3D view runs on its own while the page shows, without playing to a tree.
+        val start = vm.uiState.value.playback.frameSequence
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.frameSequence >= start + 3L
+        }
+        assertFalse(vm.uiState.value.playback.isPlaying)
+        assertFalse(vm.uiState.value.playback.isStreamingToWled)
+    }
+
+    @Test
+    fun theStripWrapsAroundBothWays() {
+        val vm = viewModel()
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        val all = AnimationRegistry.all
+        // Right from the first animation is the last one.
+        composeRule.onNodeWithTag("anim_pager").performTouchInput { swipeRight() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.selectedAnimationId == all.last().id
+        }
+        // And left from the last is the first again.
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("anim_pager").performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.selectedAnimationId == all.first().id
+        }
+    }
+
+    @Test
+    fun tappingADotJumpsStraightToThatAnimation() {
+        val vm = viewModel()
+        val seen = mutableListOf<String>()
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        val all = AnimationRegistry.all
+        val target = all.size - 3
+        val collector =
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+                lastController.state.collect { synchronized(seen) { seen += it.selectedAnimationId } }
+            }
+        composeRule.onNodeWithTag("page_dot_$target").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.selectedAnimationId == all[target].id
+        }
+        composeRule.waitForIdle()
+        collector.cancel()
+        composeRule.onNodeWithText(all[target].displayName).assertIsDisplayed()
+        // Straight there: none of the animations in between was selected on the way.
+        assertEquals(listOf(all.first().id, all[target].id), synchronized(seen) { seen.distinct() })
+        // Back to the first one.
+        composeRule.onNodeWithTag("page_dot_0").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.selectedAnimationId == all.first().id
+        }
+    }
+
+    @Test
+    fun theParametersPanelShowsOnlyWhatTheAnimationUses() {
+        val vm = viewModel()
+        vm.selectAnimation(VolumetricFireAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithContentDescription("Show parameters").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Flame Height").performScrollTo().assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Color Palette").fetchSemanticsNodes().isEmpty())
+    }
+
+    private lateinit var lastController: PlaybackController
+
+    private fun viewModel(): PlayViewModel {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> },
+                aimSource = object : AimSource {
+                    override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
+
+                    override fun stop() = Unit
+                }
+            )
+        lastController = controller
+        return PlayViewModel(store, repo, controller)
     }
 }

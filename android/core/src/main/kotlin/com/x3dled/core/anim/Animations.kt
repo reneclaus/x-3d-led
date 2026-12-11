@@ -23,9 +23,11 @@ interface LedAnimation {
     val displayName: String
     val description: String
 
-    /** The parameters the Play screen's panel offers for this animation. */
+    /**
+     * The parameters the Play screen's panel offers for this animation: only those its [render]
+     * reads (`AnimationParametersTest` checks that each one changes the picture and no other does).
+     */
     val parameters: List<ParamSpec>
-        get() = ParamSpec.STANDARD
 
     /** Drops any simulation state (stateful animations); called when the animation is started. */
     fun reset() {}
@@ -55,6 +57,9 @@ object RainbowPlaneAnimation : LedAnimation {
     override val id: String = "rainbow_plane"
     override val displayName: String = "3D Rainbow Plane"
     override val description: String = "Tilted volumetric spectrum sweeping through the tree."
+
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.PALETTE)
 
     override fun render(
         cloud: LedCloud,
@@ -89,6 +94,9 @@ object HelixSpiralAnimation : LedAnimation {
     override val displayName: String = "Helix Spiral"
     override val description: String = "Twisting vertical corkscrew ribbons climbing the cone."
 
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.DENSITY, ParamSpec.PALETTE)
+
     override fun render(
         cloud: LedCloud,
         timeSec: Double,
@@ -122,6 +130,9 @@ object ExpandingSpheresAnimation : LedAnimation {
     override val displayName: String = "Expanding Spheres"
     override val description: String = "Concentric 3D energy shells pulsing from the core."
 
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.PALETTE)
+
     override fun render(
         cloud: LedCloud,
         timeSec: Double,
@@ -153,6 +164,9 @@ object VolumetricPlasmaAnimation : LedAnimation {
     override val id: String = "volumetric_plasma"
     override val displayName: String = "Volumetric Plasma"
     override val description: String = "Organic 3D simplex noise fields flowing through space."
+
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.PALETTE)
 
     override fun render(
         cloud: LedCloud,
@@ -188,6 +202,9 @@ object SnowfallTwinkleAnimation : LedAnimation {
     override val id: String = "snowfall_twinkle"
     override val displayName: String = "Snowfall & Twinkle"
     override val description: String = "Falling 3D winter snowflakes blended with warm starlight."
+
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.DENSITY, ParamSpec.PALETTE)
 
     override fun render(
         cloud: LedCloud,
@@ -257,6 +274,14 @@ object VolumetricFireAnimation : LedAnimation {
     override val id: String = "volumetric_fire"
     override val displayName: String = "Volumetric Fire"
     override val description: String = "Turbulent rising flames hottest near the base and trunk."
+
+    override val parameters: List<ParamSpec> =
+        listOf(
+            ParamSpec.BRIGHTNESS,
+            ParamSpec.SPEED,
+            ParamSpec.SCALE,
+            ParamSpec.DENSITY.copy(label = "Flame Height", description = "How far up the tree the flames reach.")
+        )
 
     override fun render(
         cloud: LedCloud,
@@ -337,6 +362,9 @@ object RadarSweepAnimation : LedAnimation {
     override val displayName: String = "3D Radar Sweep"
     override val description: String =
         "Rotating azimuthal beam with a decaying phosphorescent trail."
+
+    override val parameters: List<ParamSpec> =
+        listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.PALETTE)
 
     override fun render(
         cloud: LedCloud,

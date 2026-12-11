@@ -73,7 +73,5 @@ data class ParamSpec(
                 "The colours the animation draws from.",
                 kind = ParamKind.PALETTE
             )
-
-        val STANDARD = listOf(BRIGHTNESS, SPEED, SCALE, DENSITY, PALETTE)
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.x3dled.app.data.AnimationSettingsStore
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
@@ -24,11 +25,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class PlaybackState(
+    /** Frames go to the WLED tree. The 3D view on the Play page animates either way. */
     val isPlaying: Boolean = false,
     val selectedAnimationId: String = AnimationRegistry.all.first().id,
-    val params: AnimationParams = AnimationParams(),
+    /** Each animation's own settings, by animation id; one missing has the defaults. */
+    val paramsById: Map<String, AnimationParams> = emptyMap(),
     val measuredFps: Double = 0.0,
     val isStreamingToWled: Boolean = false,
     val wledTargetName: String? = null,
@@ -44,11 +48,18 @@ data class PlaybackState(
     val flashlightRecording: Boolean = false,
     /** Score the flashlight localizer's searches on the GPU (debug). */
     val flashlightGpu: Boolean = false
-)
+) {
+    /** The selected animation's settings. */
+    val params: AnimationParams
+        get() = paramsFor(selectedAnimationId)
+
+    fun paramsFor(animationId: String): AnimationParams = paramsById[animationId] ?: AnimationParams()
+}
 
 /**
- * Coordinates 60 FPS 3D animation evaluation, live UI preview updates, optional WLED DDP
- * transmission, and [AnimationPlaybackService] foreground persistence.
+ * Runs the selected animation at 60 FPS. The frames feed the Play page's 3D view while it is on
+ * screen ([setPreviewVisible]) and go to the WLED tree over DDP while playing ([play], which needs
+ * a connected controller), kept alive in the background by [AnimationPlaybackService].
  */
 class PlaybackController(
     private val appContext: Context,
@@ -62,12 +73,19 @@ class PlaybackController(
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val aimSource: AimSource = FlashlightTracker(appContext),
-    private val lockSource: LockSource = LockTracker(appContext)
+    private val lockSource: LockSource = LockTracker(appContext),
+    private val settingsStore: AnimationSettingsStore =
+        AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME))
 ) {
-    private val _state = MutableStateFlow(PlaybackState())
+    private val _state = MutableStateFlow(PlaybackState(paramsById = settingsStore.load()))
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private var renderJob: Job? = null
+    private var saveJob: Job? = null
+
+    /** The Play page's 3D view is on screen, so frames are rendered even when not playing. */
+    @Volatile
+    private var previewVisible = false
 
     @Volatile
     private var activeLoopToken: Any? = null
@@ -98,6 +116,18 @@ class PlaybackController(
         renderSingleFrame()
     }
 
+    /** The Play page shows (true) or hides (false) its 3D view: it animates only while shown. */
+    fun setPreviewVisible(visible: Boolean) {
+        if (previewVisible == visible) return
+        previewVisible = visible
+        syncRenderLoop()
+    }
+
+    /** Whether there is a WLED controller to play on. */
+    private fun hasController(): Boolean =
+        wledRepository.currentClient() != null &&
+            wledRepository.connectionState.value is ConnectionState.Connected
+
     /** Runs the phone tracker only while the flashlight animation is actually playing. */
     private fun syncAimSource() {
         val s = _state.value
@@ -117,6 +147,10 @@ class PlaybackController(
     fun startLock() {
         val id = _state.value.selectedAnimationId
         if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id) || _state.value.isLocking) return
+        if (!_state.value.isPlaying && !hasController()) {
+            _state.update { it.copy(lockMessage = "Connect to the tree's WLED controller first.") }
+            return
+        }
         _state.update { it.copy(isLocking = true, lockMessage = "Locking: hold the phone still on the tree...") }
         if (!_state.value.isPlaying) play()
         syncAimSource()
@@ -132,42 +166,53 @@ class PlaybackController(
         }
     }
 
+    /** Changes the selected animation's settings; the others keep theirs. */
     fun updateParams(transform: (AnimationParams) -> AnimationParams) {
-        _state.update { it.copy(params = transform(it.params)) }
-        if (!_state.value.isPlaying) {
-            renderSingleFrame()
+        _state.update {
+            it.copy(paramsById = it.paramsById + (it.selectedAnimationId to transform(it.params)))
         }
+        renderSingleFrame()
+        saveSettingsSoon()
+    }
+
+    /** Writes the settings once a slider has stopped moving for a moment. */
+    private fun saveSettingsSoon() {
+        saveJob?.cancel()
+        saveJob =
+            scope.launch(Dispatchers.IO) {
+                delay(SAVE_DELAY_MS)
+                settingsStore.save(_state.value.paramsById)
+            }
     }
 
     fun togglePlayPause() {
         if (_state.value.isPlaying) pause() else play()
     }
 
+    /** Starts sending the animation to the tree; does nothing without a connected controller. */
     fun play(notifyService: Boolean = true) {
         if (_state.value.isPlaying && renderJob?.isActive == true) return
+        if (!hasController()) return
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
-        val client = wledRepository.currentClient()
         _state.update {
             it.copy(
                 isPlaying = true,
-                isStreamingToWled = client != null,
+                isStreamingToWled = true,
                 wledTargetName = conn?.device?.name
             )
         }
-        if (simTimeSec == 0.0) AnimationRegistry.byId(_state.value.selectedAnimationId).reset()
-        startRenderLoop()
+        syncRenderLoop()
         syncAimSource()
         if (notifyService && conn != null) {
             startServiceHook(appContext, AnimationPlaybackService.startIntent(appContext))
         }
     }
 
+    /** Stops sending to the tree, which keeps the last frame; the 3D view carries on. */
     fun pause(notifyService: Boolean = true) {
-        val wasPlaying = _state.value.isPlaying || renderJob != null
-        activeLoopToken = null
-        renderJob?.cancel()
-        renderJob = null
-        _state.update { it.copy(isPlaying = false, measuredFps = 0.0) }
+        val wasPlaying = _state.value.isPlaying
+        _state.update { it.copy(isPlaying = false, isStreamingToWled = false) }
+        syncRenderLoop()
         syncAimSource()
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
         if (notifyService && wasPlaying && conn != null) {
@@ -183,23 +228,18 @@ class PlaybackController(
         }
     }
 
+    /** Stops sending to the tree and hands it back to WLED's own effects; the 3D view carries on. */
     fun stop(notifyService: Boolean = true) {
         cancelLock()
-        activeLoopToken = null
-        renderJob?.cancel()
-        renderJob = null
-        simTimeSec = 0.0
         aimSource.stop()
-        AnimationRegistry.byId(_state.value.selectedAnimationId).reset()
         _state.update {
             it.copy(
                 isPlaying = false,
-                measuredFps = 0.0,
                 isStreamingToWled = false,
                 wledTargetName = null
             )
         }
-        renderSingleFrame()
+        syncRenderLoop()
         scope.launch(Dispatchers.IO) {
             wledRepository.currentClient()?.releaseLiveOverride()
         }
@@ -217,7 +257,9 @@ class PlaybackController(
         }
     }
 
+    /** Renders one frame for the view when the loop is not running (it would draw the change itself). */
     fun renderSingleFrame() {
+        if (renderJob?.isActive == true) return
         val cloud = treeProfileStore.activeProfile.value.cloud
         val anim = AnimationRegistry.byId(_state.value.selectedAnimationId)
         val params = _state.value.params
@@ -231,20 +273,29 @@ class PlaybackController(
         }
     }
 
+    /** The loop runs while the 3D view is on screen or the tree is playing. */
+    @Synchronized
+    private fun syncRenderLoop() {
+        val wanted = previewVisible || _state.value.isPlaying
+        val running = renderJob?.isActive == true
+        if (wanted && !running) {
+            startRenderLoop()
+        } else if (!wanted && running) {
+            activeLoopToken = null
+            renderJob?.cancel()
+            renderJob = null
+            _state.update { it.copy(measuredFps = 0.0) }
+        }
+    }
+
     private fun startRenderLoop() {
         renderJob?.cancel()
         val loopToken = Any()
         activeLoopToken = loopToken
         renderJob =
             scope.launch(Dispatchers.Default) {
-                val connState = wledRepository.connectionState.value
-                val client = wledRepository.currentClient()
-                if (client != null && connState is ConnectionState.Connected) {
-                    client.enableLiveStream().onFailure { err ->
-                        Log.w("PlaybackController", "enableLiveStream failed: ${err.message}")
-                    }
-                }
-
+                // The client live streaming was last switched on for; null while not playing.
+                var streamingClient: com.x3dled.core.wled.WledClient? = null
                 var rgbBuffer = RgbBuffer(treeProfileStore.activeProfile.value.cloud.ledCount)
                 var lastTickNs = System.nanoTime()
                 var emaFps = 60.0
@@ -265,19 +316,27 @@ class PlaybackController(
                     val curState = _state.value
                     val anim = AnimationRegistry.byId(curState.selectedAnimationId)
                     anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
-                    // What the tree is told to show, and when: the phone tracker matches camera frames to it.
-                    SentFrames.record(System.nanoTime(), rgbBuffer.bytes)
 
-                    val liveClient = wledRepository.currentClient()
+                    val liveClient = if (curState.isPlaying) wledRepository.currentClient() else null
                     val liveConn =
                         wledRepository.connectionState.value as? ConnectionState.Connected
                     if (liveClient != null) {
+                        if (streamingClient !== liveClient) {
+                            streamingClient = liveClient
+                            liveClient.enableLiveStream().onFailure { err ->
+                                Log.w("PlaybackController", "enableLiveStream failed: ${err.message}")
+                            }
+                        }
+                        // What the tree is told to show, and when: the phone tracker matches camera frames to it.
+                        SentFrames.record(System.nanoTime(), rgbBuffer.bytes)
                         liveClient.sendFrame(rgbBuffer).onFailure { err ->
                             if (sendFailures == 0L || sendFailures % 60L == 0L) {
                                 Log.w("PlaybackController", "DDP sendFrame failed: ${err.message}")
                             }
                             sendFailures++
                         }
+                    } else {
+                        streamingClient = null
                     }
 
                     _state.update { prev ->
@@ -285,10 +344,9 @@ class PlaybackController(
                             prev
                         } else {
                             prev.copy(
-                                isPlaying = true,
                                 measuredFps = emaFps,
-                                isStreamingToWled = liveClient != null,
-                                wledTargetName = liveConn?.device?.name,
+                                isStreamingToWled = prev.isPlaying && liveClient != null,
+                                wledTargetName = if (prev.isPlaying) liveConn?.device?.name else null,
                                 latestRgb = rgbBuffer.bytes.copyOf(),
                                 frameSequence = prev.frameSequence + 1L
                             )
@@ -297,5 +355,9 @@ class PlaybackController(
                     delay(16L)
                 }
             }
+    }
+
+    private companion object {
+        const val SAVE_DELAY_MS = 400L
     }
 }

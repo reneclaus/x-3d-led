@@ -166,6 +166,9 @@ object SnowdriftAnimation : LedAnimation {
         pile = 0.0
         gustStart = Double.NaN
         pileAtGust = 0.0
+        emitAcc = 0.0
+        gustDirX = 1.0
+        gustDirY = 0.0
         val interval = params.snowWindIntervalSec.toDouble().coerceIn(5.0, 120.0)
         val t0 = (timeSec - PREWARM_SEC).coerceAtLeast(0.0)
         nextGust = t0 + interval * (0.7 + 0.3 * rng.nextDouble())

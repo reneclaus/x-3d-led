@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -79,7 +78,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.app.wled.ConnectionState
@@ -94,8 +96,9 @@ import java.util.Locale
 
 /**
  * The 3D animations page: a swipeable strip of panels (each a title over a read-only render of
- * the tree) that slides as one; swipe up for the selected animation's parameters; one Play / Stop
- * button.
+ * the tree) that slides as one and wraps around; dots under it jump to an animation; swipe up for
+ * the selected animation's own parameters. The tree view always animates; the one Play / Stop
+ * button sends the animation to the WLED tree.
  */
 @Composable
 fun PlayScreen(
@@ -107,20 +110,55 @@ fun PlayScreen(
     val uiState by viewModel.screenState.collectAsStateWithLifecycle()
     val playback = uiState.playback
     val animations = uiState.animations
+    val n = animations.size
     val selectedIndex =
         animations.indexOfFirst { it.id == playback.selectedAnimationId }.coerceAtLeast(0)
-    val pagerState = rememberPagerState(initialPage = selectedIndex) { animations.size }
+    // The strip wraps around: many copies of the animations, starting in the middle.
+    val pagerState = rememberPagerState(initialPage = n * (LOOP_COPIES / 2) + selectedIndex) { n * LOOP_COPIES }
     var showParams by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // While a dot jump swings in, the neighbouring page shows the target animation.
+    var jumpSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun indexAt(page: Int): Int = jumpSlot?.takeIf { it.first == page }?.second ?: page.mod(n)
+
+    // The 3D view animates only while this page is on screen.
+    LifecycleStartEffect(viewModel) {
+        viewModel.setPreviewVisible(true)
+        onStopOrDispose { viewModel.setPreviewVisible(false) }
+    }
 
     // The animation changes as soon as a swipe passes halfway, not when it finishes settling.
     LaunchedEffect(pagerState.currentPage) {
-        viewModel.selectAnimation(animations[pagerState.currentPage].id)
+        if (jumpSlot == null) viewModel.selectAnimation(animations[indexAt(pagerState.currentPage)].id)
     }
     LaunchedEffect(selectedIndex) {
-        if (pagerState.currentPage != selectedIndex && !pagerState.isScrollInProgress) {
-            pagerState.scrollToPage(selectedIndex)
+        val current = pagerState.currentPage
+        if (jumpSlot == null && indexAt(current) != selectedIndex && !pagerState.isScrollInProgress) {
+            pagerState.scrollToPage(current - current.mod(n) + selectedIndex)
         }
     }
+
+    /** Swings straight to animation [target]: one page over, from the side its dot is on. */
+    fun jumpTo(target: Int) {
+        val current = pagerState.currentPage
+        val delta = target - indexAt(current)
+        if (delta == 0 || jumpSlot != null) return
+        val neighbour = current + if (delta > 0) 1 else -1
+        scope.launch {
+            jumpSlot = neighbour to target
+            viewModel.selectAnimation(animations[target].id)
+            try {
+                pagerState.animateScrollToPage(neighbour)
+                // Same picture on the target's own page, so the swap is invisible.
+                pagerState.scrollToPage(current + delta)
+            } finally {
+                jumpSlot = null
+            }
+        }
+    }
+
+    // Stills of the animations beside the live one, with their own settings.
+    val stills = remember(uiState.activeProfile.cloud) { HashMap<Pair<String, AnimationParams>, ByteArray>() }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -158,16 +196,28 @@ fun PlayScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize().testTag("anim_pager")
                 ) { page ->
+                    val animation = animations[indexAt(page)]
+                    val cloud = uiState.activeProfile.cloud
+                    val live = animation.id == playback.selectedAnimationId
+                    val still =
+                        if (live) {
+                            null
+                        } else {
+                            val params = playback.paramsFor(animation.id)
+                            stills.getOrPut(animation.id to params) { stillFrame(animation, cloud, params) }
+                        }
                     AnimationPanel(
-                        animation = animations[page],
+                        animation = animation,
                         viewModel = viewModel,
-                        cloud = uiState.activeProfile.cloud,
-                        live = animations[page].id == playback.selectedAnimationId
+                        cloud = cloud,
+                        still = still
                     )
                 }
                 PageDots(
-                    pagerState = pagerState,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
+                    animations = animations,
+                    selected = indexAt(pagerState.currentPage),
+                    onSelect = ::jumpTo,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)
                 )
                 SwipeUpHint(
                     onClick = { showParams = true },
@@ -175,7 +225,11 @@ fun PlayScreen(
                 )
             }
 
-            PlayStopButton(isPlaying = playback.isPlaying, onClick = viewModel::togglePlayStop)
+            PlayStopButton(
+                isPlaying = playback.isPlaying,
+                enabled = uiState.canPlay,
+                onClick = viewModel::togglePlayStop
+            )
             Spacer(Modifier.height(2.dp))
         }
 
@@ -193,21 +247,21 @@ fun PlayScreen(
 
 /**
  * One page of the strip: the animation's title over the tree. The selected animation's page shows
- * the live frames; the others show a still preview so they look right while sliding in.
+ * the live frames; the others show a [still] so they look right while sliding in.
  */
 @Composable
 private fun AnimationPanel(
     animation: LedAnimation,
     viewModel: PlayViewModel,
     cloud: LedCloud,
-    live: Boolean
+    still: ByteArray?
 ) {
+    val live = still == null
     Box(modifier = Modifier.fillMaxSize()) {
         if (live) {
             val rgb by viewModel.liveRgb.collectAsStateWithLifecycle()
             TreeView(cloud, rgb)
         } else {
-            val still = remember(animation.id, cloud) { stillFrame(animation, cloud) }
             TreeView(cloud, still)
         }
         AnimationTitle(animation) {
@@ -230,10 +284,10 @@ private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
     )
 }
 
-/** A representative frame of [animation] with default parameters (it is not the playing one). */
-private fun stillFrame(animation: LedAnimation, cloud: LedCloud): ByteArray {
+/** A representative frame of [animation] with its [params] (it is not the playing one). */
+private fun stillFrame(animation: LedAnimation, cloud: LedCloud, params: AnimationParams): ByteArray {
     val buf = RgbBuffer(cloud.ledCount)
-    animation.render(cloud, 3.0, AnimationParams(), buf)
+    animation.render(cloud, 3.0, params, buf)
     animation.reset()
     return buf.bytes.copyOf()
 }
@@ -317,6 +371,9 @@ private fun ParametersOverlay(
 
 private const val SWIPE_UP_PX = 80f
 
+/** Copies of the animation list in the wrap-around strip; far more than anyone will swipe. */
+private const val LOOP_COPIES = 2000
+
 /**
  * Closes the panel when a mostly-vertical drag moves down by [SWIPE_UP_PX] anywhere on it, as long
  * as the panel's content was scrolled to the top when the touch began. It only watches (it never
@@ -368,8 +425,8 @@ private fun StatusRow(uiState: PlayUiState) {
     val badge =
         when (val c = uiState.connectionState) {
             is ConnectionState.Connected ->
-                if (playback.isPlaying) "Streaming • $fps FPS" else "Ready: ${c.info.name}"
-            else -> if (playback.isPlaying) "Local Preview • $fps FPS" else "Local Preview"
+                if (playback.isPlaying) "Playing on tree • $fps FPS" else "Ready: ${c.info.name}"
+            else -> if (playback.isPlaying) "Tree disconnected" else "Not connected"
         }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -533,19 +590,39 @@ private fun CameraAccessNote() {
     }
 }
 
+/** One dot per animation; tapping one swings straight to it. */
 @Composable
-private fun PageDots(pagerState: PagerState, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        repeat(pagerState.pageCount) { i ->
-            val active = i == pagerState.currentPage
+private fun PageDots(
+    animations: List<LedAnimation>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier = modifier) {
+        animations.forEachIndexed { i, animation ->
+            val active = i == selected
             Box(
+                contentAlignment = Alignment.Center,
+                modifier =
                 Modifier
-                    .size(if (active) 8.dp else 6.dp)
-                    .background(
-                        Color.White.copy(alpha = if (active) 0.95f else 0.35f),
-                        CircleShape
+                    .size(width = 22.dp, height = 28.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSelect(i) }
                     )
-            )
+                    .semantics { contentDescription = "Show ${animation.displayName}" }
+                    .testTag("page_dot_$i")
+            ) {
+                Box(
+                    Modifier
+                        .size(if (active) 11.dp else 8.dp)
+                        .background(
+                            Color.White.copy(alpha = if (active) 0.95f else 0.4f),
+                            CircleShape
+                        )
+                )
+            }
         }
     }
 }
@@ -565,9 +642,10 @@ private fun SwipeUpHint(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlayStopButton(isPlaying: Boolean, onClick: () -> Unit) {
+private fun PlayStopButton(isPlaying: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         colors =
         if (isPlaying) {
             ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)

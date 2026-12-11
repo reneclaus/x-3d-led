@@ -70,4 +70,64 @@ class PlayViewModelTest {
         assertFalse(vm.uiState.value.playback.isPlaying)
         assertTrue(serviceStops >= 1)
     }
+
+    @Test
+    fun eachAnimationKeepsItsOwnSettingsAcrossRestarts() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        fun newController() =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val controller = newController()
+        val vm = PlayViewModel(store, repo, controller)
+        val (a, b) = AnimationRegistry.all[0].id to AnimationRegistry.all[1].id
+
+        vm.selectAnimation(a)
+        vm.setSpeed(2.5f)
+        vm.selectPalette(ColorPalette.FIRE.id)
+        vm.selectAnimation(b)
+        assertEquals(1.0f, controller.state.value.params.speed, 0f)
+        vm.setSpeed(0.5f)
+        vm.selectAnimation(a)
+        assertEquals(2.5f, controller.state.value.params.speed, 0f)
+        assertEquals(ColorPalette.FIRE.id, controller.state.value.params.paletteId)
+        assertEquals(0.5f, controller.state.value.paramsFor(b).speed, 0f)
+
+        // Saved shortly after the last change; a new controller (app restart) reads them back.
+        val deadline = System.currentTimeMillis() + 3_000L
+        var restored = newController().state.value
+        while (System.currentTimeMillis() < deadline && restored.paramsFor(a).speed != 2.5f) {
+            Thread.sleep(50L)
+            restored = newController().state.value
+        }
+        assertEquals(2.5f, restored.paramsFor(a).speed, 0f)
+        assertEquals(0.5f, restored.paramsFor(b).speed, 0f)
+    }
+
+    @Test
+    fun playNeedsAConnectedTree() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        var serviceStarts = 0
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> serviceStarts++ },
+                stopServiceHook = { _, _ -> }
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        assertFalse(vm.uiState.value.canPlay)
+        vm.togglePlayStop()
+        assertFalse(vm.uiState.value.playback.isPlaying)
+        assertEquals(0, serviceStarts)
+    }
 }

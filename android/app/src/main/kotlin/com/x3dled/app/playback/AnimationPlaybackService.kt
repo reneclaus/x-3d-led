@@ -43,6 +43,12 @@ class AnimationPlaybackService : Service() {
                     controller.play(notifyService = false)
                 }
                 startForeground(NOTIFICATION_ID, buildNotification(isPlaying = true))
+                // Play needs a connected controller; without one there is nothing to keep alive.
+                if (controller != null && !controller.state.value.isPlaying) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
         return START_STICKY

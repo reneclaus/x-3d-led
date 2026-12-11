@@ -25,6 +25,7 @@ class AnimationPlaybackServiceTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val app = ctx.applicationContext as X3dLedApplication
         val controller = app.container.playbackController
+        runBlocking { app.container.wledRepository.connectDemo(500).getOrThrow() }
 
         val serviceController = Robolectric.buildService(AnimationPlaybackService::class.java)
         val service = serviceController.create().get()
@@ -43,6 +44,21 @@ class AnimationPlaybackServiceTest {
         assertFalse(controller.state.value.isPlaying)
         assertTrue(shadowService.isStoppedBySelf)
 
+        runBlocking { app.container.wledRepository.disconnect() }
+        serviceController.destroy()
+    }
+
+    @Test
+    fun startingWithoutAConnectedTreeDoesNotKeepTheServiceAlive() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val app = ctx.applicationContext as X3dLedApplication
+        val controller = app.container.playbackController
+
+        val serviceController = Robolectric.buildService(AnimationPlaybackService::class.java)
+        val service = serviceController.create().get()
+        service.onStartCommand(AnimationPlaybackService.startIntent(ctx), 0, 1)
+        assertFalse(controller.state.value.isPlaying)
+        assertTrue(shadowOf(service).isStoppedBySelf)
         serviceController.destroy()
     }
 

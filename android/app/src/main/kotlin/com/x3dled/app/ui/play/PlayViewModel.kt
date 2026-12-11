@@ -31,11 +31,15 @@ data class PlayUiState(
     val playback: PlaybackState,
     val animations: List<LedAnimation> = AnimationRegistry.all,
     val palettes: List<ColorPalette> = ColorPalette.ALL
-)
+) {
+    /** Play sends to the tree, so it needs a connected WLED controller (Stop always works). */
+    val canPlay: Boolean
+        get() = playback.isPlaying || connectionState is ConnectionState.Connected
+}
 
 /**
- * ViewModel exposing live 3D animation preview, parameter sliders, palette selection, and
- * Play/Pause/Stop streaming controls.
+ * ViewModel for the Play page: the animated 3D view (always running while the page shows), each
+ * animation's own settings, and Play / Stop, which sends the animation to the WLED tree.
  */
 class PlayViewModel(
     treeProfileStore: TreeProfileStore,
@@ -89,6 +93,11 @@ class PlayViewModel(
             .map { it.latestRgb }
             .stateIn(viewModelScope, SharingStarted.Eagerly, playbackController.state.value.latestRgb)
 
+    /** The page's 3D view went on (true) or off (false) screen. */
+    fun setPreviewVisible(visible: Boolean) {
+        playbackController.setPreviewVisible(visible)
+    }
+
     fun selectAnimation(animationId: String) {
         playbackController.selectAnimation(animationId)
     }
@@ -134,7 +143,7 @@ class PlayViewModel(
         playbackController.updateParams { it.with(spec.key, value, spec) }
     }
 
-    /** The one Play button: starts the animation, or stops it if it is running. */
+    /** The one Play button: starts sending the animation to the tree, or stops it. */
     fun togglePlayStop() {
         if (playbackController.state.value.isPlaying) playbackController.stop() else playbackController.play()
     }
