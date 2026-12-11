@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -68,10 +69,13 @@ fun Tree3DPreviewCanvas(
     colorMode: TreePreviewColorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
     liveRgbBytes: ByteArray? = null,
     showControls: Boolean = true,
-    interactive: Boolean = true
+    interactive: Boolean = true,
+    diorama: Boolean = false
 ) {
-    var azimuthRad by remember { mutableFloatStateOf(0.55f) }
-    var elevationRad by remember { mutableFloatStateOf(0.28f) }
+    var azimuthRad by remember {
+        mutableFloatStateOf(if (diorama) TreeDiorama.AZIMUTH.toFloat() else 0.55f)
+    }
+    var elevationRad by remember { mutableFloatStateOf(if (diorama) -0.5f else 0.28f) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var showRoom by remember { mutableStateOf(true) }
 
@@ -81,11 +85,25 @@ fun Tree3DPreviewCanvas(
             if (active.isEmpty()) 0.85 else active.map { it.z }.average()
         }
 
+    val scene =
+        remember(cloud, diorama) {
+            if (!diorama) {
+                null
+            } else {
+                val active = cloud.leds.filter { it.status != LedStatus.UNSEEN }
+                TreeDiorama(
+                    treeRadius = active.maxOfOrNull { hypot(it.x, it.y) } ?: 0.6,
+                    treeBottom = active.minOfOrNull { it.z } ?: 0.0,
+                    treeTop = active.maxOfOrNull { it.z } ?: 1.8
+                )
+            }
+        }
+
     Box(
         modifier =
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0B1018))
+            .background(if (diorama) Color(0xFF121A2B) else Color(0xFF0B1018))
             .then(
                 if (interactive) {
                     Modifier.pointerInput(Unit) {
@@ -109,10 +127,21 @@ fun Tree3DPreviewCanvas(
             val sinAz = sin(azimuthRad.toDouble())
             val cosEl = cos(elevationRad.toDouble())
             val sinEl = sin(elevationRad.toDouble())
-            val camDist = 3.2 / zoom.toDouble().coerceIn(0.4, 2.8)
+            val camDist = (if (scene != null) 4.1 else 3.2) / zoom.toDouble().coerceIn(0.4, 2.8)
             val focalPx = min(size.width, size.height) * 1.18f
             val cx = size.width * 0.5f
-            val cy = size.height * 0.52f
+            val cy = size.height * (if (scene != null) 0.5f else 0.52f)
+            val projector =
+                Projector(
+                    cx,
+                    cy,
+                    focalPx,
+                    azimuthRad.toDouble(),
+                    elevationRad.toDouble(),
+                    camDist,
+                    zMid
+                )
+            val axisDepth = scene?.axisDepth(projector) ?: 0f
 
             fun projectPoint(wx: Double, wy: Double, wz: Double): Triple<Float, Float, Double>? {
                 val z = wz - zMid
@@ -127,7 +156,12 @@ fun Tree3DPreviewCanvas(
             }
 
             // 1. Draw floor and wall reference framing behind the LEDs
-            if (showRoom) {
+            if (scene != null) {
+                scene.drawBackdrop(this, projector)
+                scene.drawPresents(this, projector, behind = true, axisDepth = axisDepth)
+                scene.drawTrunk(this, projector)
+                scene.drawCone(this, projector, front = false)
+            } else if (showRoom) {
                 val projectedVerts = FLOOR_CORNERS.mapNotNull { (x, y) -> projectPoint(x, y, 0.0) }
                 if (projectedVerts.size == FLOOR_CORNERS.size) {
                     val path =
@@ -187,7 +221,12 @@ fun Tree3DPreviewCanvas(
                 val zCam = p.third
                 val baseRadius =
                     when (colorMode) {
-                        TreePreviewColorMode.LIVE_RGB -> (7.5f / zCam.toFloat()).coerceIn(2.5f, 9f)
+                        TreePreviewColorMode.LIVE_RGB ->
+                            if (scene != null) {
+                                (12f / zCam.toFloat()).coerceIn(2.4f, 9f)
+                            } else {
+                                (7.5f / zCam.toFloat()).coerceIn(2.5f, 9f)
+                            }
                         TreePreviewColorMode.CONFIDENCE_STATUS ->
                             (6.5f / zCam.toFloat()).coerceIn(2.2f, 8f)
                     }
@@ -206,7 +245,12 @@ fun Tree3DPreviewCanvas(
                                 val r = liveRgbBytes[rgbOffset].toInt() and 0xFF
                                 val g = liveRgbBytes[rgbOffset + 1].toInt() and 0xFF
                                 val b = liveRgbBytes[rgbOffset + 2].toInt() and 0xFF
-                                Color(r, g, b)
+                                // Unlit LEDs show as dim bulbs rather than holes.
+                                if (scene != null) {
+                                    Color(maxOf(r, 46), maxOf(g, 56), maxOf(b, 70))
+                                } else {
+                                    Color(r, g, b)
+                                }
                             } else {
                                 Color(0xFF334155)
                             }
@@ -234,6 +278,12 @@ fun Tree3DPreviewCanvas(
                     radius = dot.radiusPx,
                     center = Offset(dot.xPx, dot.yPx)
                 )
+            }
+
+            if (scene != null) {
+                scene.drawCone(this, projector, front = true)
+                scene.drawStar(this, projector)
+                scene.drawPresents(this, projector, behind = false, axisDepth = axisDepth)
             }
         }
 

@@ -200,6 +200,7 @@ private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
         liveRgbBytes = rgb,
         showControls = false,
         interactive = false,
+        diorama = true,
         modifier = Modifier.fillMaxSize().testTag("tree_canvas")
     )
 }
