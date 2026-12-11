@@ -25,8 +25,13 @@ data class TreeProfile(
     val isDemo: Boolean = false,
     val cloud: LedCloud,
     /** Scans solved together into [cloud]; their keyframes are kept for the next rescan. */
-    val scanCount: Int = 0
-)
+    val scanCount: Int = 0,
+    /** When the tree was last scanned (a rescan updates it); 0 for profiles saved before it existed. */
+    val lastScannedAtEpochMs: Long = 0L
+) {
+    /** The time to show as "scanned": the last (re)scan, or else when the profile was created. */
+    val scannedAtEpochMs: Long get() = if (lastScannedAtEpochMs > 0L) lastScannedAtEpochMs else createdAtEpochMs
+}
 
 /**
  * Multi-tree profile repository persisting reconstructed [LedCloud] profiles in app storage
@@ -48,8 +53,13 @@ class TreeProfileStore(private val context: Context) {
     private val demoProfile: TreeProfile = buildDemoTreeProfile()
 
     private val _profiles = MutableStateFlow(loadAllProfiles())
+    /** The scanned trees, newest first (without the demo set). */
     val profiles: StateFlow<List<TreeProfile>> = _profiles.asStateFlow()
 
+    /**
+     * The tree Play shows and streams to: the chosen scanned tree, or the built-in demo set while
+     * no tree has been scanned. The demo is never in [profiles].
+     */
     private val _activeProfile = MutableStateFlow(resolveInitialActive(_profiles.value))
     val activeProfile: StateFlow<TreeProfile> = _activeProfile.asStateFlow()
 
@@ -74,7 +84,8 @@ class TreeProfileStore(private val context: Context) {
                     createdAtEpochMs = System.currentTimeMillis(),
                     isDemo = false,
                     cloud = cloud.copy(treeId = id),
-                    scanCount = keyframes?.takes ?: 0
+                    scanCount = keyframes?.takes ?: 0,
+                    lastScannedAtEpochMs = System.currentTimeMillis()
                 )
             writeProfileFile(profile)
             refreshState(selectId = id)
@@ -87,7 +98,12 @@ class TreeProfileStore(private val context: Context) {
             val current = _profiles.value.firstOrNull { it.id == id } ?: return null
             if (current.isDemo) return null
             keyframes.write(keyframesFile(id))
-            val updated = current.copy(cloud = cloud.copy(treeId = id), scanCount = keyframes.takes)
+            val updated =
+                current.copy(
+                    cloud = cloud.copy(treeId = id),
+                    scanCount = keyframes.takes,
+                    lastScannedAtEpochMs = System.currentTimeMillis()
+                )
             writeProfileFile(updated)
             refreshState(selectId = id)
             updated
@@ -128,7 +144,7 @@ class TreeProfileStore(private val context: Context) {
         keyframesFile(target.id).delete()
         if (_rescanTarget.value == id) _rescanTarget.value = null
         val nextActive =
-            if (_activeProfile.value.id == id) DEMO_TREE_ID else _activeProfile.value.id
+            if (_activeProfile.value.id == id) null else _activeProfile.value.id
         refreshState(selectId = nextActive)
         true
     }
@@ -138,17 +154,17 @@ class TreeProfileStore(private val context: Context) {
         LedCloud.jsonFormat.encodeToString(LedCloud.serializer(), target.cloud)
     }
 
-    private fun refreshState(selectId: String) {
+    private fun refreshState(selectId: String?) {
         val loaded = loadAllProfiles()
         _profiles.value = loaded
-        val chosen = loaded.firstOrNull { it.id == selectId } ?: demoProfile
+        val chosen = loaded.firstOrNull { it.id == selectId } ?: loaded.firstOrNull() ?: demoProfile
         prefs.edit().putString(KEY_ACTIVE_ID, chosen.id).apply()
         _activeProfile.value = chosen
     }
 
     private fun resolveInitialActive(loaded: List<TreeProfile>): TreeProfile {
-        val savedId = prefs.getString(KEY_ACTIVE_ID, DEMO_TREE_ID) ?: DEMO_TREE_ID
-        return loaded.firstOrNull { it.id == savedId } ?: demoProfile
+        val savedId = prefs.getString(KEY_ACTIVE_ID, null)
+        return loaded.firstOrNull { it.id == savedId } ?: loaded.firstOrNull() ?: demoProfile
     }
 
     private fun loadAllProfiles(): List<TreeProfile> {
@@ -161,7 +177,7 @@ class TreeProfileStore(private val context: Context) {
                 }
                 ?.sortedByDescending { it.createdAtEpochMs }
                 .orEmpty()
-        return listOf(demoProfile) + diskProfiles
+        return diskProfiles
     }
 
     private fun writeProfileFile(profile: TreeProfile) {

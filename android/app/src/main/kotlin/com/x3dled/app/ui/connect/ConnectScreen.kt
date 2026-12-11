@@ -42,7 +42,7 @@ import com.x3dled.app.wled.ConnectionState
 @Composable
 fun ConnectScreen(
     viewModel: ConnectViewModel,
-    onContinueToScan: () -> Unit,
+    onContinueToTrees: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -66,7 +66,7 @@ fun ConnectScreen(
             statusBanner = uiState.statusBanner,
             onTestFlash = viewModel::testFlash,
             onDisconnect = viewModel::disconnect,
-            onContinueToScan = onContinueToScan
+            onContinueToTrees = onContinueToTrees
         )
 
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -219,7 +219,7 @@ private fun ConnectionStatusCard(
     statusBanner: String?,
     onTestFlash: () -> Unit,
     onDisconnect: () -> Unit,
-    onContinueToScan: () -> Unit
+    onContinueToTrees: () -> Unit
 ) {
     val containerColor =
         when (connectionState) {
@@ -284,8 +284,8 @@ private fun ConnectionStatusCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onContinueToScan) {
-                            Text("Go to Scan")
+                        Button(onClick = onContinueToTrees) {
+                            Text("Go to Trees")
                         }
                         FilledTonalButton(onClick = onTestFlash) {
                             Icon(

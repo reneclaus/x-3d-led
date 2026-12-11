@@ -25,6 +25,8 @@ class TreeProfileStoreTest {
 
         assertEquals(TreeProfileStore.DEMO_TREE_ID, store.activeProfile.value.id)
         assertEquals(500, store.activeProfile.value.cloud.ledCount)
+        // The demo set backs Play while nothing is scanned; it is not a tree to manage.
+        assertTrue(store.profiles.value.isEmpty())
         assertFalse(store.delete(TreeProfileStore.DEMO_TREE_ID))
 
         val sampleCloud =
@@ -41,6 +43,8 @@ class TreeProfileStoreTest {
 
         val saved = store.saveProfile("Hallway Spruce", sampleCloud)
         assertEquals("Hallway Spruce", saved.name)
+        assertTrue(saved.scannedAtEpochMs > 0L)
+        assertEquals(listOf(saved.id), store.profiles.value.map { it.id })
         assertEquals(saved.id, store.activeProfile.value.id)
         assertTrue(
             store.exportJson(saved.id)!!.contains(" Hallway") ||

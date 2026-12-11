@@ -42,7 +42,7 @@ class ConnectScreenTest {
             X3dLedTheme {
                 ConnectScreen(
                     viewModel = vm,
-                    onContinueToScan = { continued = true }
+                    onContinueToTrees = { continued = true }
                 )
             }
         }
@@ -57,7 +57,7 @@ class ConnectScreenTest {
         composeRule.onNodeWithText(
             "Connected: Demo Virtual Tree"
         ).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Go to Scan").performScrollTo().performClick()
+        composeRule.onNodeWithText("Go to Trees").performScrollTo().performClick()
         assertTrue(continued)
     }
 
@@ -80,7 +80,7 @@ class ConnectScreenTest {
 
             composeRule.setContent {
                 X3dLedTheme {
-                    ConnectScreen(viewModel = vm, onContinueToScan = {})
+                    ConnectScreen(viewModel = vm, onContinueToTrees = {})
                 }
             }
 

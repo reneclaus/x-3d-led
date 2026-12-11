@@ -16,14 +16,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class TreesUiState(
+    /** The scanned trees, newest first. */
     val profiles: List<TreeProfile> = emptyList(),
+    /** The tree Play uses, or null while Play shows the demo set (no tree scanned yet). */
     val activeProfile: TreeProfile? = null,
+    /** The tree shown in detail, or null when there is none. */
     val inspectedProfile: TreeProfile? = null,
     val exportedJson: String? = null,
     val isWledConnected: Boolean = false,
@@ -33,8 +39,8 @@ data class TreesUiState(
 )
 
 /**
- * ViewModel managing saved tree profiles, demo tree selection, 3D/linear strip inspection,
- * physical WLED status LED verification, rescan, rename, delete, and JSON export.
+ * ViewModel managing the scanned trees: selecting one, its 3D/linear status view, showing the
+ * status on the physical tree, starting a (re)scan, set active, rename, delete, and JSON export.
  */
 class TreesViewModel(
     private val store: TreeProfileStore,
@@ -57,12 +63,15 @@ class TreesViewModel(
         ) { arr ->
             @Suppress("UNCHECKED_CAST")
             val profiles = arr[0] as List<TreeProfile>
-            val active = arr[1] as TreeProfile
+            val active = (arr[1] as TreeProfile).takeUnless { it.isDemo }
             val inspectId = arr[2] as String?
             val exported = arr[3] as String?
             val conn = arr[4] as ConnectionState
             val showing = arr[5] as Boolean
-            val inspected = profiles.firstOrNull { it.id == inspectId } ?: active
+            val inspected =
+                profiles.firstOrNull { it.id == inspectId }
+                    ?: profiles.firstOrNull { it.id == active?.id }
+                    ?: profiles.firstOrNull()
             TreesUiState(
                 profiles = profiles,
                 activeProfile = active,
@@ -70,7 +79,7 @@ class TreesViewModel(
                 exportedJson = exported,
                 isWledConnected = conn is ConnectionState.Connected,
                 isShowingStatusOnTree = showing,
-                canRescanInspected = !inspected.isDemo && store.hasScanData(inspected.id)
+                canRescanInspected = inspected != null && store.hasScanData(inspected.id)
             )
         }.stateIn(
             scope = viewModelScope,
@@ -78,11 +87,22 @@ class TreesViewModel(
             initialValue =
             TreesUiState(
                 profiles = store.profiles.value,
-                activeProfile = store.activeProfile.value,
-                inspectedProfile = store.activeProfile.value,
+                activeProfile = store.activeProfile.value.takeUnless { it.isDemo },
+                inspectedProfile =
+                store.profiles.value.firstOrNull { it.id == store.activeProfile.value.id }
+                    ?: store.profiles.value.firstOrNull(),
                 isWledConnected = wledRepository.connectionState.value is ConnectionState.Connected
             )
         )
+
+    init {
+        // A newly saved or updated tree becomes the active one: show it.
+        viewModelScope.launch {
+            store.activeProfile.map { it.id }.distinctUntilChanged().drop(1).collect {
+                inspectedId.value = null
+            }
+        }
+    }
 
     fun inspectProfile(id: String) {
         inspectedId.update { id }
@@ -99,10 +119,13 @@ class TreesViewModel(
         }
     }
 
-    /** Makes the next scan add views to this tree (the caller then opens the Scan tab). */
-    fun requestRescan(id: String) {
+    /**
+     * Prepares the next scan (the caller then opens the scan page): it adds views to the tree
+     * [rescanId], or scans a new tree when that is null.
+     */
+    fun prepareScan(rescanId: String?) {
         stopShowingStatusOnTree()
-        store.requestRescan(id)
+        store.requestRescan(rescanId)
     }
 
     fun toggleShowStatusOnTree() {

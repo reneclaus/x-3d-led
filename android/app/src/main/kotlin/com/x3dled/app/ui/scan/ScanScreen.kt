@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -35,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,13 +63,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.x3dled.app.BuildConfig
 import com.x3dled.app.scan.LiveColorScan
 import com.x3dled.app.scan.RescanTarget
-import com.x3dled.app.scan.ScanResult
 import com.x3dled.app.scan.ScanUiState
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Colour scan: the tree plays an RGB code while the user walks around it with the camera; the
@@ -77,9 +75,12 @@ import java.util.Locale
 @Composable
 fun ScanScreen(
     viewModel: ScanViewModel,
+    /** The result was saved or applied to a tree: leave the scan page for that tree. */
     onTreeSaved: () -> Unit,
     onOpenConnect: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Leave the scan page without a result (back to the trees). */
+    onClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -117,6 +118,20 @@ fun ScanScreen(
             viewModel.onPause()
         }
     }
+
+    val result = state.result
+    if (result != null) {
+        ScanResultPage(
+            result = result,
+            onSave = { name -> if (viewModel.saveResult(name) != null) onTreeSaved() },
+            onUpdate = { if (viewModel.updateRescannedTree() != null) onTreeSaved() },
+            onDiscard = viewModel::discardResult,
+            modifier = modifier
+        )
+        return
+    }
+
+    BackHandler(enabled = !state.scanning && !state.solving && !state.finishing, onBack = onClose)
 
     var details by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize().testTag("scan_screen")) {
@@ -164,7 +179,7 @@ fun ScanScreen(
                         }
                     )
                     LedOverlay(state, Modifier.fillMaxSize())
-                    if (details) Hud(state, Modifier.align(Alignment.TopStart).padding(6.dp))
+                    if (BuildConfig.DEBUG && details) Hud(state, Modifier.align(Alignment.TopStart).padding(6.dp))
                     state.live?.let {
                         if (state.scanning) {
                             ScanBanner(
@@ -173,6 +188,22 @@ fun ScanScreen(
                             )
                         }
                     }
+                }
+            }
+            if (!state.scanning && !state.solving && !state.finishing) {
+                IconButton(
+                    onClick = onClose,
+                    modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .testTag("scan_close")
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Close scan",
+                        tint = Color.White
+                    )
                 }
             }
         }
@@ -231,14 +262,6 @@ fun ScanScreen(
                     )
                 }
             }
-            state.result?.let { r ->
-                ResultCard(
-                    result = r,
-                    onSave = { name -> if (viewModel.saveResult(name) != null) onTreeSaved() },
-                    onUpdate = { if (viewModel.updateRescannedTree() != null) onTreeSaved() },
-                    onDiscard = viewModel::discardResult
-                )
-            }
             if (!state.scanning && state.result == null && !state.solving) {
                 Text(
                     if (state.rescan != null) {
@@ -251,26 +274,28 @@ fun ScanScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(
-                    checked = state.keepRawRecording,
-                    onCheckedChange = viewModel::setKeepRawRecording,
-                    enabled = !state.scanning,
-                    modifier = Modifier.testTag("scan_keep_raw")
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Keep raw recording (for desktop replay)",
-                    style = MaterialTheme.typography.bodySmall
-                )
+            if (BuildConfig.DEBUG) {
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = state.keepRawRecording,
+                        onCheckedChange = viewModel::setKeepRawRecording,
+                        enabled = !state.scanning,
+                        modifier = Modifier.testTag("scan_keep_raw")
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Keep raw recording (for desktop replay)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = details, onCheckedChange = { details = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Show camera details", style = MaterialTheme.typography.bodySmall)
+                }
+                Takes(state, viewModel)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = details, onCheckedChange = { details = it })
-                Spacer(Modifier.width(8.dp))
-                Text("Show camera details", style = MaterialTheme.typography.bodySmall)
-            }
-            Takes(state, viewModel)
         }
     }
 }
@@ -333,78 +358,6 @@ private fun RescanBanner(target: RescanTarget, enabled: Boolean, onCancel: () ->
                 enabled = enabled,
                 modifier = Modifier.testTag("scan_rescan_cancel")
             ) { Text("Scan a new tree instead") }
-        }
-    }
-}
-
-@Composable
-private fun ResultCard(
-    result: ScanResult,
-    onSave: (String) -> Unit,
-    onUpdate: () -> Unit,
-    onDiscard: () -> Unit
-) {
-    val rescan = result.rescan
-    var name by remember(result) {
-        mutableStateOf(
-            rescan?.let { "${it.name} (rescan)" }
-                ?: ("Tree " + SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(Date()))
-        )
-    }
-    Card(Modifier.fillMaxWidth().testTag("scan_result")) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val cloud = result.cloud
-            if (cloud != null) {
-                Text(
-                    "Placed ${cloud.measuredCount} of ${result.ledCount} LEDs" +
-                        (rescan?.let { " (was ${it.measured})" } ?: "") +
-                        (result.treeHeightM?.let { " · tree %.2f m tall".format(it) } ?: ""),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                result.keyframes?.takeIf { rescan != null }?.let { k ->
-                    Text("Solved from ${k.takes} scans", style = MaterialTheme.typography.bodySmall)
-                }
-                if (result.notPlaced.isNotEmpty()) {
-                    val shown = result.notPlaced.take(12).joinToString(", ")
-                    Text(
-                        "Interpolated from neighbours: $shown" +
-                            if (result.notPlaced.size > 12) ", …" else "",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            Text(result.summary, style = MaterialTheme.typography.bodySmall)
-            if (cloud != null) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Tree name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("scan_tree_name")
-                )
-            }
-            if (cloud != null && rescan != null) {
-                Button(onClick = onUpdate, modifier = Modifier.testTag("scan_update")) {
-                    Text("Update \"${rescan.name}\"")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (cloud != null) {
-                    val save = { onSave(name.trim().ifEmpty { "Tree" }) }
-                    if (rescan == null) {
-                        Button(onClick = save, modifier = Modifier.testTag("scan_save")) {
-                            Text("Save tree")
-                        }
-                    } else {
-                        OutlinedButton(onClick = save, modifier = Modifier.testTag("scan_save")) {
-                            Text("Save as new tree")
-                        }
-                    }
-                }
-                OutlinedButton(onClick = onDiscard, modifier = Modifier.testTag("scan_discard")) {
-                    Text("Discard")
-                }
-            }
         }
     }
 }

@@ -73,3 +73,31 @@ class CoreModelsTest {
         assertEquals(128, rgb.getBlue(0))
     }
 }
+
+class ScanComparisonTest {
+    private fun cloud(vararg pts: Pair<LedStatus, Double>) =
+        LedCloud(
+            treeId = "t",
+            ledCount = pts.size,
+            leds = pts.mapIndexed { i, (s, z) -> LedPoint(i, 0.0, 0.0, z, status = s) }
+        )
+
+    @Test
+    fun `rescan classifies kept, new, moved and missing LEDs`() {
+        val m = LedStatus.MEASURED
+        val before = cloud(m to 0.0, LedStatus.INTERPOLATED to 0.1, m to 0.2, LedStatus.UNSEEN to 0.0, m to 0.4)
+        val now = cloud(m to 0.01, m to 0.1, m to 0.5, LedStatus.INTERPOLATED to 0.3, LedStatus.UNSEEN to 0.0)
+        val c = ScanComparison.compare(before, now)
+        assertEquals(
+            listOf(LedChange.KEPT, LedChange.NEW, LedChange.MOVED, LedChange.MISSING, LedChange.MISSING),
+            c.changes
+        )
+        assertEquals(2, c.missing)
+    }
+
+    @Test
+    fun `first scan has only found and missing LEDs`() {
+        val c = ScanComparison.compare(null, cloud(LedStatus.MEASURED to 0.0, LedStatus.UNSEEN to 0.0))
+        assertEquals(listOf(LedChange.KEPT, LedChange.MISSING), c.changes)
+    }
+}

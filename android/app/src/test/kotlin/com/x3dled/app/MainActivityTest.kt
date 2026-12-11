@@ -20,20 +20,22 @@ class MainActivityTest {
     @Test
     fun navigationTabsRenderAndSwitchScreens() {
         composeRule.onNodeWithTag("nav_tab_connect").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_scan").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_scan").assertDoesNotExist()
         composeRule.onNodeWithTag("nav_tab_play").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_tab_trees").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_tab_lab").assertDoesNotExist()
 
         composeRule.onNodeWithText("WLED Controller").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_tab_scan").performClick()
-        composeRule.onNodeWithTag("scan_screen").assertIsDisplayed()
-
         composeRule.onNodeWithTag("nav_tab_play").performClick()
         composeRule.onNodeWithTag("play_toggle_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_tab_trees").performClick()
-        composeRule.onNodeWithText("Tree Profiles").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_scan_first").performClick()
+        composeRule.onNodeWithTag("scan_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_trees").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_close").performClick()
+        composeRule.onNodeWithTag("nav_tab_trees").assertIsDisplayed()
     }
 }

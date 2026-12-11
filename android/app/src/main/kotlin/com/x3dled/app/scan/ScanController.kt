@@ -7,6 +7,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.x3dled.app.BuildConfig
 import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
@@ -18,6 +19,7 @@ import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TreeSolve
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
+import com.x3dled.core.model.ScanComparison
 import java.io.BufferedWriter
 import java.io.File
 import java.text.SimpleDateFormat
@@ -70,7 +72,9 @@ data class ScanResult(
     /** Every scan's keyframes behind [cloud], stored with the profile for the next rescan. */
     val keyframes: ScanKeyframes? = null,
     /** Set for a rescan: the tree it adds views to. */
-    val rescan: RescanTarget? = null
+    val rescan: RescanTarget? = null,
+    /** Per-LED outcome against the tree's map before this scan (a first scan: found / missing). */
+    val comparison: ScanComparison? = null
 )
 
 /** A saved tree the next scan adds views to (Trees tab, "Rescan"). */
@@ -83,7 +87,9 @@ data class RescanTarget(
     /** LEDs measured in the tree's current map. */
     val measured: Int,
     /** LEDs that still need views: not placed, or placed with their strand neighbours' help. */
-    val needViews: Int
+    val needViews: Int,
+    /** The tree's map before this scan. */
+    val cloud: LedCloud? = null
 )
 
 data class ScanUiState(
@@ -140,7 +146,7 @@ class ScanController(
     private val prefs = appContext.getSharedPreferences("scan", Context.MODE_PRIVATE)
 
     private val _state =
-        MutableStateFlow(ScanUiState(keepRawRecording = prefs.getBoolean(KEY_KEEP_RAW, true)))
+        MutableStateFlow(ScanUiState(keepRawRecording = BuildConfig.DEBUG && prefs.getBoolean(KEY_KEEP_RAW, true)))
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
 
     private val opMutex = Mutex()
@@ -207,7 +213,8 @@ class ScanController(
                     ledCount = kfs.ledCount,
                     scans = kfs.takes,
                     measured = profile.cloud.measuredCount,
-                    needViews = kfs.needViews.size
+                    needViews = kfs.needViews.size,
+                    cloud = profile.cloud
                 )
             } else {
                 null
@@ -393,7 +400,7 @@ class ScanController(
                 ColorCodePattern.schemeFor(settings.code, ledCount)
             )
         live = sc
-        val keepRaw = _state.value.keepRawRecording
+        val keepRaw = BuildConfig.DEBUG && _state.value.keepRawRecording
         val dir =
             if (keepRaw) {
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -562,7 +569,8 @@ class ScanController(
                         notPlaced = (0 until ledCount).filter { it !in r.points },
                         treeHeightM = height,
                         keyframes = solved.keyframes,
-                        rescan = rescan
+                        rescan = rescan,
+                        comparison = cloud?.let { ScanComparison.compare(rescan?.cloud, it) }
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "solve", t)

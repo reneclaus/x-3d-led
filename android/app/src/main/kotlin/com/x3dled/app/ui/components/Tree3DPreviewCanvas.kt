@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -70,7 +71,9 @@ fun Tree3DPreviewCanvas(
     liveRgbBytes: ByteArray? = null,
     showControls: Boolean = true,
     interactive: Boolean = true,
-    diorama: Boolean = false
+    diorama: Boolean = false,
+    /** Overrides the status colour of a LED in [TreePreviewColorMode.CONFIDENCE_STATUS]. */
+    ledColor: ((LedPoint) -> Color)? = null
 ) {
     var azimuthRad by remember {
         mutableFloatStateOf(if (diorama) TreeDiorama.AZIMUTH.toFloat() else 0.55f)
@@ -234,10 +237,14 @@ fun Tree3DPreviewCanvas(
                 val dotColor =
                     when (colorMode) {
                         TreePreviewColorMode.CONFIDENCE_STATUS ->
-                            when (led.status) {
-                                LedStatus.MEASURED -> Color(0xFF22C55E)
-                                LedStatus.INTERPOLATED -> Color(0xFFE879F9)
-                                LedStatus.UNSEEN -> Color(0xFFEF4444)
+                            if (ledColor != null) {
+                                ledColor(led)
+                            } else {
+                                when (led.status) {
+                                    LedStatus.MEASURED -> Color(0xFF22C55E)
+                                    LedStatus.INTERPOLATED -> Color(0xFFE879F9)
+                                    LedStatus.UNSEEN -> Color(0xFFEF4444)
+                                }
                             }
                         TreePreviewColorMode.LIVE_RGB -> {
                             val rgbOffset = led.index * 3

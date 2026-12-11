@@ -91,7 +91,12 @@ import java.util.Locale
  * button.
  */
 @Composable
-fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
+fun PlayScreen(
+    viewModel: PlayViewModel,
+    modifier: Modifier = Modifier,
+    /** Opens the Trees tab, where a tree is scanned. */
+    onScanTree: () -> Unit = {}
+) {
     val uiState by viewModel.screenState.collectAsStateWithLifecycle()
     val playback = uiState.playback
     val animations = uiState.animations
@@ -116,6 +121,9 @@ fun PlayScreen(viewModel: PlayViewModel, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             StatusRow(uiState)
+            if (uiState.activeProfile.isDemo) {
+                DemoHint(onScanTree)
+            }
 
             Box(
                 modifier =
@@ -323,6 +331,25 @@ private fun Modifier.pullDownToDismiss(scrollState: ScrollState, onDismiss: () -
             } while (event.changes.any { it.pressed })
         }
     }
+
+/** Shown while Play runs on the built-in demo set because no tree has been scanned. */
+@Composable
+private fun DemoHint(onScanTree: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("play_demo_hint"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "Demo tree. Scan yours to see it lit.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onScanTree, modifier = Modifier.testTag("play_scan_tree")) {
+            Text("Scan your tree")
+        }
+    }
+}
 
 @Composable
 private fun StatusRow(uiState: PlayUiState) {

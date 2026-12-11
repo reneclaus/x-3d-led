@@ -2,7 +2,6 @@ package com.x3dled.app.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Wifi
@@ -37,10 +36,12 @@ import com.x3dled.app.ui.trees.TreesViewModel
 
 enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
     Connect("connect", "Connect", Icons.Filled.Wifi),
-    Scan("scan", "Scan", Icons.Filled.CameraAlt),
     Play("play", "Play", Icons.Filled.PlayArrow),
     Trees("trees", "Trees", Icons.Filled.Park)
 }
+
+/** The full-screen scan page, opened from the Trees tab (it is not a tab). */
+const val SCAN_ROUTE = "scan"
 
 @Composable
 fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = null) {
@@ -60,10 +61,15 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
         }
     }
 
+    fun leaveScan() {
+        if (!navController.popBackStack(AppTab.Trees.route, false)) navigateToTab(AppTab.Trees)
+    }
+
+    val scanning = currentDestination?.route == SCAN_ROUTE
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            NavigationBar {
+            if (!scanning) NavigationBar {
                 AppTab.entries.forEach { tab ->
                     val selected =
                         currentDestination?.hierarchy?.any { it.route == tab.route } == true
@@ -93,10 +99,10 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     }
                 ConnectScreen(
                     viewModel = vm,
-                    onContinueToScan = { navigateToTab(AppTab.Scan) }
+                    onContinueToTrees = { navigateToTab(AppTab.Trees) }
                 )
             }
-            composable(AppTab.Scan.route) {
+            composable(SCAN_ROUTE) {
                 val vm: ScanViewModel =
                     viewModel(key = "scan") {
                         ScanViewModel(
@@ -107,7 +113,8 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     }
                 ScanScreen(
                     viewModel = vm,
-                    onTreeSaved = { navigateToTab(AppTab.Play) },
+                    onTreeSaved = ::leaveScan,
+                    onClose = ::leaveScan,
                     onOpenConnect = { navigateToTab(AppTab.Connect) }
                 )
             }
@@ -120,7 +127,7 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                             playbackController = container.playbackController
                         )
                     }
-                PlayScreen(viewModel = vm)
+                PlayScreen(viewModel = vm, onScanTree = { navigateToTab(AppTab.Trees) })
             }
             composable(AppTab.Trees.route) {
                 val vm: TreesViewModel =
@@ -131,7 +138,7 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                             playbackController = container.playbackController
                         )
                     }
-                TreesScreen(viewModel = vm, onRescan = { navigateToTab(AppTab.Scan) })
+                TreesScreen(viewModel = vm, onOpenScan = { navController.navigate(SCAN_ROUTE) })
             }
         }
     }

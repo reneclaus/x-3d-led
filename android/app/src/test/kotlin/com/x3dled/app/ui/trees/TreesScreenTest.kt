@@ -3,6 +3,7 @@ package com.x3dled.app.ui.trees
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +22,7 @@ import com.x3dled.core.model.LedStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +36,7 @@ class TreesScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun displaysDemoAndSavedTreesSwitchesActiveAndTogglesStatusOnTree() {
+    fun showsMissingCountScanDateSwitchesTreesAndTogglesStatusOnTree() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val repo = WledRepository()
@@ -47,20 +49,31 @@ class TreesScreenTest {
                 startServiceHook = { _, _ -> },
                 stopServiceHook = { _, _ -> }
             )
-        val saved =
+        val first =
             store.saveProfile(
                 "Balcony Cedar",
                 LedCloud(
                     treeId = "c",
-                    ledCount = 2,
+                    ledCount = 4,
                     leds =
                     listOf(
                         LedPoint(0, 0.0, 0.0, 0.0, status = LedStatus.MEASURED),
-                        LedPoint(1, 0.1, 0.0, 0.5, status = LedStatus.MEASURED)
+                        LedPoint(1, 0.1, 0.0, 0.5, status = LedStatus.MEASURED),
+                        LedPoint(2, 0.1, 0.0, 0.7, status = LedStatus.INTERPOLATED),
+                        LedPoint(3, 0.1, 0.0, 0.9, status = LedStatus.UNSEEN)
                     )
                 )
             )
-        store.setActive(TreeProfileStore.DEMO_TREE_ID)
+        val second =
+            store.saveProfile(
+                "Den Pine",
+                LedCloud(
+                    treeId = "d",
+                    ledCount = 2,
+                    leds = List(2) { LedPoint(it, 0.0, 0.0, it * 0.5, status = LedStatus.MEASURED) }
+                )
+            )
+        store.setActive(first.id)
         val vm = TreesViewModel(store, repo, controller)
 
         composeRule.setContent {
@@ -69,23 +82,59 @@ class TreesScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Tree Profiles").assertIsDisplayed()
+        // The demo set is not a tree here; the active tree is shown with its missing count and date.
+        composeRule.onNodeWithText("Demo Tree (500 LEDs)").assertDoesNotExist()
+        composeRule.onNodeWithTag("tree_chip_${first.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("tree_chip_${second.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_missing").assertTextContains("2", substring = true)
+        composeRule.onNodeWithTag("tree_scanned_at").assertTextContains("Scanned", substring = true)
+
+        // Another tree: select it from the chips, then make it active from the menu.
+        composeRule.onNodeWithTag("tree_chip_${second.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trees_missing").assertTextContains("All", substring = true)
+        assertEquals(first.id, store.activeProfile.value.id)
+        composeRule.onNodeWithTag("tree_menu").performClick()
+        composeRule.onNodeWithTag("tree_activate_${second.id}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(second.id, store.activeProfile.value.id)
+        composeRule.onNodeWithTag("tree_chip_${first.id}").performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("led_strip_status_bar").performScrollTo().assertIsDisplayed()
+        // Saved before scans kept their keyframes: no rescan.
+        composeRule.onNodeWithTag("trees_rescan_button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(vm.uiState.value.isShowingStatusOnTree)
         composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(vm.uiState.value.isShowingStatusOnTree)
+    }
 
-        composeRule.onNodeWithText("Demo Tree (500 LEDs)").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Balcony Cedar").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("tree_activate_${saved.id}").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(saved.id, store.activeProfile.value.id)
-        // Saved before scans kept their keyframes: no rescan.
-        composeRule.onNodeWithTag("trees_rescan_button").performScrollTo().assertIsNotEnabled()
+    @Test
+    fun withoutTreesOffersTheFirstScan() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val vm = TreesViewModel(store, repo, controller)
+        var opened = 0
+        composeRule.setContent {
+            X3dLedTheme {
+                TreesScreen(viewModel = vm, onOpenScan = { opened++ })
+            }
+        }
+        composeRule.onNodeWithTag("trees_scan_first").performClick()
+        assertEquals(1, opened)
+        assertNull(store.rescanTarget.value)
     }
 
     @Test
@@ -121,10 +170,10 @@ class TreesScreenTest {
         var opened = 0
         composeRule.setContent {
             X3dLedTheme {
-                TreesScreen(viewModel = vm, onRescan = { opened++ })
+                TreesScreen(viewModel = vm, onOpenScan = { opened++ })
             }
         }
-        composeRule.onNodeWithText("Inspecting: Garden Spruce").assertIsDisplayed()
+        composeRule.onNodeWithTag("tree_chip_${saved.id}").assertIsDisplayed()
         composeRule.onNodeWithTag(
             "trees_rescan_button"
         ).performScrollTo().assertIsEnabled().performClick()
