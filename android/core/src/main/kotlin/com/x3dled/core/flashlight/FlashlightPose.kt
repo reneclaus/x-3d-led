@@ -32,7 +32,9 @@ class FlashlightPose(
     private var py = 0.0
     private var pz = eyeHeight
     private var initialised = false
-    private var calibrated = false
+    /** Whether [calibrate] has pinned the position (else it is a guess from the first reading). */
+    var calibrated = false
+        private set
     private var cosYaw = 1.0
     private var sinYaw = 0.0
 

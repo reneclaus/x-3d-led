@@ -654,3 +654,46 @@ The lock sweep (6.33) is slow and breaks the mood. The flashlight now finds the 
 - **To check on a phone**: Play > Flashlight, point the phone at the tree, and see whether the status says "Found you". Turn on Record for a take to replay offline. `adb logcat -s FlashlightTracker` prints frames, fixes, exposure and the last outcome every 2 s.
   - Likely trouble: exposure (the dim glow is 12% of a cool blue, so it may be too faint next to the bright beam), the beam's bright LEDs blooming, reflections, and spots off the tree inflating the inside-the-outline count.
 - **Not done**: the projected GIF and other animations still use the lock sweep. They can use the same tracker once the flashlight has been checked on the real tree.
+
+### 6.35 Passive Localization on the Real Tree: First Takes and Fixes (2026-12-11)
+
+The first three phone takes (morning, daylight room, tree `tree-7dacb5e8`) mostly failed: 11 fixes in 307 frames, and the beam was missing or loose. Replaying the takes showed why, and the fixes below bring the same takes to 187 fixes with none wrong.
+
+- **What went wrong**:
+  - `SpotFinder` returned its cap of 1,000 spots per frame. In a lit room it found crib bars, shelves, needles and garland, so no pose could explain half the spots in the tree's outline.
+  - Close up, only part of the tree is in view, and the search seeds assumed the whole tree was visible.
+  - After a correct fix (2.2 m, 260 of 294 spots matched at 1.8 px), the viewer walked a quarter-turn round the tree. The held position then aimed the beam past the tree, and the dim glow (16/255) was too faint to find the phone again.
+  - When tracking restarted, the last lock's heading was re-applied. The game rotation vector starts from a new heading on every start (26° → 101° between takes), so the beam pointed nowhere for the whole third take.
+  - Where the fix was right, the beam was centred on the camera axis. The default 20° cone lights 300–500 of 600 LEDs from 2.2 m, so it looks loose anyway.
+- **Spots**: `SpotFinder` is now a blob detector. After a one-pixel blur, both Hessian eigenvalues must be strongly negative and of similar size (roundness ≥ 0.4), which rejects edges and bars. The ring 3 px out must stay below the centre (isolation 0.3), which drops bar ends and bead strings. Daylight frames now give 100–500 spots, mostly LEDs.
+- **Search seeds** (`PassiveLocalizer`):
+  - A Hough vote works with any part of the tree in view. For each eye azimuth (3°) and distance (0.7–5 m, ×1.15), every spot–LED pair fixes the height (from the spot's elevation) and the heading (from the bearings). The right (h, yaw) cell stands out from its heading neighbours.
+  - Six seeds still come from the whole-tree guess.
+  - When the beam is on, only its bright LEDs vote: those with at least half the top level, if there are at least 30.
+- **Gates and acceptance**:
+  - Close up, the map's error (about 8 mm) spans more pixels, so the gates widen as `fx · 8 mm / distance`, up to 2.5×.
+  - A fix must beat chance: inliers ≥ 2.5 × (the spots a wrong pose would match by luck, from the projected LED density) + 12.
+  - It must also explain at least 20% of the spots in the outline, and beat the best distinct pose by 25%.
+- **Session heading** (`PassiveTracker`):
+  - Once found, the heading drifts only slowly, so later searches look within ±15° of it.
+  - Every 4th failed search looks everywhere.
+  - A fix with a different heading needs a second fix that agrees.
+- **App** (`FlashlightTracker`):
+  - No beam is shown until the first fix: glow only, status "Point the phone at the tree…". A guessed beam points anywhere.
+  - Nothing carries over from an earlier start.
+  - Exposure time stops at 8 ms (waving the phone smears longer exposures). Past that, ISO rises to 3200. The target median spot brightness is now 100–230.
+- **Results**, replaying the three takes:
+  - Take 2 (214 frames): 11 → 119 fixes.
+  - Take 3 (85 frames): 0 → 68 fixes.
+  - None wrong against a pseudo-truth built from fixes that agree across frames, several of them checked on overlays.
+  - The misses are motion blur, frames off the tree, and close-ups under the 16/255 glow.
+  - Synthetic stress: 25/25 all lit, 25/25 at 30%, 23/25 at 5%.
+- **Sensor vs camera**: refined poses show a steady pitch offset of about 2° between the rotation sensor and the camera. The height absorbs it.
+- **Timing**, measured on the Pixel 8a through `app_process` with one thread: a full search takes about 200 ms (Hough about 95 ms, whole-tree seeds about 11 ms, polish about 80–110 ms). Tracking from a fix takes 3–10 ms. Four Hough threads were slower than one under `app_process`.
+- **Replay tools** (`runFlashlightReplay`):
+  - `--frames a-b` replays a range of frames.
+  - `--dump dir` writes, per frame, the image (`.pgm`), spots, projected LEDs and best pose, for overlays.
+  - `--truth file` reports where a known pose ranked among the seeds.
+  - `--threads` and `--hough-threads` set thread counts.
+  - `PL_DEBUG=1` prints stage timings and seeds.
+- **To check on the phone**: the beam should appear within about a second of pointing at the tree, also in daylight. Narrow the cone (Cone Width) to judge the aim.

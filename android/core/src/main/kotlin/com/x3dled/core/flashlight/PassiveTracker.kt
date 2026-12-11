@@ -20,7 +20,8 @@ class PassiveTracker(
     private val fullHeight: Int,
     private val step: Int,
     scorer: PoseScorer = CpuPoseScorer(),
-    private val config: Config = Config()
+    private val config: Config = Config(),
+    localizerConfig: PassiveLocalizer.Config = PassiveLocalizer.Config()
 ) {
     data class Config(
         /** The tree shows a frame this long after it was sent (the window searched for lit LEDs). */
@@ -32,11 +33,24 @@ class PassiveTracker(
         val jumpM: Double = 0.5,
         val agreeM: Double = 0.3,
         /** Weight of a new fix in the smoothed position. */
-        val blend: Double = 0.5
+        val blend: Double = 0.5,
+        /**
+         * The rotation sensor's heading drifts only slowly, so once found it narrows later searches
+         * ([PassiveLocalizer.locate]'s yawHint); every this many failed searches one runs without it,
+         * in case the first fix was wrong.
+         */
+        val openSearchEvery: Int = 4,
+        /** A fix whose heading is further than this from the current one needs a second, agreeing one. */
+        val yawJumpDeg: Double = 15.0,
+        /** An LED at least this bright (any channel) counts as lit. */
+        val litLevel: Int = 6,
+        /** LEDs at least this share of the brightest are "bright" (when at least [minBright]). */
+        val brightShare: Double = 0.5,
+        val minBright: Int = 30
     )
 
     val ledCount = cloud.ledCount
-    private val localizer = PassiveLocalizer(cloud, CameraGeometry(camera), fullWidth, fullHeight, scorer = scorer)
+    private val localizer = PassiveLocalizer(cloud, CameraGeometry(camera), fullWidth, fullHeight, localizerConfig, scorer)
     private val finder = SpotFinder()
     private var floats = FloatArray(0)
 
@@ -55,6 +69,7 @@ class PassiveTracker(
         private set
     private var lastRaw: PassiveLocalizer.Fix? = null
     private var pending: PassiveLocalizer.Fix? = null
+    private var failedSearches = 0
 
     var lastSpots: Spots = Spots.NONE
         private set
@@ -64,7 +79,8 @@ class PassiveTracker(
 
     /**
      * @param img the downsampled brightness image (`w * h` bytes, [step] buffer pixels per pixel).
-     * @param lit which LEDs were lit between two times (System.nanoTime), or null if unknown.
+     * @param levels each LED's brightest channel (0..255) between two times (System.nanoTime), or
+     *   null if unknown.
      */
     fun process(
         img: ByteArray,
@@ -72,24 +88,45 @@ class PassiveTracker(
         h: Int,
         timeNs: Long,
         rot: DoubleArray,
-        lit: (Long, Long) -> BooleanArray?
+        levels: (Long, Long) -> IntArray?
     ): Step {
         if (floats.size < w * h) floats = FloatArray(w * h)
         for (i in 0 until w * h) floats[i] = (img[i].toInt() and 0xFF).toFloat()
         val spots = finder.find(floats, w, h, step)
         lastSpots = spots
-        val mask = lit(timeNs - (config.maxDelaySec * 1e9).toLong(), timeNs - (config.minDelaySec * 1e9).toLong())
+        val lv = levels(timeNs - (config.maxDelaySec * 1e9).toLong(), timeNs - (config.minDelaySec * 1e9).toLong())
+        val mask = lv?.let { l -> BooleanArray(l.size) { l[it] >= config.litLevel } }
+        // When a few LEDs are much brighter than the rest (the beam over a dim glow), those are
+        // what the camera sees best: they alone vote in the search.
+        val bright =
+            lv?.let { l ->
+                val top = l.maxOrNull() ?: 0
+                val cut = maxOf(config.litLevel, (top * config.brightShare).toInt())
+                val b = BooleanArray(l.size) { l[it] >= cut }
+                val nb = b.count { it }
+                val nl = mask!!.count { it }
+                b.takeIf { nb >= config.minBright && nb <= 0.8 * nl }
+            }
         val prior =
             lastRaw?.takeIf { (timeNs - lastFixNs) / 1e9 < config.priorMaxAgeSec }
                 ?.let { PassiveLocalizer.Prior(it.eye, it.yawRad) }
-        val out = localizer.locate(spots, rot, mask, prior)
-        val fix = out.fix ?: return Step(out, false)
+        val hint = if (eye != null && (failedSearches + 1) % config.openSearchEvery != 0) yawRad else null
+        val out = localizer.locate(spots, rot, mask, prior, hint, bright)
+        val fix = out.fix
+        if (fix == null) {
+            if (out.searched) failedSearches++
+            return Step(out, false)
+        }
+        failedSearches = 0
         val cur = eye
-        val far = cur != null && dist(cur, fix.eye) > config.jumpM && (timeNs - lastFixNs) / 1e9 < config.priorMaxAgeSec
+        val yawJump = cur != null && kotlin.math.abs(angle(fix.yawRad - yawRad)) > Math.toRadians(config.yawJumpDeg)
+        val far = cur != null && (yawJump || (dist(cur, fix.eye) > config.jumpM && (timeNs - lastFixNs) / 1e9 < config.priorMaxAgeSec))
         if (far) {
             val p = pending
             pending = fix
-            if (p == null || dist(p.eye, fix.eye) > config.agreeM) return Step(out, false)
+            if (p == null || dist(p.eye, fix.eye) > config.agreeM || kotlin.math.abs(angle(p.yawRad - fix.yawRad)) > Math.toRadians(config.yawJumpDeg)) {
+                return Step(out, false)
+            }
         }
         pending = null
         if (cur == null || far || (timeNs - lastFixNs) / 1e9 >= config.priorMaxAgeSec) {
@@ -121,6 +158,8 @@ class PassiveTracker(
             exposureUs
         ).joinToString(",")
     }
+
+    private fun angle(a: Double) = atan2(sin(a), cos(a))
 
     private fun dist(a: DoubleArray, b: DoubleArray) =
         sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]))

@@ -37,9 +37,17 @@ object SentFrames {
      * window (nothing has been sent lately).
      */
     @Synchronized
-    fun litMask(fromNs: Long, toNs: Long, ledCount: Int, minLevel: Int = 6): BooleanArray? {
+    fun litMask(fromNs: Long, toNs: Long, ledCount: Int, minLevel: Int = 6): BooleanArray? =
+        levels(fromNs, toNs, ledCount)?.let { lv -> BooleanArray(ledCount) { lv[it] >= minLevel } }
+
+    /**
+     * Each LED's brightest channel over the frames shown between [fromNs] and [toNs] (as
+     * [litMask]); null when no frame covers that window.
+     */
+    @Synchronized
+    fun levels(fromNs: Long, toNs: Long, ledCount: Int): IntArray? {
         if (count == 0) return null
-        val out = BooleanArray(ledCount)
+        val out = IntArray(ledCount)
         var any = false
         // Newest first; stop after the frame that was showing at fromNs.
         for (k in 1..count) {
@@ -49,11 +57,10 @@ object SentFrames {
             val f = frames[s] ?: continue
             val n = minOf(ledCount, f.size / 3)
             for (i in 0 until n) {
-                if (out[i]) continue
                 val r = f[3 * i].toInt() and 0xFF
                 val g = f[3 * i + 1].toInt() and 0xFF
                 val b = f[3 * i + 2].toInt() and 0xFF
-                if (r >= minLevel || g >= minLevel || b >= minLevel) out[i] = true
+                out[i] = maxOf(out[i], r, g, b)
             }
             any = true
             if (t <= fromNs) break

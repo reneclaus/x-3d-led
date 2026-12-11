@@ -28,8 +28,11 @@ object FlashlightAnimation : LedAnimation {
     override val displayName: String = "Flashlight"
     override val description: String = "Point your phone at the tree and light it up like a torch."
 
-    /** Latest phone pose from the tracker; null when no tracker is running. */
+    /** Latest phone pose from the tracker; null when no tracker is running or it is still looking. */
     @Volatile var aim: FlashlightAim? = null
+
+    /** A tracker is running but has not found the phone yet: glow only, no beam. */
+    @Volatile var searching: Boolean = false
 
     override val parameters: List<ParamSpec> =
         listOf(
@@ -69,7 +72,7 @@ object FlashlightAnimation : LedAnimation {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
         if (LockState.renderSweep(cloud, outBuffer)) return
-        val a = aim ?: demoAim(TreeBounds.of(cloud), timeSec)
+        val a = aim ?: if (searching) null else demoAim(TreeBounds.of(cloud), timeSec)
         val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
         val soft = half * 0.35
         val warmth = params.flashlightWarmth.toDouble().coerceIn(0.0, 1.0)
@@ -85,19 +88,23 @@ object FlashlightAnimation : LedAnimation {
                 outBuffer.setLed(i, 0, 0, 0)
                 continue
             }
-            val vx = led.x - a.ox
-            val vy = led.y - a.oy
-            val vz = led.z - a.oz
-            val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
-            val cosA = ((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0)
-            val angle = acos(cosA)
             val beam =
-                when {
-                    angle <= half - soft -> 1.0
-                    angle >= half + soft -> 0.0
-                    else -> {
-                        val t = (half + soft - angle) / (2 * soft)
-                        t * t * (3 - 2 * t)
+                if (a == null) {
+                    0.0
+                } else {
+                    val vx = led.x - a.ox
+                    val vy = led.y - a.oy
+                    val vz = led.z - a.oz
+                    val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
+                    val cosA = ((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0)
+                    val angle = acos(cosA)
+                    when {
+                        angle <= half - soft -> 1.0
+                        angle >= half + soft -> 0.0
+                        else -> {
+                            val t = (half + soft - angle) / (2 * soft)
+                            t * t * (3 - 2 * t)
+                        }
                     }
                 }
             // Ambient is a cool, dim glow; the beam is added on top of it.

@@ -23,8 +23,6 @@ import com.x3dled.core.flashlight.PoseScorer
 import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.flashlight.SpotFinder
 import com.x3dled.core.flashlight.Spots
-import com.x3dled.core.flashlight.TreeBlob
-import com.x3dled.core.flashlight.TreeBlobDetector
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import java.io.File
@@ -89,12 +87,6 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private var running = false
     private var cloud: LedCloud? = null
 
-    @Volatile private var blob: TreeBlob? = null
-    @Volatile private var blobAtMs = 0L
-
-    /** The last lock's eye and yaw: applied whenever tracking (re)starts. */
-    private var calibration: Pair<DoubleArray, Double>? = null
-
     private val rotation = DoubleArray(9)
     private val rotF = FloatArray(9)
     @Volatile private var haveRotation = false
@@ -112,6 +104,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private var writer: FlashlightRecording.Writer? = null
     private var meta: FlashlightRecording.Meta? = null
     private var expUs = START_EXPOSURE_US
+    private var iso = ISO
     private var lastExpChangeMs = 0L
     private var lastStatusMs = 0L
     private var lastLogMs = 0L
@@ -124,9 +117,9 @@ class FlashlightTracker(private val context: Context) : AimSource {
                 SensorManager.getRotationMatrixFromVector(rotF, event.values)
                 synchronized(rotation) { for (i in 0 until 9) rotation[i] = rotF[i].toDouble() }
                 haveRotation = true
-                val fresh = if (System.currentTimeMillis() - blobAtMs < BLOB_MAX_AGE_MS) blob else null
                 val p = pose ?: return
-                FlashlightAnimation.aim = synchronized(poseLock) { p.update(rotation, fresh) }
+                // No beam until the camera has found the tree: a guessed one points anywhere.
+                FlashlightAnimation.aim = synchronized(poseLock) { if (p.calibrated) p.update(rotation, null) else null }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -149,10 +142,11 @@ class FlashlightTracker(private val context: Context) : AimSource {
         val cam = LumaCamera(context, h)
         val (w, hgt) = cam.pickSize(STREAM_WIDTH)
         val model = cam.model(w, hgt)
-        pose =
-            FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90)).also { p ->
-                calibration?.let { (eye, yaw) -> p.calibrate(eye, yaw) }
-            }
+        // A fresh start: the rotation sensor's heading starts from a new, arbitrary reference, so
+        // no earlier position or heading carries over.
+        pose = FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90))
+        FlashlightAnimation.aim = null
+        FlashlightAnimation.searching = true
         sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME, h)
         val permitted =
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -173,13 +167,14 @@ class FlashlightTracker(private val context: Context) : AimSource {
         wh.post { setUpWorker(cloud, model, w, hgt) }
         camera = cam
         expUs = START_EXPOSURE_US
+        iso = ISO
         var bufIndex = 0
         val bufs = arrayOf(ByteArray(0), ByteArray(0))
         var floats = FloatArray(0)
         cam.open(
             w,
             hgt,
-            LumaCamera.Exposure(expUs.toLong(), ISO),
+            LumaCamera.Exposure(expUs.toLong(), iso),
             minIntervalMs = 30,
             onFrame = { f ->
                 if (busy || !haveRotation) return@open
@@ -240,27 +235,21 @@ class FlashlightTracker(private val context: Context) : AimSource {
         val c = cloud ?: return
         val wanted = scorerFor(useGpu)
         if (tr.scorer !== wanted) tr.scorer = wanted
-        val step = tr.process(img, w, h, timeNs, rot) { from, to -> SentFrames.litMask(from, to, c.ledCount) }
+        val step = tr.process(img, w, h, timeNs, rot) { from, to -> SentFrames.levels(from, to, c.ledCount) }
         val eye = tr.eye
         if (step.accepted && eye != null) {
             pose?.let { p -> synchronized(poseLock) { p.calibrate(eye, tr.yawRad) } }
             fixesSinceLog++
         }
-        if (eye == null) {
-            // Until the first fix, the tree's outline refines the guessed position.
-            val found = TreeBlobDetector.detect(img, w, h, w)
-            blob = found
-            if (found != null) blobAtMs = System.currentTimeMillis()
-        }
         adjustExposure(tr.lastSpots, img)
         writer?.let {
-            it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, ISO, rot, w, h, img.copyOf()))
+            it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, iso, rot, w, h, img.copyOf()))
             it.addOutcome(timeNs, tr.csv(step, exposureUs))
         }
         framesSinceLog++
         val now = SystemClock.elapsedRealtime()
         if (now - lastLogMs > 2000) {
-            Log.i(TAG, "frames=$framesSinceLog fixes=$fixesSinceLog exp=${expUs}us scorer=${tr.scorer.name} last=${step.outcome}")
+            Log.i(TAG, "frames=$framesSinceLog fixes=$fixesSinceLog exp=${expUs}us iso=$iso scorer=${tr.scorer.name} last=${step.outcome}")
             lastLogMs = now
             framesSinceLog = 0
             fixesSinceLog = 0
@@ -288,7 +277,11 @@ class FlashlightTracker(private val context: Context) : AimSource {
         }
     }
 
-    /** Keeps the LEDs bright but unsaturated: the median strong spot between [LOW] and [HIGH]. */
+    /**
+     * Keeps the LEDs bright but unsaturated: the median strong spot between [LOW] and [HIGH].
+     * Exposure time stops at [BLUR_EXPOSURE_US] (a waved phone smears longer exposures); past
+     * that the gain goes up instead.
+     */
     private fun adjustExposure(spots: Spots, img: ByteArray) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastExpChangeMs < 400) return
@@ -304,11 +297,15 @@ class FlashlightTracker(private val context: Context) : AimSource {
             if (max < 120) factor = 1.4
         }
         if (factor == 1.0) return
-        val next = (expUs * factor).toInt().coerceIn(MIN_EXPOSURE_US, MAX_EXPOSURE_US)
-        if (next == expUs) return
-        expUs = next
+        // Total light as exposure at ISO 800.
+        val light = (expUs.toDouble() * iso / ISO * factor).coerceIn(MIN_EXPOSURE_US.toDouble(), MAX_LIGHT_US)
+        val nextExp = minOf(light, BLUR_EXPOSURE_US.toDouble()).toInt()
+        val nextIso = (ISO * light / nextExp).toInt().coerceIn(ISO, MAX_ISO)
+        if (nextExp == expUs && nextIso == iso) return
+        expUs = nextExp
+        iso = nextIso
         lastExpChangeMs = now
-        camera?.setExposure(LumaCamera.Exposure(next.toLong(), ISO))
+        camera?.setExposure(LumaCamera.Exposure(nextExp.toLong(), nextIso))
     }
 
     private fun openWriter() {
@@ -353,7 +350,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
 
     @Synchronized
     override fun calibrate(eye: DoubleArray, yawRad: Double) {
-        calibration = eye to yawRad
+        // Only meaningful for the running sensor session (its heading reference resets on restart).
         pose?.let { p -> synchronized(poseLock) { p.calibrate(eye, yawRad) } }
     }
 
@@ -379,10 +376,10 @@ class FlashlightTracker(private val context: Context) : AimSource {
         worker = null
         workerHandler = null
         pose = null
-        blob = null
         busy = false
         haveRotation = false
         FlashlightAnimation.aim = null
+        FlashlightAnimation.searching = false
         publish(null)
     }
 
@@ -393,10 +390,11 @@ class FlashlightTracker(private val context: Context) : AimSource {
         const val ISO = 800
         const val START_EXPOSURE_US = 6000
         const val MIN_EXPOSURE_US = 500
-        const val MAX_EXPOSURE_US = 30000
-        const val LOW = 70f
+        const val BLUR_EXPOSURE_US = 8000
+        const val MAX_ISO = 3200
+        const val MAX_LIGHT_US = BLUR_EXPOSURE_US * MAX_ISO / ISO.toDouble()
+        const val LOW = 100f
         const val HIGH = 230f
-        const val BLOB_MAX_AGE_MS = 600L
         const val SEARCHING = "Point the phone at the tree to find where you are."
     }
 }

@@ -49,7 +49,7 @@ class FlashlightRecordingTest {
         val steps = ArrayList<PassiveTracker.Step>()
         FlashlightRecording.forEachFrame(dir) { f ->
             assertArrayEquals(s.rot, f.rot!!, 0.0)
-            steps.add(tracker.process(f.image, f.width, f.height, f.timeNs, f.rot!!) { _, _ -> BooleanArray(cloud.ledCount) { true } })
+            steps.add(tracker.process(f.image, f.width, f.height, f.timeNs, f.rot!!) { _, _ -> IntArray(cloud.ledCount) { 100 } })
         }
         steps.forEach { println(it.outcome) }
         assertEquals(4, steps.size)
