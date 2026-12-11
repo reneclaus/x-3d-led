@@ -37,6 +37,17 @@ class FlashlightPose(
         private set
     private var cosYaw = 1.0
     private var sinYaw = 0.0
+    // Where [calibrate] last put the phone; [update] eases towards it (see [easeSec]).
+    private val target = DoubleArray(3)
+    private var targetCos = 1.0
+    private var targetSin = 0.0
+    private var lastUpdateNs = Long.MIN_VALUE
+
+    /**
+     * After the first, a new calibration is eased in over about this long rather than jumping
+     * the beam: each camera fix moves the position and heading a little.
+     */
+    var easeSec = 0.25
 
     /**
      * Pins the phone at [eye] (tree frame) with the rotation sensor's frame turned by [yawRad]
@@ -44,17 +55,40 @@ class FlashlightPose(
      * viewer sits still and waves the phone) and only the orientation follows the sensor.
      */
     fun calibrate(eye: DoubleArray, yawRad: Double) {
-        px = eye[0]
-        py = eye[1]
-        pz = eye[2]
-        cosYaw = kotlin.math.cos(yawRad)
-        sinYaw = kotlin.math.sin(yawRad)
+        target[0] = eye[0]
+        target[1] = eye[1]
+        target[2] = eye[2]
+        targetCos = kotlin.math.cos(yawRad)
+        targetSin = kotlin.math.sin(yawRad)
+        if (!calibrated || easeSec <= 0) {
+            px = eye[0]
+            py = eye[1]
+            pz = eye[2]
+            cosYaw = targetCos
+            sinYaw = targetSin
+        }
         calibrated = true
         initialised = true
     }
 
-    /** @param rot the device-to-world rotation, row-major 3x3 (as Android's rotation matrix). */
-    fun update(rot: DoubleArray, blob: TreeBlob?): FlashlightAim {
+    /**
+     * @param rot the device-to-world rotation, row-major 3x3 (as Android's rotation matrix).
+     * @param timeNs now (any monotonic clock), for easing towards the last calibration.
+     */
+    fun update(rot: DoubleArray, blob: TreeBlob?, timeNs: Long = System.nanoTime()): FlashlightAim {
+        if (calibrated && easeSec > 0) {
+            val dt = if (lastUpdateNs == Long.MIN_VALUE) 0.0 else ((timeNs - lastUpdateNs) / 1e9).coerceIn(0.0, 1.0)
+            val a = 1 - kotlin.math.exp(-dt / easeSec)
+            px += (target[0] - px) * a
+            py += (target[1] - py) * a
+            pz += (target[2] - pz) * a
+            val c = cosYaw + (targetCos - cosYaw) * a
+            val s = sinYaw + (targetSin - sinYaw) * a
+            val l = hypot(c, s).coerceAtLeast(1e-9)
+            cosYaw = c / l
+            sinYaw = s / l
+        }
+        lastUpdateNs = timeNs
         // The back camera looks along -z of the device frame.
         val gx = -rot[2]
         val gy = -rot[5]

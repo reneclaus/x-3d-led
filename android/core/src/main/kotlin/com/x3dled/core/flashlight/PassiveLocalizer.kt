@@ -86,7 +86,17 @@ class PassiveLocalizer(
         /** A Hough cell is compared with this many heading cells on each side of it. */
         val houghNeighbourBins: Int = 14,
         /** With a heading hint (the session's heading), only headings this close are searched and accepted. */
-        val yawHintTolDeg: Double = 15.0
+        val yawHintTolDeg: Double = 15.0,
+        /**
+         * When tracking from the last fix fails (the phone moved too far since), a Hough search
+         * near it first: azimuth within this many degrees, distance within this ratio, heading
+         * within [localYawDeg]; its best [localTopK] cells are polished.
+         */
+        val localSearch: Boolean = true,
+        val localAzDeg: Double = 30.0,
+        val localDistRatio: Double = 1.6,
+        val localYawDeg: Double = 8.0,
+        val localTopK: Int = 6
     )
 
     /** The last fix, for tracking. */
@@ -156,6 +166,11 @@ class PassiveLocalizer(
      * @param spots this frame's spots (buffer pixels), strongest first.
      * @param rot the rotation sensor's reading (device to world, row-major) when it was taken.
      * @param lit which LEDs (cloud order) were lit when it was taken; null for all.
+     * @param prior the last fix while it is fresh: tracked from first.
+     * @param yawHint the session's heading: the search only looks within [yawTolDeg] of it.
+     * @param vote the LEDs that vote in the Hough search (the brightest), else all lit ones.
+     * @param near a recent fix: when tracking fails, searched around first ([Config.localSearch]).
+     * @param search whether to run the full search when tracking and the search near [near] fail.
      */
     fun locate(
         spots: Spots,
@@ -163,7 +178,10 @@ class PassiveLocalizer(
         lit: BooleanArray? = null,
         prior: Prior? = null,
         yawHint: Double? = null,
-        vote: BooleanArray? = null
+        vote: BooleanArray? = null,
+        yawTolDeg: Double = config.yawHintTolDeg,
+        near: Prior? = prior,
+        search: Boolean = true
     ): Outcome {
         val t0 = System.nanoTime()
         pts =
@@ -264,13 +282,58 @@ class PassiveLocalizer(
             }
         }
 
+        val voters =
+            vote?.let { v -> mapped.indices.filter { k -> mapped[k] < v.size && v[mapped[k]] }.map { allPts[it] }.toTypedArray() }
+                ?.takeIf { it.size >= config.minInliers } ?: pts
+        val tolRad = yawTolDeg * PI / 180
+
+        /** The best of [cands] (within the heading window), its runner-up, and the outcome. */
+        fun decide(cands: List<Cand>, polished: List<Pair<Hyp, Int>>, hint: Double?, tol: Double, tracked: Boolean, searched: Boolean, okReason: String): Outcome? {
+            val best =
+                cands.filter { hint == null || kotlin.math.abs(wrap(yawOf(m, it.pose) - hint)) <= tol }
+                    .maxWithOrNull(compareBy<Cand> { it.ev.inliers }.thenByDescending { it.ev.rmsPx })
+                    ?: return null
+            val eye = best.pose.centre()
+            val runnerUp =
+                maxOf(
+                    cands.filter { c -> dist(c.pose.centre(), eye) > config.distinctM }.maxOfOrNull { it.ev.inliers } ?: 0,
+                    polished.drop(config.refineK).filter { (h, _) -> dist(h.eye(), eye) > config.distinctM }.maxOfOrNull { it.second } ?: 0
+                )
+            val ok = accepts(best.ev, runnerUp)
+            val fix = if (ok) Fix(best.pose, eye, yawOf(m, best.pose), best.ev.inliers, best.ev.rmsPx) else null
+            return Outcome(
+                fix, nSpots, pts.size, best.ev.inliers, best.ev.inTree, runnerUp, best.ev.rmsPx,
+                tracked, searched, nHyp, ms(t0), scoreNs / 1e6, if (ok) okReason else rejectReason(best.ev, runnerUp)!!,
+                best.pose, best.ev.chance, best.ev.gatePx
+            )
+        }
+
+        var localMiss: Outcome? = null
+        if (near != null && config.hough && config.localSearch) {
+            // The phone moved too far for tracking: search the neighbourhood of the last fix.
+            val e = near.eye
+            val az = atan2(e[1], e[0])
+            val d = hypot(e[0], e[1])
+            val tol = minOf(tolRad, config.localYawDeg * PI / 180)
+            val hh = houghHypotheses(
+                m, near.yawRad, voters, tol, az, config.localAzDeg * PI / 180, d / config.localDistRatio, d * config.localDistRatio,
+                config.localTopK
+            )
+            val polished = polish(hh.map { it.first }).sortedByDescending { it.second }
+            val cands = polished.take(config.refineK).map { (h, _) -> finish(h) }
+            val o = decide(cands, polished, near.yawRad, tol, tracked = true, searched = false, okReason = "near")
+            if (o?.fix != null) return o
+            localMiss = o
+            if (DEBUG) println("  local search: ${ms(t0)} ms, ${o ?: "no candidate"}")
+        }
+        if (!search) {
+            return localMiss ?: Outcome(null, nSpots, pts.size, 0, 0, 0, 0.0, prior != null, false, nHyp, ms(t0), scoreNs / 1e6, "lost")
+        }
+
         val tH = System.nanoTime()
         val seeds = ArrayList<Hyp>()
         if (config.hough) {
-            val voters =
-                vote?.let { v -> mapped.indices.filter { k -> mapped[k] < v.size && v[mapped[k]] }.map { allPts[it] }.toTypedArray() }
-                    ?.takeIf { it.size >= config.minInliers } ?: pts
-            val hh = houghHypotheses(m, yawHint, voters)
+            val hh = houghHypotheses(m, yawHint, voters, tolRad)
             if (DEBUG) {
                 println("  hough: ${ms(tH)} ms, hint ${yawHint?.let { "%.1f".format(it * 180 / PI) }}")
                 for ((hy, v) in hh.take(6)) println("    votes=$v eye=${hy.eye().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(hy.yaw * 180 / PI)}")
@@ -281,7 +344,7 @@ class PassiveLocalizer(
         if (nMedian > 0) {
             // Seeds that assume the whole tree is in view: quick to find when it is.
             val tM = System.nanoTime()
-            val hyps = hypotheses(m).filter { yawHint == null || kotlin.math.abs(wrap(it.yaw - yawHint)) <= config.yawHintTolDeg * PI / 180 }
+            val hyps = hypotheses(m).filter { yawHint == null || kotlin.math.abs(wrap(it.yaw - yawHint)) <= tolRad }
             val scores = score(hyps, config.scoreGatePx)
             // The best few, at most one per azimuth neighbourhood.
             val order = hyps.indices.sortedByDescending { scores[it] }
@@ -314,22 +377,8 @@ class PassiveLocalizer(
             }
         }
         if (DEBUG) println("  finish: ${ms(tF)} ms")
-        val best =
-            cands.filter { yawHint == null || kotlin.math.abs(wrap(yawOf(m, it.pose) - yawHint)) <= config.yawHintTolDeg * PI / 180 }.maxWithOrNull(compareBy<Cand> { it.ev.inliers }.thenByDescending { it.ev.rmsPx })
-                ?: return Outcome(null, nSpots, pts.size, 0, 0, 0, 0.0, prior != null, true, nHyp, ms(t0), scoreNs / 1e6, "no candidate")
-        val eye = best.pose.centre()
-        val runnerUp =
-            maxOf(
-                cands.filter { c -> dist(c.pose.centre(), eye) > config.distinctM }.maxOfOrNull { it.ev.inliers } ?: 0,
-                polished.drop(config.refineK).filter { (h, _) -> dist(h.eye(), eye) > config.distinctM }.maxOfOrNull { it.second } ?: 0
-            )
-        val ok = accepts(best.ev, runnerUp)
-        val fix = if (ok) Fix(best.pose, eye, yawOf(m, best.pose), best.ev.inliers, best.ev.rmsPx) else null
-        return Outcome(
-            fix, nSpots, pts.size, best.ev.inliers, best.ev.inTree, runnerUp, best.ev.rmsPx,
-            prior != null, true, nHyp, ms(t0), scoreNs / 1e6, if (ok) "found" else rejectReason(best.ev, runnerUp)!!,
-            best.pose, best.ev.chance, best.ev.gatePx
-        )
+        return decide(cands, polished, yawHint, tolRad, prior != null, true, "found")
+            ?: Outcome(null, nSpots, pts.size, 0, 0, 0, 0.0, prior != null, true, nHyp, ms(t0), scoreNs / 1e6, "no candidate")
     }
 
     /** A candidate: the eye at azimuth [az], distance [d] from the trunk, height [h]; heading offset [yaw]. */
@@ -490,7 +539,7 @@ class PassiveLocalizer(
      */
     private class Peak(val az: Double, val d: Double, val h: Double, val yaw: Double, val votes: Int)
 
-    private val houghPool: java.util.concurrent.ExecutorService? by lazy {
+    private val houghPoolLazy = lazy {
         if (config.houghThreads <= 1) {
             null
         } else {
@@ -499,8 +548,29 @@ class PassiveLocalizer(
             }
         }
     }
+    private val houghPool: java.util.concurrent.ExecutorService? by houghPoolLazy
 
-    private fun houghHypotheses(m: DoubleArray, yawHint: Double?, voters: Array<DoubleArray>): List<Pair<Hyp, Int>> {
+    /** Stops the Hough search's threads (if [Config.houghThreads] started any). */
+    fun close() {
+        if (houghPoolLazy.isInitialized()) houghPool?.shutdown()
+    }
+
+    /**
+     * @param tolRad with a [yawHint], the heading window's half-width.
+     * @param azCentre with [azHalf], only azimuths this close are searched (else all).
+     * @param dMin with [dMax], the distances searched (else [Config.houghDistMin]..[Config.houghDistMax]).
+     */
+    private fun houghHypotheses(
+        m: DoubleArray,
+        yawHint: Double?,
+        voters: Array<DoubleArray>,
+        tolRad: Double,
+        azCentre: Double = 0.0,
+        azHalf: Double = PI,
+        dMin: Double = config.houghDistMin,
+        dMax: Double = config.houghDistMax,
+        topK: Int = config.topK
+    ): List<Pair<Hyp, Int>> {
         val c = config
         val ns = minOf(nSpots, c.houghSpots)
         val yawStep = c.houghYawDeg * PI / 180
@@ -525,14 +595,27 @@ class PassiveLocalizer(
         val nY = kotlin.math.round(360.0 / c.houghYawDeg).toInt()
         // With a heading hint only a window of headings is open.
         val hintBin = yawHint?.let { ((wrap(it) / yawStep).toInt() % nY + nY) % nY } ?: -1
-        val tolBins = if (yawHint == null) nY else kotlin.math.ceil(c.yawHintTolDeg / c.houghYawDeg).toInt()
+        val tolBins = if (yawHint == null) nY else kotlin.math.ceil(tolRad / yawStep).toInt()
         val openBins = if (yawHint == null) nY else minOf(nY, 2 * tolBins + 1)
-        val nAz = kotlin.math.round(360.0 / c.houghAzDeg).toInt()
+        val nAzAll = kotlin.math.round(360.0 / c.houghAzDeg).toInt()
+        val azStep = c.houghAzDeg * PI / 180
+        // Azimuth steps k0Az until k0Az + nAz (k * azStep, any sign).
+        val k0Az: Int
+        val nAz: Int
+        if (azHalf >= PI) {
+            k0Az = 0
+            nAz = nAzAll
+        } else {
+            val kc = kotlin.math.round(azCentre / azStep).toInt()
+            val kh = minOf(nAzAll / 2, kotlin.math.ceil(azHalf / azStep).toInt())
+            k0Az = kc - kh
+            nAz = minOf(nAzAll, 2 * kh + 1)
+        }
         val dists = ArrayList<Double>()
         run {
             var d = c.houghDistMin
             while (d <= c.houghDistMax) {
-                dists.add(d)
+                if (d >= dMin / c.houghDistRatio && d <= dMax * c.houghDistRatio) dists.add(d)
                 d *= c.houghDistRatio
             }
         }
@@ -667,16 +750,16 @@ class PassiveLocalizer(
         val pool = houghPool
         val peaks =
             if (pool == null) {
-                ArrayList(scan(0, nAz))
+                ArrayList(scan(k0Az, k0Az + nAz))
             } else {
                 val parts = c.houghThreads * 2
-                val futures = (0 until parts).map { p -> pool.submit<List<Peak>> { scan(p * nAz / parts, (p + 1) * nAz / parts) } }
+                val futures = (0 until parts).map { p -> pool.submit<List<Peak>> { scan(k0Az + p * nAz / parts, k0Az + (p + 1) * nAz / parts) } }
                 futures.flatMapTo(ArrayList()) { it.get() }
             }
         peaks.sortByDescending { it.votes }
         val out = ArrayList<Pair<Hyp, Int>>()
         for (p in peaks) {
-            if (out.size >= c.topK) break
+            if (out.size >= topK) break
             val near = out.any { (q, _) ->
                 kotlin.math.abs(wrap(q.az - p.az)) <= c.nmsDeg * PI / 180 && kotlin.math.abs(kotlin.math.ln(q.d / p.d)) < 0.2
             }

@@ -697,3 +697,31 @@ The first three phone takes (morning, daylight room, tree `tree-7dacb5e8`) mostl
   - `--threads` and `--hough-threads` set thread counts.
   - `PL_DEBUG=1` prints stage timings and seeds.
 - **To check on the phone**: the beam should appear within about a second of pointing at the tree, also in daylight. Narrow the cone (Cone Width) to judge the aim.
+
+### 6.36 Passive Localization: Glow Boost, Search Near the Last Fix, IMU-Led Beam (2026-12-11)
+
+Two more phone takes. In the first (glow 16/255, daylight) the camera never found the tree: the dim blue glow did not show against the bright room, and the desktop replay also finds nothing. The second (glow raised to 39) found it at once, but the beam felt laggy. The app took about 1.5 fixes a second while the viewer moved: tracking worked at about 15 frames/s while the phone was still, then lost the phone once it moved. After that, each full search took 400–900 ms in the app, and by the time it finished the phone had moved on. The heading also wandered between fixes (51° → 62° → 69° → 54°), swinging the beam.
+
+- **Glow boost** (`GlowBoost`, `FlashlightAnimation.findBoost`):
+  - After 0.7 s without a fix, the glow rises at 0.5/s towards a neutral 110/255 per channel (times the brightness). The camera sees that far better than the dim blue glow.
+  - Once found, the glow falls at 0.1/s, but only to half the level that found the tree. It settles there rather than dropping until the tree is lost again.
+  - The status line says when it is brightening.
+- **Search near the last fix** (`PassiveLocalizer.locate(near = …)`):
+  - When tracking fails and a fix is less than 4 s old, a Hough search runs around it first: azimuth ±30°, distance within ×1.6, heading ±8° of the session's. Its best 6 cells are polished.
+  - This costs a few tens of ms instead of a full search. On the earlier takes full searches fall from 43 to 23 (take 3) with the same fixes, and the mean time per frame drops from 55 to 37 ms.
+- **Settled heading** (`PassiveTracker`):
+  - Once 3 fixes in a row agree to within 6°, searches only look within ±6° of the heading. A fix further off then needs a second fix that agrees.
+  - Each fix moves the heading by a quarter (it was a half).
+- **Beam** (`FlashlightTracker`, `FlashlightPose`):
+  - The orientation already came from the rotation sensor at sensor rate. Now it runs at 100 Hz on its own thread instead of sharing one with camera frames. It is also led 50 ms ahead by the gyro, to make up for the time a frame takes to reach the LEDs.
+  - A new position or heading from the camera is eased in over about 0.25 s instead of jumping.
+- **Frame orientation**:
+  - Each camera frame is now paired with the rotation reading from the middle of its exposure, kept in a short history. Before, it used the reading when the frame arrived, 30–60 ms later. With a waved phone that is several degrees, enough to make tracking fail.
+- **Exposure**:
+  - The target is now the median of all spots (70–200), not of the brightest 60 (100–230).
+  - With the beam on, the brightest spots are the beam's LEDs. Holding those unsaturated cut the exposure to 0.5–0.7 ms, which hid the glow LEDs that place the phone. The beam's LEDs may now saturate.
+- **Results**, replaying all five takes:
+  - Takes 2 and 3 give 118 and 67 fixes (were 119 and 68), none wrong.
+  - Take 5 gives 32 fixes (was 34); the take was recorded at the old, too-short exposure.
+  - The dim daylight take still gives none: that needs the boost, which a replay cannot add.
+  - The frame-orientation, gyro-lead and exposure changes only show on the phone.

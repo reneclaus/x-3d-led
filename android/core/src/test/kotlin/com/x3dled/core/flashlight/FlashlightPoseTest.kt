@@ -88,4 +88,20 @@ class FlashlightPoseTest {
         assertEquals(0.5, aim.oy, 1e-9)
         assertEquals(1.1, aim.oz, 1e-9)
     }
+
+    @Test
+    fun laterCalibrationsEaseIn() {
+        val pose = FlashlightPose(1.8, cam)
+        pose.calibrate(doubleArrayOf(0.0, -2.0, 1.2), 0.0)
+        var aim = pose.update(facingPlusY, null, 0L)
+        assertEquals(-2.0, aim.oy, 1e-9)
+        pose.calibrate(doubleArrayOf(0.0, -1.0, 1.2), Math.toRadians(10.0))
+        // One easing time constant later about 63 % of the way there, the heading too.
+        aim = pose.update(facingPlusY, null, (pose.easeSec * 1e9).toLong())
+        assertEquals(-2.0 + 0.632, aim.oy, 0.01)
+        val turned = Math.toDegrees(kotlin.math.atan2(-aim.dx, aim.dy))
+        assertEquals(6.3, turned, 0.2)
+        for (k in 1..4) aim = pose.update(facingPlusY, null, k * 1_000_000_000L)
+        assertEquals(-1.0, aim.oy, 1e-3)
+    }
 }

@@ -34,6 +34,16 @@ object FlashlightAnimation : LedAnimation {
     /** A tracker is running but has not found the phone yet: glow only, no beam. */
     @Volatile var searching: Boolean = false
 
+    /**
+     * 0..1: how far the tracker has raised the glow because the camera cannot find the tree (the
+     * glow too dim for it). At 1 every LED shows a neutral [FIND_LEVEL] (times the brightness),
+     * which the camera sees far better than the dim blue glow.
+     */
+    @Volatile var findBoost: Float = 0f
+
+    /** The boosted glow's level per channel at [findBoost] 1 (before brightness). */
+    const val FIND_LEVEL = 110.0
+
     override val parameters: List<ParamSpec> =
         listOf(
             ParamSpec.BRIGHTNESS,
@@ -81,6 +91,11 @@ object FlashlightAnimation : LedAnimation {
         val beamB = 235.0 - 135.0 * warmth
         val ambient = params.flashlightAmbient.toDouble().coerceIn(0.0, 0.5)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
+        val boost = findBoost.toDouble().coerceIn(0.0, 1.0)
+        // The glow, raised towards a neutral find level while the tracker looks for the tree.
+        val glowR = 40.0 * ambient + (FIND_LEVEL - 40.0 * ambient).coerceAtLeast(0.0) * boost
+        val glowG = 70.0 * ambient + (FIND_LEVEL - 70.0 * ambient).coerceAtLeast(0.0) * boost
+        val glowB = 160.0 * ambient + (FIND_LEVEL - 160.0 * ambient).coerceAtLeast(0.0) * boost
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -108,9 +123,9 @@ object FlashlightAnimation : LedAnimation {
                     }
                 }
             // Ambient is a cool, dim glow; the beam is added on top of it.
-            val r = 40.0 * ambient + beamR * beam
-            val g = 70.0 * ambient + beamG * beam
-            val b = 160.0 * ambient + beamB * beam
+            val r = glowR + beamR * beam
+            val g = glowG + beamG * beam
+            val b = glowB + beamB * beam
             outBuffer.setLed(
                 i,
                 (r * bri).toInt().coerceIn(0, 255),

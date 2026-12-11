@@ -29,11 +29,16 @@ class PassiveTracker(
         val maxDelaySec: Double = 0.5,
         /** Track from the last fix while it is younger than this. */
         val priorMaxAgeSec: Double = 1.5,
+        /** Search near the last fix (before the full search) while it is younger than this. */
+        val nearMaxAgeSec: Double = 4.0,
+        /** At most one full search this often; frames in between only track and search near the last fix. */
+        val searchGapSec: Double = 0.0,
         /** A fix further than this from the current position needs a second, agreeing one. */
         val jumpM: Double = 0.5,
         val agreeM: Double = 0.3,
-        /** Weight of a new fix in the smoothed position. */
+        /** Weight of a new fix in the smoothed position, and in the smoothed heading. */
         val blend: Double = 0.5,
+        val yawBlend: Double = 0.25,
         /**
          * The rotation sensor's heading drifts only slowly, so once found it narrows later searches
          * ([PassiveLocalizer.locate]'s yawHint); every this many failed searches one runs without it,
@@ -42,6 +47,13 @@ class PassiveTracker(
         val openSearchEvery: Int = 4,
         /** A fix whose heading is further than this from the current one needs a second, agreeing one. */
         val yawJumpDeg: Double = 15.0,
+        /**
+         * The heading barely drifts (the gyro), so once this many fixes agree on it to within
+         * [settledYawDeg] searches only look that close to it, and a fix further off needs a
+         * second, agreeing one.
+         */
+        val settledFixes: Int = 3,
+        val settledYawDeg: Double = 6.0,
         /** An LED at least this bright (any channel) counts as lit. */
         val litLevel: Int = 6,
         /** LEDs at least this share of the brightest are "bright" (when at least [minBright]). */
@@ -70,6 +82,12 @@ class PassiveTracker(
     private var lastRaw: PassiveLocalizer.Fix? = null
     private var pending: PassiveLocalizer.Fix? = null
     private var failedSearches = 0
+    private var lastSearchNs = Long.MIN_VALUE / 2
+    /** Fixes in a row that agree with the heading (see [Config.settledFixes]). */
+    private var yawSupport = 0
+
+    /** Whether the heading is settled (searches only look close to it). */
+    val headingSettled: Boolean get() = yawSupport >= config.settledFixes
 
     var lastSpots: Spots = Spots.NONE
         private set
@@ -107,11 +125,17 @@ class PassiveTracker(
                 val nl = mask!!.count { it }
                 b.takeIf { nb >= config.minBright && nb <= 0.8 * nl }
             }
-        val prior =
-            lastRaw?.takeIf { (timeNs - lastFixNs) / 1e9 < config.priorMaxAgeSec }
-                ?.let { PassiveLocalizer.Prior(it.eye, it.yawRad) }
-        val hint = if (eye != null && (failedSearches + 1) % config.openSearchEvery != 0) yawRad else null
-        val out = localizer.locate(spots, rot, mask, prior, hint, bright)
+        val age = (timeNs - lastFixNs) / 1e9
+        val raw = lastRaw
+        val prior = raw?.takeIf { age < config.priorMaxAgeSec }?.let { PassiveLocalizer.Prior(it.eye, it.yawRad) }
+        // Near the last fix, but with the session's heading (smoothed; the raw one is noisier).
+        val near = raw?.takeIf { age < config.nearMaxAgeSec }?.let { PassiveLocalizer.Prior(it.eye, yawRad) }
+        val open = (failedSearches + 1) % config.openSearchEvery == 0
+        val hint = if (eye != null && !open) yawRad else null
+        val tol = if (headingSettled) config.settledYawDeg else localizerTolDeg
+        val canSearch = (timeNs - lastSearchNs) / 1e9 >= config.searchGapSec
+        val out = localizer.locate(spots, rot, mask, prior, hint, bright, tol, near, canSearch)
+        if (out.searched) lastSearchNs = timeNs
         val fix = out.fix
         if (fix == null) {
             if (out.searched) failedSearches++
@@ -119,31 +143,34 @@ class PassiveTracker(
         }
         failedSearches = 0
         val cur = eye
-        val yawJump = cur != null && kotlin.math.abs(angle(fix.yawRad - yawRad)) > Math.toRadians(config.yawJumpDeg)
-        val far = cur != null && (yawJump || (dist(cur, fix.eye) > config.jumpM && (timeNs - lastFixNs) / 1e9 < config.priorMaxAgeSec))
+        val jumpDeg = if (headingSettled) config.settledYawDeg else config.yawJumpDeg
+        val yawOff = kotlin.math.abs(angle(fix.yawRad - yawRad))
+        val yawJump = cur != null && yawOff > Math.toRadians(jumpDeg)
+        val far = cur != null && (yawJump || (dist(cur, fix.eye) > config.jumpM && age < config.priorMaxAgeSec))
         if (far) {
             val p = pending
             pending = fix
-            if (p == null || dist(p.eye, fix.eye) > config.agreeM || kotlin.math.abs(angle(p.yawRad - fix.yawRad)) > Math.toRadians(config.yawJumpDeg)) {
+            if (p == null || dist(p.eye, fix.eye) > config.agreeM || kotlin.math.abs(angle(p.yawRad - fix.yawRad)) > Math.toRadians(jumpDeg)) {
                 return Step(out, false)
             }
         }
         pending = null
-        if (cur == null || far || (timeNs - lastFixNs) / 1e9 >= config.priorMaxAgeSec) {
+        yawSupport = if (cur != null && !yawJump && yawOff <= Math.toRadians(config.settledYawDeg)) yawSupport + 1 else 1
+        if (cur == null || far || age >= config.priorMaxAgeSec) {
             eye = fix.eye.copyOf()
-            yawRad = fix.yawRad
+            if (cur == null || yawJump) yawRad = fix.yawRad else blendYaw(fix.yawRad)
         } else {
             val b = config.blend
             eye = DoubleArray(3) { cur[it] + (fix.eye[it] - cur[it]) * b }
-            yawRad = atan2(
-                (1 - b) * sin(yawRad) + b * sin(fix.yawRad),
-                (1 - b) * cos(yawRad) + b * cos(fix.yawRad)
-            )
+            blendYaw(fix.yawRad)
         }
         lastRaw = fix
         lastFixNs = timeNs
         return Step(out, true)
     }
+
+    /** Stops the localizer's worker threads. */
+    fun close() = localizer.close()
 
     /** One `outcomes.csv` line (see [FlashlightRecording.OUTCOME_HEADER]) for a [Step]. */
     fun csv(s: Step, exposureUs: Int): String {
@@ -157,6 +184,13 @@ class PassiveTracker(
             e?.get(2)?.let { "%.3f".format(it) } ?: "", if (e != null) "%.2f".format(Math.toDegrees(yawRad)) else "",
             exposureUs
         ).joinToString(",")
+    }
+
+    private val localizerTolDeg = localizerConfig.yawHintTolDeg
+
+    private fun blendYaw(y: Double) {
+        val b = config.yawBlend
+        yawRad = atan2((1 - b) * sin(yawRad) + b * sin(y), (1 - b) * cos(yawRad) + b * cos(y))
     }
 
     private fun angle(a: Double) = atan2(sin(a), cos(a))
