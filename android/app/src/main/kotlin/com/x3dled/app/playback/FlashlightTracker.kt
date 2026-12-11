@@ -1,31 +1,52 @@
 package com.x3dled.app.playback
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.ImageFormat
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
-import android.hardware.camera2.CameraManager
-import android.hardware.camera2.CaptureRequest
-import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.flashlight.CameraModel
+import com.x3dled.core.flashlight.CpuPoseScorer
 import com.x3dled.core.flashlight.FlashlightPose
+import com.x3dled.core.flashlight.FlashlightRecording
+import com.x3dled.core.flashlight.HybridPoseScorer
+import com.x3dled.core.flashlight.PassiveTracker
+import com.x3dled.core.flashlight.PoseScorer
+import com.x3dled.core.flashlight.SentFrames
+import com.x3dled.core.flashlight.SpotFinder
+import com.x3dled.core.flashlight.Spots
 import com.x3dled.core.flashlight.TreeBlob
 import com.x3dled.core.flashlight.TreeBlobDetector
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.hypot
+
+/** What the phone tracker is doing, for the Flashlight page. */
+data class AimStatus(
+    val cameraOn: Boolean,
+    /** A fix in the last couple of seconds. */
+    val located: Boolean,
+    val message: String,
+    /** Horizontal distance from the trunk at the last fix. */
+    val distanceM: Double? = null,
+    val recording: Boolean = false,
+    val recordedFrames: Int = 0,
+    /** The last frame's localizer time and the scorer it used. */
+    val lastMs: Double = 0.0,
+    val scorer: String = ""
+)
 
 /** Supplies the flashlight animation with the phone's pose while it is playing. */
 interface AimSource {
@@ -35,43 +56,77 @@ interface AimSource {
 
     /** Pins the phone at [eye] with the sensor frame turned [yawRad] from the tree's (a lock). */
     fun calibrate(eye: DoubleArray, yawRad: Double) = Unit
+
+    /** Records camera frames, sent frames and the localizer's results while tracking (for testing). */
+    fun setRecording(on: Boolean) = Unit
+
+    /** Scores the localizer's big searches on the GPU (debug comparison). */
+    fun setUseGpu(on: Boolean) = Unit
+
+    fun setStatusListener(listener: ((AimStatus?) -> Unit)?) = Unit
 }
 
 /**
- * Tracks where the phone points: the rotation sensor gives its orientation and the back camera
- * finds the glowing tree in view to pin down where the phone stands (see [FlashlightPose]). The
- * result goes to [FlashlightAnimation.aim]. Without a camera permission or a rotation sensor it
- * degrades gracefully: orientation only, or (with no sensor) the animation's own demo sweep.
+ * Tracks where the phone is and where it points while the flashlight plays. The rotation sensor
+ * gives the orientation at sensor rate; the back camera watches the tree and [PassiveTracker]
+ * finds the phone's position and the sensor's heading from whatever LEDs are lit (no lock sweep):
+ * the flashlight lights the whole tree dimly, so as soon as the camera sees the tree it can place
+ * the phone. When the camera is not on the tree the last position holds and the orientation keeps
+ * tracking, so the beam simply points away from the tree. Before the first fix the old estimate
+ * applies ([FlashlightPose]: 2.2 m in front, refined by the lit tree's outline).
+ *
+ * Camera frames arrive on one thread and are localised on another; frames that arrive while the
+ * localizer is busy are dropped.
  */
 class FlashlightTracker(private val context: Context) : AimSource {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private var thread: HandlerThread? = null
-    private var handler: Handler? = null
+    private var worker: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private var camera: LumaCamera? = null
     private var pose: FlashlightPose? = null
-    private var camera: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
-    private var reader: ImageReader? = null
+    private val poseLock = Any()
     private var running = false
+    private var cloud: LedCloud? = null
 
     @Volatile private var blob: TreeBlob? = null
+    @Volatile private var blobAtMs = 0L
 
     /** The last lock's eye and yaw: applied whenever tracking (re)starts. */
     private var calibration: Pair<DoubleArray, Double>? = null
 
-    @Volatile private var blobAtMs = 0L
-
     private val rotation = DoubleArray(9)
     private val rotF = FloatArray(9)
+    @Volatile private var haveRotation = false
+
+    @Volatile private var busy = false
+    @Volatile private var wantRecording = false
+    @Volatile private var useGpu = false
+    @Volatile private var listener: ((AimStatus?) -> Unit)? = null
+
+    // Worker-thread state.
+    private var tracker: PassiveTracker? = null
+    private var gpu: PoseScorer? = null
+    private var gpuTried = false
+    private var cpu: PoseScorer? = null
+    private var writer: FlashlightRecording.Writer? = null
+    private var meta: FlashlightRecording.Meta? = null
+    private var expUs = START_EXPOSURE_US
+    private var lastExpChangeMs = 0L
+    private var lastStatusMs = 0L
+    private var lastLogMs = 0L
+    private var framesSinceLog = 0
+    private var fixesSinceLog = 0
 
     private val sensorListener =
         object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 SensorManager.getRotationMatrixFromVector(rotF, event.values)
-                for (i in 0 until 9) rotation[i] = rotF[i].toDouble()
-                val fresh =
-                    if (System.currentTimeMillis() - blobAtMs < BLOB_MAX_AGE_MS) blob else null
+                synchronized(rotation) { for (i in 0 until 9) rotation[i] = rotF[i].toDouble() }
+                haveRotation = true
+                val fresh = if (System.currentTimeMillis() - blobAtMs < BLOB_MAX_AGE_MS) blob else null
                 val p = pose ?: return
-                FlashlightAnimation.aim = p.update(rotation, fresh)
+                FlashlightAnimation.aim = synchronized(poseLock) { p.update(rotation, fresh) }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -85,34 +140,221 @@ class FlashlightTracker(private val context: Context) : AimSource {
             sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
                 ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: return
-        val height =
-            cloud.leds.filter { it.status != LedStatus.UNSEEN }.maxOfOrNull { it.z }
-                ?: return
+        val height = cloud.leds.filter { it.status != LedStatus.UNSEEN }.maxOfOrNull { it.z } ?: return
         running = true
+        this.cloud = cloud
         val t = HandlerThread("FlashlightTracker").apply { start() }
         thread = t
         val h = Handler(t.looper)
-        handler = h
-        val model = cameraModel()
+        val cam = LumaCamera(context, h)
+        val (w, hgt) = cam.pickSize(STREAM_WIDTH)
+        val model = cam.model(w, hgt)
         pose =
             FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90)).also { p ->
                 calibration?.let { (eye, yaw) -> p.calibrate(eye, yaw) }
             }
         sm.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME, h)
-        // A lock has fixed the phone's position: the camera is not needed to find the tree.
-        if (calibration == null &&
-            model != null &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            openCamera(h)
+        val permitted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (model == null || !permitted) {
+            publish(
+                AimStatus(
+                    cameraOn = false,
+                    located = false,
+                    message = if (!permitted) "Allow camera access so the phone can find the tree." else "The camera's field of view is unknown."
+                )
+            )
+            return
         }
+        val wk = HandlerThread("FlashlightLoc").apply { start() }
+        worker = wk
+        val wh = Handler(wk.looper)
+        workerHandler = wh
+        wh.post { setUpWorker(cloud, model, w, hgt) }
+        camera = cam
+        expUs = START_EXPOSURE_US
+        var bufIndex = 0
+        val bufs = arrayOf(ByteArray(0), ByteArray(0))
+        var floats = FloatArray(0)
+        cam.open(
+            w,
+            hgt,
+            LumaCamera.Exposure(expUs.toLong(), ISO),
+            minIntervalMs = 30,
+            onFrame = { f ->
+                if (busy || !haveRotation) return@open
+                busy = true
+                val sw = f.width / STEP
+                val sh = f.height / STEP
+                if (floats.size < sw * sh) floats = FloatArray(sw * sh)
+                SpotFinder.downsample(f.luma, f.width, f.height, f.rowStride, STEP, floats)
+                bufIndex = 1 - bufIndex
+                if (bufs[bufIndex].size != sw * sh) bufs[bufIndex] = ByteArray(sw * sh)
+                val img = bufs[bufIndex]
+                for (i in 0 until sw * sh) img[i] = (floats[i] + 0.5f).toInt().coerceAtMost(255).toByte()
+                val rot = synchronized(rotation) { rotation.copyOf() }
+                val timeNs = f.timeNs
+                val exposure = cam.exposure?.timeUs?.toInt() ?: 0
+                wh.post {
+                    try {
+                        process(img, sw, sh, timeNs, rot, exposure)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "localizer failed", e)
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onFail = { why ->
+                Log.w(TAG, "camera: $why; continuing on orientation only")
+                publish(AimStatus(cameraOn = false, located = false, message = "Camera problem: $why"))
+            }
+        )
+        publish(AimStatus(cameraOn = true, located = false, message = SEARCHING))
+    }
+
+    /** Worker thread: the tracker, its scorers and (if asked for) the recording. */
+    private fun setUpWorker(cloud: LedCloud, model: CameraModel, w: Int, h: Int) {
+        cpu = CpuPoseScorer(1)
+        tracker = PassiveTracker(cloud, model, w, h, STEP, scorerFor(useGpu))
+        meta =
+            FlashlightRecording.Meta(
+                w, h, STEP, model.tanHalfX, model.tanHalfY, model.sensorOrientation, cloud.treeId,
+                System.currentTimeMillis(), note = "flashlight"
+            )
+        if (wantRecording) openWriter()
+    }
+
+    private fun scorerFor(gpuWanted: Boolean): PoseScorer {
+        val c = cpu ?: CpuPoseScorer(1).also { cpu = it }
+        if (!gpuWanted) return c
+        if (!gpuTried) {
+            gpuTried = true
+            gpu = GlPoseScorer.create()?.let { HybridPoseScorer(it, CpuPoseScorer(1)) }
+        }
+        return gpu ?: c
+    }
+
+    private fun process(img: ByteArray, w: Int, h: Int, timeNs: Long, rot: DoubleArray, exposureUs: Int) {
+        val tr = tracker ?: return
+        val c = cloud ?: return
+        val wanted = scorerFor(useGpu)
+        if (tr.scorer !== wanted) tr.scorer = wanted
+        val step = tr.process(img, w, h, timeNs, rot) { from, to -> SentFrames.litMask(from, to, c.ledCount) }
+        val eye = tr.eye
+        if (step.accepted && eye != null) {
+            pose?.let { p -> synchronized(poseLock) { p.calibrate(eye, tr.yawRad) } }
+            fixesSinceLog++
+        }
+        if (eye == null) {
+            // Until the first fix, the tree's outline refines the guessed position.
+            val found = TreeBlobDetector.detect(img, w, h, w)
+            blob = found
+            if (found != null) blobAtMs = System.currentTimeMillis()
+        }
+        adjustExposure(tr.lastSpots, img)
+        writer?.let {
+            it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, ISO, rot, w, h, img.copyOf()))
+            it.addOutcome(timeNs, tr.csv(step, exposureUs))
+        }
+        framesSinceLog++
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLogMs > 2000) {
+            Log.i(TAG, "frames=$framesSinceLog fixes=$fixesSinceLog exp=${expUs}us scorer=${tr.scorer.name} last=${step.outcome}")
+            lastLogMs = now
+            framesSinceLog = 0
+            fixesSinceLog = 0
+        }
+        if (now - lastStatusMs > 250 || step.accepted != (lastStatus?.located ?: false)) {
+            lastStatusMs = now
+            val located = eye != null && (System.nanoTime() - tr.lastFixNs) < 2_000_000_000L
+            publish(
+                AimStatus(
+                    cameraOn = true,
+                    located = located,
+                    message =
+                    when {
+                        located -> "Found you: %.1f m from the tree.".format(hypot(eye!![0], eye[1]))
+                        eye != null -> "Tree out of view: holding the last position."
+                        else -> SEARCHING
+                    },
+                    distanceM = eye?.let { hypot(it[0], it[1]) },
+                    recording = writer != null,
+                    recordedFrames = writer?.framesWritten ?: 0,
+                    lastMs = step.outcome.ms,
+                    scorer = tr.scorer.name
+                )
+            )
+        }
+    }
+
+    /** Keeps the LEDs bright but unsaturated: the median strong spot between [LOW] and [HIGH]. */
+    private fun adjustExposure(spots: Spots, img: ByteArray) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExpChangeMs < 400) return
+        var factor = 1.0
+        if (spots.count >= 15) {
+            val k = minOf(spots.count, 60)
+            val peaks = spots.peak.copyOf(k).also { it.sort() }
+            val p = peaks[k / 2]
+            if (p > HIGH) factor = 0.7 else if (p < LOW) factor = 1.4
+        } else {
+            var max = 0
+            for (b in img) max = maxOf(max, b.toInt() and 0xFF)
+            if (max < 120) factor = 1.4
+        }
+        if (factor == 1.0) return
+        val next = (expUs * factor).toInt().coerceIn(MIN_EXPOSURE_US, MAX_EXPOSURE_US)
+        if (next == expUs) return
+        expUs = next
+        lastExpChangeMs = now
+        camera?.setExposure(LumaCamera.Exposure(next.toLong(), ISO))
+    }
+
+    private fun openWriter() {
+        val m = meta ?: return
+        val c = cloud ?: return
+        if (writer != null) return
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val dir = File(File(context.filesDir, "flashlight"), "rec_$stamp")
+        val wr = FlashlightRecording.Writer(dir, m.copy(startedAtEpochMs = System.currentTimeMillis()), c)
+        writer = wr
+        SentFrames.listener = { t, rgb -> wr.addSent(t, rgb) }
+        Log.i(TAG, "recording to $dir")
+    }
+
+    private fun closeWriter() {
+        val wr = writer ?: return
+        SentFrames.listener = null
+        writer = null
+        wr.close()
+        Log.i(TAG, "recording closed: ${wr.framesWritten} frames (${wr.framesDropped} dropped) in ${wr.dir}")
+    }
+
+    override fun setRecording(on: Boolean) {
+        wantRecording = on
+        workerHandler?.post { if (on) openWriter() else closeWriter() }
+    }
+
+    override fun setUseGpu(on: Boolean) {
+        useGpu = on
+    }
+
+    override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) {
+        this.listener = listener
+    }
+
+    private var lastStatus: AimStatus? = null
+
+    private fun publish(s: AimStatus?) {
+        lastStatus = s
+        listener?.invoke(s)
     }
 
     @Synchronized
     override fun calibrate(eye: DoubleArray, yawRad: Double) {
         calibration = eye to yawRad
-        pose?.calibrate(eye, yawRad)
+        pose?.let { p -> synchronized(poseLock) { p.calibrate(eye, yawRad) } }
     }
 
     @Synchronized
@@ -120,132 +362,41 @@ class FlashlightTracker(private val context: Context) : AimSource {
         if (!running) return
         running = false
         sensorManager?.unregisterListener(sensorListener)
-        runCatching { session?.close() }
-        runCatching { camera?.close() }
-        runCatching { reader?.close() }
-        session = null
+        camera?.close()
         camera = null
-        reader = null
         thread?.quitSafely()
         thread = null
-        handler = null
+        workerHandler?.post {
+            closeWriter()
+            runCatching { gpu?.close() }
+            runCatching { cpu?.close() }
+            gpu = null
+            gpuTried = false
+            cpu = null
+            tracker = null
+        }
+        worker?.quitSafely()
+        worker = null
+        workerHandler = null
         pose = null
         blob = null
+        busy = false
+        haveRotation = false
         FlashlightAnimation.aim = null
-    }
-
-    private fun cameraManager() = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-
-    private fun backCameraId(cm: CameraManager): String? =
-        cm.cameraIdList.firstOrNull {
-            cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
-                CameraCharacteristics.LENS_FACING_BACK
-        }
-
-    /** Field of view of the 640x480 stream, from the sensor size and focal length. */
-    private fun cameraModel(): CameraModel? =
-        runCatching {
-            val cm = cameraManager() ?: return null
-            val id = backCameraId(cm) ?: return null
-            val ch = cm.getCameraCharacteristics(id)
-            val size = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return null
-            val focal =
-                ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
-                    ?: return null
-            val orientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-            var sw = size.width.toDouble()
-            var sh = size.height.toDouble()
-            val outAspect = STREAM_W.toDouble() / STREAM_H
-            if (sw / sh > outAspect) sw = sh * outAspect else sh = sw / outAspect
-            CameraModel(sw / 2 / focal, sh / 2 / focal, orientation)
-        }.getOrNull()
-
-    @SuppressLint("MissingPermission")
-    private fun openCamera(h: Handler) {
-        val cm = cameraManager() ?: return
-        val id = backCameraId(cm) ?: return
-        val r = ImageReader.newInstance(STREAM_W, STREAM_H, ImageFormat.YUV_420_888, 2)
-        reader = r
-        var lastMs = 0L
-        r.setOnImageAvailableListener(
-            { rd ->
-                val image = rd.acquireLatestImage() ?: return@setOnImageAvailableListener
-                try {
-                    val now = System.currentTimeMillis()
-                    if (now - lastMs < FRAME_INTERVAL_MS) return@setOnImageAvailableListener
-                    lastMs = now
-                    val plane = image.planes[0]
-                    val buf = plane.buffer
-                    val bytes = ByteArray(buf.remaining())
-                    buf.get(bytes)
-                    val found =
-                        TreeBlobDetector.detect(bytes, image.width, image.height, plane.rowStride)
-                    blob = found
-                    if (found != null) blobAtMs = now
-                } finally {
-                    image.close()
-                }
-            },
-            h
-        )
-        runCatching {
-            cm.openCamera(
-                id,
-                object : CameraDevice.StateCallback() {
-                    override fun onOpened(device: CameraDevice) {
-                        camera = device
-                        startSession(device, r, h)
-                    }
-
-                    override fun onDisconnected(device: CameraDevice) {
-                        device.close()
-                        camera = null
-                    }
-
-                    override fun onError(device: CameraDevice, error: Int) {
-                        Log.w(TAG, "camera error $error; continuing on orientation only")
-                        device.close()
-                        camera = null
-                    }
-                },
-                h
-            )
-        }.onFailure { Log.w(TAG, "openCamera failed: ${it.message}") }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun startSession(device: CameraDevice, r: ImageReader, h: Handler) {
-        runCatching {
-            device.createCaptureSession(
-                listOf(r.surface),
-                object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(s: CameraCaptureSession) {
-                        session = s
-                        val req =
-                            device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(r.surface)
-                                set(
-                                    CaptureRequest.CONTROL_AF_MODE,
-                                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                                )
-                            }
-                        runCatching { s.setRepeatingRequest(req.build(), null, h) }
-                    }
-
-                    override fun onConfigureFailed(s: CameraCaptureSession) {
-                        Log.w(TAG, "camera session configure failed")
-                    }
-                },
-                h
-            )
-        }.onFailure { Log.w(TAG, "createCaptureSession failed: ${it.message}") }
+        publish(null)
     }
 
     private companion object {
         const val TAG = "FlashlightTracker"
-        const val STREAM_W = 640
-        const val STREAM_H = 480
-        const val FRAME_INTERVAL_MS = 100L
+        const val STREAM_WIDTH = 1280
+        const val STEP = 2
+        const val ISO = 800
+        const val START_EXPOSURE_US = 6000
+        const val MIN_EXPOSURE_US = 500
+        const val MAX_EXPOSURE_US = 30000
+        const val LOW = 70f
+        const val HIGH = 230f
         const val BLOB_MAX_AGE_MS = 600L
+        const val SEARCHING = "Point the phone at the tree to find where you are."
     }
 }

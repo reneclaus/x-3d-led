@@ -607,3 +607,50 @@ Not yet tried on a phone; everything below is from synthetic scenes in unit test
 - The tracker stops the flashlight's camera before a lock (one client at a time) and restarts it after.
 - To check on a phone: Play > Projected GIF > Lock view, watch the sweep, then see whether the picture reads from where you stand (`adb logcat -s LockTracker` prints frames and the result: spots, matched, RMS, delay). Likely trouble: exposure (spots saturated or lost in a bright room), the 30 fps frame rate vs the 1.5 s passes, a delay beyond the ±0.35 s the pairs can resolve.
 - Not done: the flashlight does not yet track the phone's position while moving; the lock is not saved across app restarts.
+
+### 6.34 Passive Localization: The Flashlight Finds the Phone From Whatever the Tree Shows (2026-12-11)
+
+The lock sweep (6.33) is slow and breaks the mood. The flashlight now finds the phone from ordinary camera frames while it plays. The app knows which LEDs it lit, but not which spot in the image is which LED. Not yet tried on a phone: the results below come from synthetic frames of the real Dec 10 map (600 LEDs).
+
+- **Why it works** (feasibility sim first, then the Kotlin tests): the rotation sensor fixes the camera's tilt and roll. What is left is the phone's position and the sensor's heading offset from the tree. The LEDs sit at random on the tree, so a wrong pose almost never lines up by accident.
+  - At the true pose about 90% of spots fall on a lit LED; the best wrong pose gets 0–25%.
+  - Real-world frames will be harder than these. Expect unmodelled occlusion, reflections and map error.
+- **`PassiveLocalizer`** (core) has three stages:
+  1. **Search**: one hypothesis per 1° of azimuth × 5 distances. The distance comes from the spots' elevation spread, the height from their median elevation, and the heading from their median bearing, all seen through the sensor's tilt. That is 1,800 hypotheses, each scored as the number of spots with a lit LED within 8 px.
+  2. **Polish**: the best 16, at most one per 4° of azimuth, each get a 525-point grid over azimuth, distance, height and heading. This runs twice, at 5 px and then 3.5 px gates.
+  3. **Refine**: the best 4 go through nearest-neighbour matching plus Gauss-Newton, with gates of 8, 5, 4 and 4 px.
+  - **Acceptance**: at least 12 inliers within 4 px, at least half of the spots inside the solved tree's outline, RMS ≤ 3 px, and a pose more than 0.6 m away scoring at most 80% as well.
+  - **Tracking**: given the last fix, it polishes around the old position and heading under the sensor's new orientation, then refines. The full search runs only if that fails.
+  - Without the polish stage, refining straight from the coarse hypotheses failed with every LED lit. The spots are so dense that matching from tens of pixels off locks onto the wrong neighbours.
+- **Synthetic results**: tests plus a stress run of 25 views per density at 2.2–4 m. Spots had far-side occlusion, merges within 5 px, 1.5 px noise and 5% stray lights. Position error is mostly under 3 cm (worst about 5 cm); heading within 3°.
+  - All LEDs lit: 25/25.
+  - 30% lit: 25/25.
+  - 5% lit (about 20 spots): 17/25. The rest were rejected; none was confidently wrong.
+  - No tree, only random lights: rejected.
+  - A rendered frame through `SpotFinder` was located within 1 cm.
+- **`PassiveTracker`** (core) is the per-frame loop, shared by the phone and replays. It runs `SpotFinder` on the 2×-downsampled frame and takes the lit set from `SentFrames` over the last 0.03–0.5 s.
+  - Fixes are smoothed (blend 0.5).
+  - A fix more than 0.5 m from the current position needs a second, agreeing fix.
+  - The playback loop records every rendered frame into `SentFrames`.
+- **`FlashlightTracker`** (app) needs no button. While the flashlight plays, the camera runs at 1280×960, ISO 800, with auto-exposure off.
+  - Exposure starts at 6 ms and adapts (0.5–30 ms) so the median strong spot sits between 70 and 230.
+  - Each fix calls `FlashlightPose.calibrate(eye, yaw)`. The sensor keeps the beam direction updated at sensor rate.
+  - Off the tree, the last position holds and the beam simply points away.
+  - The Flashlight page shows the tracker's status. The "Calibrate position" sweep button is gone from the flashlight; the projected GIF still uses the sweep.
+- **Recording** (debug builds, the Record chip on the Flashlight page) writes to `files/flashlight/rec_<stamp>/`:
+  - `meta.json` and `tree.json`;
+  - `frames.bin.gz`: the downsampled brightness image, exposure and rotation per processed frame;
+  - `sent.bin.gz`: every frame sent to the tree;
+  - `outcomes.csv`: the phone's result per frame.
+  - Pull a recording with `adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight rec_<stamp> | tar xf -`.
+  - Replay it with `./gradlew :core:runFlashlightReplay --args="rec_<stamp> [--out outcomes.csv]"`.
+- **GPU**: `PoseScorer` is the search's inner loop: project the lit LEDs, look each one up in a spot-label map, and count distinct spots with a bit set per pose.
+  - `GlPoseScorer` runs it as a GLES 3.1 compute shader, one work group per pose; `HybridPoseScorer` sends batches of 4,000 poses or more to the GPU and smaller ones to the CPU.
+  - Measured on the Pixel 8a through `app_process` (`PoseScorerBench`, debug builds), scoring 18,600 poses takes about 10 ms on the GPU against about 73 ms on one CPU thread.
+  - A whole search costs about the same either way: about 112 ms on the CPU, 106–146 ms hybrid and about 140 ms on the GPU alone. The other CPU work runs slower in the GPU runs, probably because the CPU clocks down while the thread waits on the GPU. Several CPU threads were slower still, though that may be peculiar to `app_process`.
+  - On a desktop JVM the same search takes about 35 ms; tracking from a fix takes about 7 ms on the phone.
+  - So the app defaults to one CPU thread. A debug-only "GPU" chip switches to the hybrid scorer, to compare on the phone in the real app (the debug line under the chips shows the time per frame and the scorer).
+  - The GPU's spare capacity would pay off with a wider search: a finer grid or more candidates for sparse animations.
+- **To check on a phone**: Play > Flashlight, point the phone at the tree, and see whether the status says "Found you". Turn on Record for a take to replay offline. `adb logcat -s FlashlightTracker` prints frames, fixes, exposure and the last outcome every 2 s.
+  - Likely trouble: exposure (the dim glow is 12% of a cool blue, so it may be too faint next to the bright beam), the beam's bright LEDs blooming, reflections, and spots off the tree inflating the inside-the-outline count.
+- **Not done**: the projected GIF and other animations still use the lock sweep. They can use the same tracker once the flashlight has been checked on the real tree.

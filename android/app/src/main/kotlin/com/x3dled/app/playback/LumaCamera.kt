@@ -41,6 +41,10 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
     private var reader: ImageReader? = null
     private var buffer = ByteArray(0)
 
+    /** The exposure the repeating request asks for (null: the camera's own). */
+    @Volatile var exposure: Exposure? = null
+        private set
+
     /** What the camera sees, for the [width] x [height] stream. */
     fun model(width: Int, height: Int): CameraModel? =
         runCatching {
@@ -91,6 +95,7 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
                 CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         val r = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3)
         reader = r
+        this.exposure = exposure
         var lastMs = 0L
         r.setOnImageAvailableListener(
             { rd ->
@@ -125,7 +130,7 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
                         camera = device
-                        startSession(device, r, exposure, onFail)
+                        startSession(device, r, onFail)
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
@@ -149,7 +154,6 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
     private fun startSession(
         device: CameraDevice,
         r: ImageReader,
-        exposure: Exposure?,
         onFail: (String) -> Unit
     ) {
         runCatching {
@@ -158,24 +162,7 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
                         session = s
-                        val req =
-                            device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(r.surface)
-                                set(
-                                    CaptureRequest.CONTROL_AF_MODE,
-                                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                                )
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
-                                if (exposure != null) {
-                                    set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeUs * 1000L)
-                                    set(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
-                                    set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT)
-                                    set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
-                                    set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
-                                }
-                            }
-                        runCatching { s.setRepeatingRequest(req.build(), null, handler) }
+                        runCatching { repeat(s, device, r) }
                             .onFailure { onFail("capture request: ${it.message}") }
                     }
 
@@ -186,6 +173,34 @@ class LumaCamera(private val context: Context, private val handler: Handler) {
                 handler
             )
         }.onFailure { onFail("createCaptureSession: ${it.message}") }
+    }
+
+    private fun repeat(s: CameraCaptureSession, device: CameraDevice, r: ImageReader) {
+        val e = exposure
+        val req =
+            device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(r.surface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
+                if (e != null) {
+                    set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, e.timeUs * 1000L)
+                    set(CaptureRequest.SENSOR_SENSITIVITY, e.iso)
+                    set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT)
+                    set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+                    set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+                }
+            }
+        s.setRepeatingRequest(req.build(), null, handler)
+    }
+
+    /** Changes the fixed exposure of a running stream. */
+    fun setExposure(e: Exposure) {
+        exposure = e
+        val s = session ?: return
+        val d = camera ?: return
+        val r = reader ?: return
+        runCatching { repeat(s, d, r) }.onFailure { Log.w(TAG, "setExposure: ${it.message}") }
     }
 
     fun close() {

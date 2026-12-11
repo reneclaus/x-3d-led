@@ -11,6 +11,7 @@ import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
+import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.model.RgbBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,13 @@ data class PlaybackState(
     /** The projection animation is looking for the phone (the lock sweep is playing). */
     val isLocking: Boolean = false,
     /** What the last lock attempt said, for the user; null before any. */
-    val lockMessage: String? = null
+    val lockMessage: String? = null,
+    /** The flashlight's phone tracker, while it runs. */
+    val aimStatus: AimStatus? = null,
+    /** Record the flashlight tracker's camera frames (for testing). */
+    val flashlightRecording: Boolean = false,
+    /** Score the flashlight localizer's searches on the GPU (debug). */
+    val flashlightGpu: Boolean = false
 )
 
 /**
@@ -67,7 +74,19 @@ class PlaybackController(
     private var simTimeSec: Double = 0.0
 
     init {
+        aimSource.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
         renderSingleFrame()
+    }
+
+    /** Starts or stops recording what the flashlight tracker sees (written while it runs). */
+    fun setFlashlightRecording(on: Boolean) {
+        _state.update { it.copy(flashlightRecording = on) }
+        aimSource.setRecording(on)
+    }
+
+    fun setFlashlightGpu(on: Boolean) {
+        _state.update { it.copy(flashlightGpu = on) }
+        aimSource.setUseGpu(on)
     }
 
     fun selectAnimation(animationId: String) {
@@ -246,6 +265,8 @@ class PlaybackController(
                     val curState = _state.value
                     val anim = AnimationRegistry.byId(curState.selectedAnimationId)
                     anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
+                    // What the tree is told to show, and when: the phone tracker matches camera frames to it.
+                    SentFrames.record(System.nanoTime(), rgbBuffer.bytes)
 
                     val liveClient = wledRepository.currentClient()
                     val liveConn =

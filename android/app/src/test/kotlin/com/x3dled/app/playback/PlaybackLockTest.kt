@@ -50,6 +50,17 @@ class PlaybackLockTest {
         override fun calibrate(eye: DoubleArray, yawRad: Double) {
             calibration = eye to yawRad
         }
+
+        var recordingOn = false
+        var listener: ((AimStatus?) -> Unit)? = null
+
+        override fun setRecording(on: Boolean) {
+            recordingOn = on
+        }
+
+        override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) {
+            this.listener = listener
+        }
     }
 
     private val lock = FakeLock()
@@ -116,6 +127,26 @@ class PlaybackLockTest {
         assertTrue(aim.running)
         assertEquals(1.25, aim.calibration!!.second, 0.0)
         assertEquals(-2.5, aim.calibration!!.first[1], 0.0)
+        c.stop()
+    }
+
+    @Test
+    fun theFlashlightTracksByItselfAndReportsWhatItSees() {
+        val c = controller()
+        c.selectAnimation(FlashlightAnimation.id)
+        assertFalse(aim.running)
+        c.play()
+        // No lock needed: playing the flashlight starts the camera tracker.
+        assertTrue(aim.running)
+        aim.listener!!(AimStatus(cameraOn = true, located = true, message = "Found you", distanceM = 2.4))
+        assertEquals("Found you", c.state.value.aimStatus!!.message)
+        c.setFlashlightRecording(true)
+        assertTrue(aim.recordingOn)
+        assertTrue(c.state.value.flashlightRecording)
+        c.setFlashlightRecording(false)
+        assertFalse(aim.recordingOn)
+        c.selectAnimation("snake")
+        assertFalse(aim.running)
         c.stop()
     }
 

@@ -68,6 +68,33 @@ class CameraGeometry(val camera: CameraModel) {
         return true
     }
 
+    /**
+     * The camera's axes in the sensor's world frame: a row-major 3x3 whose columns are the world
+     * directions of the buffer's x (right), y (down) and the viewing direction, so a buffer point
+     * (ax, ay) looks along `M (ax, ay, 1)`. Its transpose is the world-to-camera rotation.
+     */
+    fun axes(rot: DoubleArray): DoubleArray {
+        val out = DoubleArray(9)
+        for (col in 0 until 3) {
+            val ax = if (col == 0) 1.0 else 0.0
+            val ay = if (col == 1) 1.0 else 0.0
+            val (right, down) =
+                when (orientation()) {
+                    90 -> -ay to ax
+                    180 -> -ax to -ay
+                    270 -> ay to -ax
+                    else -> ax to ay
+                }
+            val dx = right
+            val dy = -down
+            val dz = if (col == 2) -1.0 else 0.0
+            out[col] = rot[0] * dx + rot[1] * dy + rot[2] * dz
+            out[3 + col] = rot[3] * dx + rot[4] * dy + rot[5] * dz
+            out[6 + col] = rot[6] * dx + rot[7] * dy + rot[8] * dz
+        }
+        return out
+    }
+
     /** Buffer position as a fraction of the image (-0.5..0.5) to tangent-plane units. */
     fun ax(nx: Double) = 2.0 * nx * camera.tanHalfX
 

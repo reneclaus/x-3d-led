@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.x3dled.app.BuildConfig
 import com.x3dled.core.anim.ProjectionAnimation
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -211,7 +212,7 @@ private fun AnimationPanel(
         }
         AnimationTitle(animation) {
             if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
-            if (live && animation.id == FlashlightAnimation.id) FlashlightCalibration(viewModel)
+            if (live && animation.id == FlashlightAnimation.id) FlashlightControls(viewModel)
         }
     }
 }
@@ -459,22 +460,55 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
 }
 
 /**
- * Calibrate: sit where you will use the flashlight and point the phone at the tree. The sweep
- * tells the app exactly where you are, so the beam leaves from the phone, not from a guess.
+ * The flashlight finds the phone by itself while it plays: the camera watches the dimly lit tree.
+ * This shows what the tracker is doing; debug builds can record what it sees, to replay offline,
+ * and score its search on the GPU.
  */
 @Composable
-private fun FlashlightCalibration(viewModel: PlayViewModel) {
+private fun FlashlightControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
-    OutlinedButton(onClick = viewModel::lockView, enabled = !state.playback.isLocking) {
-        Text(if (state.playback.isLocking) "Calibrating..." else "Calibrate position")
-    }
-    state.playback.lockMessage?.let {
+    val pb = state.playback
+    val status = pb.aimStatus
+    val text =
+        when {
+            !pb.isPlaying -> "Press play, then point the phone at the tree."
+            status != null -> status.message
+            else -> null
+        }
+    if (text != null) {
         Text(
-            text = it,
+            text = text,
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.8f),
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("flashlight_status")
         )
+    }
+    if (BuildConfig.DEBUG) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = pb.flashlightRecording,
+                onClick = { viewModel.setFlashlightRecording(!pb.flashlightRecording) },
+                label = {
+                    Text(
+                        if (status?.recording == true) "Recording (${status.recordedFrames})" else "Record"
+                    )
+                },
+                modifier = Modifier.testTag("flashlight_record")
+            )
+            FilterChip(
+                selected = pb.flashlightGpu,
+                onClick = { viewModel.setFlashlightGpu(!pb.flashlightGpu) },
+                label = { Text("GPU") }
+            )
+        }
+        if (status != null && status.cameraOn) {
+            Text(
+                text = "%.0f ms · %s".format(status.lastMs, status.scorer),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.5f)
+            )
+        }
     }
 }
 

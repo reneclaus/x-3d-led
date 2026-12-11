@@ -144,6 +144,10 @@ class PlayViewModel(
         playbackController.startLock()
     }
 
+    fun setFlashlightRecording(on: Boolean) = playbackController.setFlashlightRecording(on)
+
+    fun setFlashlightGpu(on: Boolean) = playbackController.setFlashlightGpu(on)
+
     /** Uses the GIF in [bytes] for the projection animation; false if it cannot be read. */
     fun setGif(bytes: ByteArray): Boolean {
         val gif = GifDecoder.decode(bytes)?.downscaled(GIF_MAX_SIDE) ?: return false

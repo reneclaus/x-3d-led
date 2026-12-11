@@ -161,14 +161,21 @@ object Pnp {
     fun refine(p0: CamPose, obj: Array<DoubleArray>, img: DoubleArray, use: IntArray, huber: Double): CamPose {
         var r = p0.r.copyOf()
         val t = p0.t.copyOf()
+        val h = DoubleArray(36)
+        val g = DoubleArray(6)
+        val j0 = DoubleArray(6)
+        val j1 = DoubleArray(6)
         repeat(15) {
-            val h = DoubleArray(36)
-            val g = DoubleArray(6)
+            h.fill(0.0)
+            g.fill(0.0)
             for (i in use) {
-                val rx = CsMath.mulVec3(r, obj[i])
-                val y0 = rx[0] + t[0]
-                val y1 = rx[1] + t[1]
-                val y2 = rx[2] + t[2]
+                val o = obj[i]
+                val rx0 = r[0] * o[0] + r[1] * o[1] + r[2] * o[2]
+                val rx1 = r[3] * o[0] + r[4] * o[1] + r[5] * o[2]
+                val rx2 = r[6] * o[0] + r[7] * o[1] + r[8] * o[2]
+                val y0 = rx0 + t[0]
+                val y1 = rx1 + t[1]
+                val y2 = rx2 + t[2]
                 if (y2 <= 1e-9) continue
                 val iz = 1.0 / y2
                 val ex = y0 * iz - img[2 * i]
@@ -176,26 +183,25 @@ object Pnp {
                 val en = sqrt(ex * ex + ey * ey)
                 val w = if (en <= huber) 1.0 else huber / en
                 // dy/d(delta) = -[rx]x, dy/dt = I; de/dy = [1/z 0 -y0/z^2; 0 1/z -y1/z^2].
-                val dy = arrayOf(
-                    doubleArrayOf(0.0, rx[2], -rx[1], 1.0, 0.0, 0.0),
-                    doubleArrayOf(-rx[2], 0.0, rx[0], 0.0, 1.0, 0.0),
-                    doubleArrayOf(rx[1], -rx[0], 0.0, 0.0, 0.0, 1.0)
-                )
-                val j = Array(2) { DoubleArray(6) }
-                for (k in 0 until 6) {
-                    j[0][k] = iz * dy[0][k] - y0 * iz * iz * dy[2][k]
-                    j[1][k] = iz * dy[1][k] - y1 * iz * iz * dy[2][k]
-                }
-                for (a in 0 until 6) {
-                    g[a] += w * (j[0][a] * ex + j[1][a] * ey)
-                    for (b in 0 until 6) h[a * 6 + b] += w * (j[0][a] * j[0][b] + j[1][a] * j[1][b])
+                val a = y0 * iz * iz
+                val b = y1 * iz * iz
+                // Rows of dy/d(params): dy0 = (0, rx2, -rx1, 1, 0, 0), dy1 = (-rx2, 0, rx0, 0, 1, 0),
+                // dy2 = (rx1, -rx0, 0, 0, 0, 1).
+                j0[0] = -a * rx1; j0[1] = iz * rx2 + a * rx0; j0[2] = -iz * rx1
+                j0[3] = iz; j0[4] = 0.0; j0[5] = -a
+                j1[0] = -iz * rx2 - b * rx1; j1[1] = b * rx0; j1[2] = iz * rx0
+                j1[3] = 0.0; j1[4] = iz; j1[5] = -b
+                for (p in 0 until 6) {
+                    g[p] += w * (j0[p] * ex + j1[p] * ey)
+                    for (q in p until 6) h[p * 6 + q] += w * (j0[p] * j0[q] + j1[p] * j1[q])
                 }
             }
+            for (p in 0 until 6) for (q in 0 until p) h[p * 6 + q] = h[q * 6 + p]
             for (k in 0 until 6) h[k * 6 + k] *= 1.0 + 1e-6
             if (!CsMath.choleskySolve(h, g, 6)) return CamPose(r, t)
             r = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(-g[0], -g[1], -g[2])), r)
             for (k in 0 until 3) t[k] -= g[3 + k]
-            if (g.all { abs(it) < 1e-10 }) return CamPose(r, t)
+            if (g.all { abs(it) < 1e-9 }) return CamPose(r, t)
         }
         return CamPose(r, t)
     }
