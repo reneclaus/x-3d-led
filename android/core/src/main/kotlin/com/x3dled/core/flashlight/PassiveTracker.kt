@@ -37,8 +37,8 @@ class PassiveTracker(
         val jumpM: Double = 0.5,
         val agreeM: Double = 0.3,
         /** Weight of a new fix in the smoothed position, and in the smoothed heading. */
-        val blend: Double = 0.5,
-        val yawBlend: Double = 0.25,
+        val blend: Double = 0.7,
+        val yawBlend: Double = 0.5,
         /**
          * The rotation sensor's heading drifts only slowly, so once found it narrows later searches
          * ([PassiveLocalizer.locate]'s yawHint); every this many failed searches one runs without it,
@@ -52,13 +52,16 @@ class PassiveTracker(
          * off by a few degrees): each fix moves the correction this far towards its own, the
          * correction fades with this time constant after the last fix, and it is capped.
          */
-        val tiltBlend: Double = 0.5,
+        val tiltBlend: Double = 0.7,
         val tiltFadeSec: Double = 3.0,
         val maxTiltDeg: Double = 8.0,
         /** When a frame finds nothing, it is tried again with the sensor's pitch this far off. */
         val pitchTriesDeg: DoubleArray = doubleArrayOf(3.0, -3.0),
-        /** More tries find more wrong poses by chance: a retry's fix must explain this share of the spots in the tree. */
-        val retryInlierShare: Double = 0.25,
+        /**
+         * More tries find more wrong poses by chance: a fix from a retry, or from the search near
+         * the last fix, must explain this share of the spots in the tree.
+         */
+        val retryInlierShare: Double = 0.3,
         /** An LED at least this bright (any channel) counts as lit. */
         val litLevel: Int = 6,
         /** LEDs at least this share of the brightest are "bright" (when at least [minBright]). */
@@ -149,7 +152,8 @@ class PassiveTracker(
         // last fix (cheap), one pitch per frame in turn for the full search.
         val pitches = doubleArrayOf(0.0) + config.pitchTriesDeg
         fun tiltFor(k: Int) = if (k == 0) tilt else withPitch(rot, tilt, pitches[k])
-        fun ok(o: PassiveLocalizer.Outcome, k: Int) = o.fix != null && (k == 0 || o.inliers >= config.retryInlierShare * o.inTree)
+        fun ok(o: PassiveLocalizer.Outcome, k: Int) =
+            o.fix != null && (k == 0 && o.reason != "near" || o.inliers >= config.retryInlierShare * o.inTree)
         var out: PassiveLocalizer.Outcome? = null
         if (near != null) {
             for (k in pitches.indices) {
@@ -240,6 +244,7 @@ class PassiveTracker(
     }
 
     private fun angle(a: Double) = atan2(sin(a), cos(a))
+
 
     /** [tilt] plus a pitch of [deg] about the horizontal axis across the camera's view. */
     private fun withPitch(rot: DoubleArray, tilt: DoubleArray?, deg: Double): DoubleArray {

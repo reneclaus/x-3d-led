@@ -768,3 +768,28 @@ The third phone test (two takes, CPU and GPU scorer) found the viewer's position
 - **The projected GIF faces the view's camera on the phone.** `ProjectionAnimation.renderPreview` projects the picture for the diorama's fixed camera (`TreeDiorama.cameraEye`: 7 m out at the diorama's bearing, looking 0.3 rad down at the tree's middle), so the screen shows the picture the right way round. The tree still shows it for the locked viewer, so the two differ, as intended.
 - **Per-animation defaults.** `LedAnimation.defaults` gives the settings an animation starts with. Volumetric Plasma now starts at speed 2.0 and scale 0.7, as tuned on the phone (2026-12-11).
 - **GIF picker in the parameters.** The projection's first parameter (`ParamKind.GIF`) shows the built-in Santa, up to 8 recently picked GIFs (newest first) and a + that opens the phone's file picker. `GifLibrary` keeps them in `files/gifs` (`<sha1>.gif` and `index.json` with the order and the choice), so the choice survives restarts; picking one again moves it to the front. The "Choose GIF" button on the page is gone; Lock view stays there.
+
+### 6.38 Passive Localization: Beam Drift After Pointing, and Losing the Tree Close Up (2026-12-12)
+
+The fourth phone test (narrow beam) found the tree quickly with no visible glow boost. Two problems remained. After the phone was pointed somewhere, the beam would shift, then drift to a new place over the next second or two. And close to the tree, especially while walking, tracking was lost and did not come back until the viewer stepped back.
+
+- **Measuring the drift**: the recording holds the LED colours sent, so the beam's real position can be compared with where each frame's own fix says the camera points (`tools/beamcheck2.py`, scratch).
+  - While the phone was held still after a move, the beam was 6–14° off, mostly vertically, and crept back over 0.8–1.4 s. The rotation sensor itself was within about 1° of the camera then.
+  - So the error came from the correction:
+    - weak fixes right after re-finding the tree put the eye 10–35 cm too low;
+    - the tracker blended new fixes in slowly (half the position, a quarter of the heading, per fix);
+    - `FlashlightPose` then eased that in over another 0.25 s.
+  - The replay now scores this too. It compares the beam the state before each fix would give with that fix's camera axis (overall, and while the phone turns slower than 5°/s), and reports how far each update moves the beam.
+  - Tried: more smoothing, and turn-rate-gated blending. Both made the error worse. The state lagging behind real changes costs more than the fixes' noise. Less smoothing is better.
+- **Changes**:
+  - The tracker blends 0.7 of each fix's position (was 0.5), 0.5 of its heading (was 0.25) and 0.7 of its tilt (was 0.5).
+  - `FlashlightPose` eases fixes in over 0.1 s (was 0.25).
+  - A fix from the search near the last fix, like one from a pitch retry, must explain 30% of the spots in the tree outline. Weak near-search fixes caused the low-eye starts, and two wrong fixes in replays.
+  - On the latest take this cuts the still-phone beam error from p90 2.6° to 1.8°, and overall from 4.2° to 3.3°.
+- **Close up**:
+  - The search did not consider eye positions closer than 0.7 m to the trunk axis, and rejected fixes closer than 0.8 m. Both are now 0.4 m and 0.35 m. Some close-up frames now get fixes.
+  - The rest showed only 60–100 faint glow spots: the beam pointed elsewhere (at the stale pose), and the exposure controller held ISO 1176 for 8 s.
+  - After a second without a fix, the exposure now aims for a brighter typical spot (120 instead of 70) and adjusts every 250 ms.
+  - The glow boost comes back after 2.5 s without a fix, but only to half strength, and goes within half a second of the next fix. By then the beam points at the wrong place anyway; before the first fix it still rises to full.
+- **Results**: no wrong fixes on any of the six takes. The fix counts are 65 (take 3), 133 (take 2), 82, 99 and 183 (latest take, was 182).
+- **Tools**: `PL_CFG=blend=…,yawBlend=…,tiltBlend=…,tiltFadeSec=…` overrides tracker settings in replays. `PL_BEAMLOG=1` prints the beam error per frame.

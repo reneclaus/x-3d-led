@@ -198,7 +198,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
         val model = cam.model(w, hgt)
         // A fresh start: the rotation sensor's heading starts from a new, arbitrary reference, so
         // no earlier position or heading carries over.
-        pose = FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90))
+        pose = FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90)).apply { easeSec = EASE_SEC }
         FlashlightAnimation.aim = null
         FlashlightAnimation.searching = true
         FlashlightAnimation.findBoost = 0f
@@ -307,7 +307,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
             pose?.let { p -> synchronized(poseLock) { p.setTilt(t) } }
         }
         FlashlightAnimation.findBoost = boost.update(timeNs, step.accepted).toFloat()
-        adjustExposure(tr.lastSpots, img)
+        adjustExposure(tr.lastSpots, img, lost = (System.nanoTime() - tr.lastFixNs) > 1_000_000_000L)
         writer?.let {
             it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, iso, rot, w, h, img.copyOf()))
             it.addOutcome(timeNs, tr.csv(step, exposureUs))
@@ -348,17 +348,19 @@ class FlashlightTracker(private val context: Context) : AimSource {
      * Keeps the typical spot between [LOW] and [HIGH]: the median of all of them, which is the glow
      * when the beam is on (the beam's few LEDs may saturate; the glow's many are what place the
      * phone). Exposure time stops at [BLUR_EXPOSURE_US] (a waved phone smears longer exposures);
-     * past that the gain goes up instead.
+     * past that the gain goes up instead. While the tree is [lost] (close up the camera sees only
+     * the faint glow, the beam points elsewhere) it aims brighter, at [LOW_LOST], and adjusts faster.
      */
-    private fun adjustExposure(spots: Spots, img: ByteArray) {
+    private fun adjustExposure(spots: Spots, img: ByteArray, lost: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastExpChangeMs < 400) return
+        if (now - lastExpChangeMs < (if (lost) 250 else 400)) return
+        val low = if (lost) LOW_LOST else LOW
         var factor = 1.0
         if (spots.count >= 15) {
             val k = minOf(spots.count, 300)
             val peaks = spots.peak.copyOf(k).also { it.sort() }
             val p = peaks[k / 2]
-            if (p > HIGH) factor = 0.7 else if (p < LOW) factor = 1.4
+            if (p > HIGH) factor = 0.7 else if (p < low) factor = 1.4
         } else {
             var max = 0
             for (b in img) max = maxOf(max, b.toInt() and 0xFF)
@@ -459,6 +461,9 @@ class FlashlightTracker(private val context: Context) : AimSource {
         const val TAG = "FlashlightTracker"
         const val SENSOR_PERIOD_US = 10_000
         const val ROT_DELAY_NS = 25_000_000L
+
+        /** Fixes are eased in over about this long: long enough to hide their jitter, short enough not to be seen sliding. */
+        const val EASE_SEC = 0.1
         const val HISTORY = 64
 
         /**
@@ -502,6 +507,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
         const val MAX_ISO = 3200
         const val MAX_LIGHT_US = BLUR_EXPOSURE_US * MAX_ISO / ISO.toDouble()
         const val LOW = 70f
+        const val LOW_LOST = 120f
         const val HIGH = 200f
         const val SEARCHING = "Point the phone at the tree to find where you are."
     }

@@ -74,6 +74,7 @@ object FlashlightReplayMain {
         val tracker =
             PassiveTracker(
                 cloud, meta.camera, meta.fullWidth, meta.fullHeight, meta.step, CpuPoseScorer(threads),
+                config = trackerConfigFromEnv(),
                 localizerConfig = com.x3dled.core.flashlight.PassiveLocalizer.Config(houghThreads = houghThreads)
             )
         val diag by lazy { com.x3dled.core.flashlight.PassiveLocalizer(cloud, com.x3dled.core.flashlight.CameraGeometry(meta.camera), meta.fullWidth, meta.fullHeight) }
@@ -83,6 +84,12 @@ object FlashlightReplayMain {
         var searched = 0
         var totalMs = 0.0
         var wallMs = 0.0
+        val beamErrs = ArrayList<Double>()
+        val beamMoves = ArrayList<Double>()
+        val stillErrs = ArrayList<Double>()
+        var prevRot: DoubleArray? = null
+        var prevT = 0L
+        var turnDegPerSec = 0.0
         var t0 = 0L
         FlashlightRecording.forEachFrame(d) { f ->
             if (t0 == 0L) t0 = f.timeNs
@@ -91,9 +98,38 @@ object FlashlightReplayMain {
             com.x3dled.core.flashlight.PassiveLocalizer.debugTruth =
                 truth[n - 1]?.let { t -> doubleArrayOf(t[0], t[1], t[2], Math.toRadians(t[3])) }
             com.x3dled.core.flashlight.PassiveLocalizer.debugRanks = null
+            turnDegPerSec = prevRot?.let { p -> Math.toDegrees(angleBetween(p, rot)) / ((f.timeNs - prevT) / 1e9).coerceAtLeast(1e-3) } ?: 0.0
+            prevRot = rot
+            prevT = f.timeNs
+            // Where the beam would point now, from the state before this frame (the app's beam).
+            val beamBefore = tracker.eye?.let { e -> beamTarget(e, tracker.yawRad, if (BEAM_TILT) tracker.tiltAt(f.timeNs) else null, rot) }
             val tw = System.nanoTime()
             val step = tracker.process(f.image, f.width, f.height, f.timeNs, rot, ::levels)
             wallMs += (System.nanoTime() - tw) / 1e6
+            // How far this frame's update moved the beam (with the phone held as it was).
+            if (beamBefore != null && step.accepted) {
+                val after = beamTarget(tracker.eye!!, tracker.yawRad, if (BEAM_TILT) tracker.tiltAt(f.timeNs) else null, rot)
+                val e = tracker.eye!!
+                val dist = kotlin.math.sqrt(e[0] * e[0] + e[1] * e[1] + (e[2] - 0.9) * (e[2] - 0.9))
+                beamMoves.add(Math.toDegrees(kotlin.math.sqrt((0 until 3).sumOf { (after[it] - beamBefore[it]) * (after[it] - beamBefore[it]) }) / dist))
+            }
+            // ...against where this frame's own fix says the camera looks.
+            val seen = step.outcome.fix?.pose?.let { p ->
+                val c = p.centre()
+                val dist = kotlin.math.sqrt(c[0] * c[0] + c[1] * c[1] + (c[2] - 0.9) * (c[2] - 0.9))
+                DoubleArray(3) { c[it] + dist * p.r[6 + it] }
+            }
+            if (beamBefore != null && seen != null && step.outcome.fix!!.inliers >= 40) {
+                val e = tracker.eye!!
+                val dist = kotlin.math.sqrt(e[0] * e[0] + e[1] * e[1] + (e[2] - 0.9) * (e[2] - 0.9))
+                val errDeg = Math.toDegrees(kotlin.math.sqrt((0 until 3).sumOf { (beamBefore[it] - seen[it]) * (beamBefore[it] - seen[it]) }) / dist)
+                beamErrs.add(errDeg)
+                if (turnDegPerSec < 5) stillErrs.add(errDeg)
+                if (System.getenv("PL_BEAMLOG") != null) {
+                    val t = tracker.tiltAt(f.timeNs)
+                    println("beamlog %.2f err=%.2f up=%+.2f tilt=%+.2f,%+.2f".format((f.timeNs - t0) / 1e9, errDeg, Math.toDegrees((beamBefore[2] - seen[2]) / dist), Math.toDegrees(t[0]), Math.toDegrees(t[1])))
+                }
+            }
             com.x3dled.core.flashlight.PassiveLocalizer.debugRanks?.let { r ->
                 if (truth.containsKey(n - 1) && !step.accepted) {
                     seedRanks.merge(r[0], 1, Int::plus)
@@ -112,11 +148,57 @@ object FlashlightReplayMain {
         csv?.close()
         val used = (n + every - 1) / every
         println("frames=$n used=$used fixes=$fixes searched=$searched mean=${"%.1f".format(totalMs / used.coerceAtLeast(1))} ms wall=${"%.1f".format(wallMs / used.coerceAtLeast(1))} ms")
+        if (beamErrs.isNotEmpty()) {
+            val b = beamErrs.sorted()
+            println("beam error (deg, state before each fix vs its camera axis): n=${b.size} median=${"%.2f".format(b[b.size / 2])} p90=${"%.2f".format(b[(b.size * 9) / 10])} mean=${"%.2f".format(b.average())}")
+            val sb = stillErrs.sorted()
+            if (sb.isNotEmpty()) println("beam error while still (<5 deg/s): n=${sb.size} median=${"%.2f".format(sb[sb.size / 2])} p90=${"%.2f".format(sb[(sb.size * 9) / 10])} mean=${"%.2f".format(sb.average())}")
+            val mv = beamMoves.sorted()
+            println("beam moves per fix (deg): median=${"%.2f".format(mv[mv.size / 2])} p90=${"%.2f".format(mv[(mv.size * 9) / 10])} total=${"%.0f".format(mv.sum())}")
+        }
         if (truth.isNotEmpty()) println("missed truth frames: seed rank $seedRanks, polished rank $polRanks")
         tracker.scorer.close()
     }
 
     private val TILT_SCAN = System.getenv("PL_TILTSCAN") != null
+
+    /** Tuning experiments: PL_CFG="blend=0.3,yawBlend=0.1,..." overrides tracker settings. */
+    private fun trackerConfigFromEnv(): com.x3dled.core.flashlight.PassiveTracker.Config {
+        var c = com.x3dled.core.flashlight.PassiveTracker.Config()
+        System.getenv("PL_CFG")?.split(",")?.filter { it.contains("=") }?.forEach { kv ->
+            val (k, v) = kv.split("=")
+            val d = v.toDouble()
+            c = when (k) {
+                "blend" -> c.copy(blend = d)
+                "yawBlend" -> c.copy(yawBlend = d)
+                "tiltBlend" -> c.copy(tiltBlend = d)
+                "tiltFadeSec" -> c.copy(tiltFadeSec = d)
+                else -> error("unknown setting $k")
+            }
+        }
+        return c
+    }
+    private val BEAM_TILT = System.getenv("PL_BEAM_NOTILT") == null
+
+    private fun angleBetween(a: DoubleArray, b: DoubleArray): Double {
+        val tr = (0 until 3).sumOf { i -> (0 until 3).sumOf { k -> a[3 * k + i] * b[3 * k + i] } }
+        return kotlin.math.acos(((tr - 1) / 2).coerceIn(-1.0, 1.0))
+    }
+
+    /**
+     * Where the beam's axis meets the tree's distance: from [eye], along the sensor's camera axis
+     * ([rot], corrected by [tilt]) turned by [yaw] into the tree frame (as FlashlightPose).
+     */
+    private fun beamTarget(eye: DoubleArray, yaw: Double, tilt: DoubleArray?, rot: DoubleArray): DoubleArray {
+        val r = if (tilt == null) rot else mul(com.x3dled.core.colorscan.CsMath.rodrigues(tilt), rot)
+        val gx = -r[2]
+        val gy = -r[5]
+        val gz = -r[8]
+        val dx = kotlin.math.cos(yaw) * gx - kotlin.math.sin(yaw) * gy
+        val dy = kotlin.math.sin(yaw) * gx + kotlin.math.cos(yaw) * gy
+        val dist = kotlin.math.sqrt(eye[0] * eye[0] + eye[1] * eye[1] + (eye[2] - 0.9) * (eye[2] - 0.9))
+        return doubleArrayOf(eye[0] + dist * dx, eye[1] + dist * dy, eye[2] + dist * gz)
+    }
 
     /** Diagnostic: would the frame be found with the sensor's tilt a few degrees off? */
     private fun tiltScan(loc: com.x3dled.core.flashlight.PassiveLocalizer, spots: com.x3dled.core.flashlight.Spots, rot: DoubleArray, lit: BooleanArray?) {
