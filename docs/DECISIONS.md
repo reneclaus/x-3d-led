@@ -834,3 +834,26 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - On the new take: 429 fixes (was 410), the longest loss down from 12.8 s to about 7 s, and replay wall time 30 ms a frame (was 25).
   - Beam error while still: median 0.3°, p90 about 1.5°. Larger beam moves come after 0.5–1.5 s without a fix (median 4.6°), and from moving close up: the IMU gives no translation.
 - **Tools**: `PL_LOC=finishTilts=…,houghBackM=…,houghInnerFrac=…,…` overrides localizer settings in replays. `PL_ROTERR=x,y` adds a sensor tilt error (degrees) to every frame. `PL_CFG` also takes `minBright`, `brightShare`, `minBrightRatio` and `cycle`.
+
+### 6.41 Passive Localization: The Search Ran on the Small Cores; GPU Batches; Gamma-Even Glow Boost (2026-12-12)
+
+- **Takes**: two short takes (42 s with the GPU scorer, 28 s without) walking up to the tree. There was less drift. The glow fade-in was gentler but still jumped at the start. Tracking was often lost close up.
+- **The search was 5 times slower in the app than it can be on the phone**:
+  - Searches took 650–670 ms (median) in the app, with the GPU scorer or without, and up to 1.6 s. Losses close up therefore got only 3–5 attempts each, every one on a frame already old.
+  - Replaying the same take on the phone with `app_process` gave 136 ms per search. Pinned to the small cores (`taskset 0f`) it gave about 600 ms a frame; on the middle or big cores, 90 ms.
+  - So the app's localizer thread ran mostly on the small cores. The scheduler sees a thread that works in bursts.
+  - The thread now runs at display priority and reports each frame's time to a performance hint session (Android 12+, 30 ms target, not power-efficient). This is the documented way to get bursty latency-bound work onto the fast cores. It still needs checking in the app: the next take's `ms` column should drop towards 150 ms.
+- **The GPU scorer was hardly used**:
+  - `HybridPoseScorer` sends only batches of 4,000+ poses to the GPU, but the polish scored about 375 poses per call (one seed, one round).
+  - Polishing now scores all seeds that share a gate in one batch per round (results unchanged), and the GPU threshold is 2,000.
+  - With a GPU scorer (`PoseScorer.parallel`), the tilt retry polishes the best 4 cells from two rings of tilts (2° and 4°, `wideTiltRings`, `wideTiltSeeds`).
+  - In replays, CPU searches made to act this way placed 1176 frames over nine takes, against 1162. One fix was a little off (091135), and the CPU time doubled; on the GPU the scoring is about 7 times cheaper.
+  - CPU searches keep the single 2° ring.
+- **Close-up frames**:
+  - In the failed close-up frames, the camera saw 100–280 spots, mostly glow LEDs. When the beam has fewer than 30 LEDs, or is not 8 times brighter than the glow, all lit LEDs vote, so glow visibility is not the limit.
+  - Most of these frames are found when the sensor's tilt is tried 2–4° off (`PL_TILTSCAN`). Tilting the whole search (Hough included) over a 5×5 grid is 25 searches: too much for the CPU.
+- **Where an open search's time goes on the phone**: in the bench, about 370 of 450 ms is the Hough vote on the CPU, and 60–110 ms is pose scoring.
+  - A brute-force search over every pose is out of reach even on the GPU. 2 cm and 0.3° steps over a 5 m circle, 2 m of height, every heading and ±3° of tilt is about 10^13 poses of 600 LEDs.
+  - The Hough vote, though, is one independent accumulator per (azimuth, distance) cell, a good fit for a compute shader. Moving it to the GPU is the next step for searching every frame and over several tilts.
+- **Glow boost**: LEDs are linear, so a straight blend took a dim channel (red at 4) to 9 within the first 5% of the boost, which looks like a jump. Each channel now blends in gamma-encoded values (γ 2.2).
+- **Tools**: `PL_WIDE=1` makes replays search as with the GPU scorer. On the phone: `adb push` the debug APK and a recording to `/data/local/tmp`, then `CLASSPATH=/data/local/tmp/app-debug.apk app_process / com.x3dled.core.cli.FlashlightReplayMain /data/local/tmp/<rec> --out /data/local/tmp/o.csv` (prefix `taskset <mask>` to pin cores).

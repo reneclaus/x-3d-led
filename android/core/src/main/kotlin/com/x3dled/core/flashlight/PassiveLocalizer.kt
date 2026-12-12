@@ -117,6 +117,11 @@ class PassiveLocalizer(
          */
         val finishTilts: Int = 8,
         val finishTiltDeg: Double = 2.0,
+        /** Rings of tilts tried: at [finishTiltDeg], twice that, and so on. */
+        val finishTiltRings: Int = 1,
+        /** With a GPU scorer ([PoseScorer.parallel]): this many rings, from the best this many cells. */
+        val wideTiltRings: Int = 2,
+        val wideTiltSeeds: Int = 4,
         val tiltSeeds: Int = 1
     )
 
@@ -318,7 +323,48 @@ class PassiveLocalizer(
 
         fun polishOne(seed: Hyp): Pair<Hyp, Int> = polishMany(seed, 1)[0]
 
-        fun polish(seeds: List<Hyp>): List<Pair<Hyp, Int>> = seeds.map { polishOne(it) }
+        /**
+         * [polishOne] for each seed, the seeds' grids scored together round by round: one big
+         * batch rather than many small ones, which is what the GPU scorer needs to pay off.
+         */
+        fun polish(seeds: List<Hyp>): List<Pair<Hyp, Int>> {
+            if (seeds.isEmpty()) return emptyList()
+            val scales = DoubleArray(seeds.size) { gateScale(seeds[it].eye()) }
+            var cur = seeds
+            var best = IntArray(seeds.size)
+            for ((round, gate0) in config.polishGatesPx.withIndex()) {
+                val f = 1.0 / (1 shl round)
+                val grid = ArrayList<Hyp>()
+                for (sd in cur) {
+                    for (da in -1..1) for (dd in -2..2) for (dh in -2..2) for (dy in -2..2) {
+                        val a = da * config.polishAzDeg * f * PI / 180
+                        grid.add(
+                            Hyp(
+                                sd.az + a,
+                                sd.d * (1 + dd * config.polishDistFrac * f),
+                                sd.h + dh * config.polishHeightM * f,
+                                sd.yaw + a + dy * config.polishYawDeg * f * PI / 180,
+                                sd.axes
+                            )
+                        )
+                    }
+                }
+                val per = grid.size / cur.size
+                // The gate scales with each seed's distance (up to a cap, and not below 1): seeds with the same gate share a batch.
+                val sc = IntArray(grid.size)
+                val groups = cur.indices.groupBy { scales[it] }
+                for ((_, idx) in groups) {
+                    val sub = ArrayList<Hyp>(idx.size * per)
+                    for (k in idx) for (j in 0 until per) sub.add(grid[k * per + j])
+                    val r = score(sub, gate0 * scales[idx[0]])
+                    for ((n, k) in idx.withIndex()) for (j in 0 until per) sc[k * per + j] = r[n * per + j]
+                }
+                val pick = cur.indices.map { k -> k * per + (0 until per).maxByOrNull { sc[k * per + it] }!! }
+                cur = pick.map { grid[it] }
+                best = IntArray(pick.size) { sc[pick[it]] }
+            }
+            return cur.indices.map { cur[it] to best[it] }
+        }
 
         class Cand(val pose: CamPose, val ev: Eval)
         fun finish(h: Hyp): Cand {
@@ -334,11 +380,16 @@ class PassiveLocalizer(
         fun tiltRetry(polished: List<Pair<Hyp, Int>>): List<Cand> {
             if (config.finishTilts == 0) return emptyList()
             val a = config.finishTiltDeg * PI / 180
-            val ms = List(config.finishTilts) { k ->
-                val t = 2 * PI * k / config.finishTilts
-                com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.rodrigues(doubleArrayOf(a * cos(t), a * sin(t), 0.0)), m)
+            val wide = scorer.parallel
+            val ms = (1..(if (wide) config.wideTiltRings else config.finishTiltRings)).flatMap { ring ->
+                List(config.finishTilts) { k ->
+                    // Each ring a half step round from the last, to fill the gaps.
+                    val t = 2 * PI * (k + 0.5 * (ring - 1)) / config.finishTilts
+                    val r = a * ring
+                    com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.rodrigues(doubleArrayOf(r * cos(t), r * sin(t), 0.0)), m)
+                }
             }
-            val seeds = polished.take(config.tiltSeeds).flatMap { (h, _) -> ms.map { mk -> Hyp(h.az, h.d, h.h, h.yaw, mk) } }
+            val seeds = polished.take(if (wide) config.wideTiltSeeds else config.tiltSeeds).flatMap { (h, _) -> ms.map { mk -> Hyp(h.az, h.d, h.h, h.yaw, mk) } }
             return polish(seeds).sortedByDescending { it.second }.take(config.refineK).map { (h, _) -> finish(h) }
         }
 

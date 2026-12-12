@@ -73,7 +73,13 @@ object FlashlightReplayMain {
         val polRanks = java.util.TreeMap<Int, Int>()
         val tracker =
             PassiveTracker(
-                cloud, meta.camera, meta.fullWidth, meta.fullHeight, meta.step, CpuPoseScorer(threads),
+                cloud, meta.camera, meta.fullWidth, meta.fullHeight, meta.step,
+                CpuPoseScorer(threads).let { c ->
+                    // PL_WIDE=1: search as with the GPU scorer (wider tilt retries).
+                    if (System.getenv("PL_WIDE") == null) c else object : com.x3dled.core.flashlight.PoseScorer by c {
+                        override val parallel = true
+                    }
+                },
                 config = trackerConfigFromEnv(),
                 localizerConfig = locConfigFromEnv(com.x3dled.core.flashlight.PassiveLocalizer.Config(houghThreads = houghThreads))
             )
@@ -197,6 +203,7 @@ object FlashlightReplayMain {
             c = when (k) {
                 "finishTilts" -> c.copy(finishTilts = d.toInt())
                 "finishTiltDeg" -> c.copy(finishTiltDeg = d)
+                "finishTiltRings" -> c.copy(finishTiltRings = d.toInt())
                 "tiltSeeds" -> c.copy(tiltSeeds = d.toInt())
                 "minDist" -> c.copy(minDist = d)
                 "houghDistMin" -> c.copy(houghDistMin = d)

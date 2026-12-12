@@ -118,6 +118,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
     @Volatile private var listener: ((AimStatus?) -> Unit)? = null
 
     // Worker-thread state.
+    private var hint: Any? = null
     private var tracker: PassiveTracker? = null
     private var gpu: PoseScorer? = null
     private var gpuTried = false
@@ -219,7 +220,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
             )
             return
         }
-        val wk = HandlerThread("FlashlightLoc").apply { start() }
+        val wk = HandlerThread("FlashlightLoc", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         worker = wk
         val wh = Handler(wk.looper)
         workerHandler = wh
@@ -252,11 +253,13 @@ class FlashlightTracker(private val context: Context) : AimSource {
                 // replays fit the camera as about [ROT_DELAY_NS] later than the frame's stamp.
                 val rot = rotationAt(timeNs + exposure * 500L + ROT_DELAY_NS)
                 wh.post {
+                    val t0 = System.nanoTime()
                     try {
                         process(img, sw, sh, timeNs, rot, exposure)
                     } catch (e: Throwable) {
                         Log.w(TAG, "localizer failed", e)
                     } finally {
+                        reportWork(System.nanoTime() - t0)
                         busy = false
                     }
                 }
@@ -271,6 +274,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
 
     /** Worker thread: the tracker, its scorers and (if asked for) the recording. */
     private fun setUpWorker(cloud: LedCloud, model: CameraModel, w: Int, h: Int) {
+        hint = createHint()
         cpu = CpuPoseScorer(1)
         boost.reset()
         tracker = PassiveTracker(cloud, model, w, h, STEP, scorerFor(useGpu))
@@ -280,6 +284,35 @@ class FlashlightTracker(private val context: Context) : AimSource {
                 System.currentTimeMillis(), note = "flashlight"
             )
         if (wantRecording) openWriter()
+    }
+
+    /**
+     * A performance hint session for the localizer's thread (Android 12+). Without one, the
+     * scheduler sees a thread that works in bursts and keeps it on the small cores: replays on the
+     * phone searched in about 140 ms on its own, but the same searches took about 670 ms in the
+     * app (and about 600 ms pinned to the small cores). Reporting each frame's time against a
+     * short target moves it to the faster cores.
+     */
+    private fun createHint(): Any? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return null
+        return runCatching {
+            val m = context.getSystemService(android.os.PerformanceHintManager::class.java) ?: return null
+            m.createHintSession(intArrayOf(android.os.Process.myTid()), HINT_TARGET_NS)?.also {
+                if (android.os.Build.VERSION.SDK_INT >= 35) it.setPreferPowerEfficiency(false)
+            }
+        }.onFailure { Log.w(TAG, "no performance hint session", it) }.getOrNull()
+    }
+
+    private fun reportWork(ns: Long) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S || ns <= 0) return
+        (hint as? android.os.PerformanceHintManager.Session)?.let { runCatching { it.reportActualWorkDuration(ns) } }
+    }
+
+    private fun closeHint() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (hint as? android.os.PerformanceHintManager.Session)?.let { runCatching { it.close() } }
+        }
+        hint = null
     }
 
     private fun scorerFor(gpuWanted: Boolean): PoseScorer {
@@ -445,6 +478,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
             cpu = null
             tracker?.close()
             tracker = null
+            closeHint()
         }
         worker?.quitSafely()
         worker = null
@@ -462,6 +496,8 @@ class FlashlightTracker(private val context: Context) : AimSource {
         const val TAG = "FlashlightTracker"
         const val SENSOR_PERIOD_US = 10_000
         const val ROT_DELAY_NS = 25_000_000L
+        /** The time a frame should take on the localizer's thread, for the performance hint. */
+        const val HINT_TARGET_NS = 30_000_000L
 
         /** Fixes are eased in over about this long: long enough to hide their jitter, short enough not to be seen sliding. */
         const val EASE_SEC = 0.1

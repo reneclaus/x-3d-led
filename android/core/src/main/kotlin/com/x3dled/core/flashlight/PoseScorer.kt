@@ -34,6 +34,9 @@ interface PoseScorer {
 
     val name: String
 
+    /** Whether large batches are cheap (a GPU): the search then tries more. */
+    val parallel: Boolean get() = false
+
     companion object {
         const val MAX_SPOTS = 1024
     }
@@ -125,8 +128,9 @@ class CpuPoseScorer(private val threads: Int = Runtime.getRuntime().availablePro
  * Sends large batches to [big] (a GPU scorer, which pays a fixed cost per call) and small ones
  * to [small]; the scene is handed to whichever needs it, when it needs it.
  */
-class HybridPoseScorer(private val big: PoseScorer, private val small: PoseScorer, private val minBig: Int = 4000) : PoseScorer {
+class HybridPoseScorer(private val big: PoseScorer, private val small: PoseScorer, private val minBig: Int = 2000) : PoseScorer {
     override val name: String = "${big.name}+${small.name}"
+    override val parallel: Boolean get() = big.parallel
     private var scene: (PoseScorer) -> Unit = {}
     private var bigFresh = false
     private var smallFresh = false

@@ -20,6 +20,7 @@ import java.nio.ByteOrder
  */
 class GlPoseScorer private constructor() : PoseScorer {
     override val name: String = "gpu"
+    override val parallel: Boolean = true
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var surface: EGLSurface = EGL14.EGL_NO_SURFACE

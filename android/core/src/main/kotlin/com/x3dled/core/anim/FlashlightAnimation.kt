@@ -6,6 +6,7 @@ import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
 import kotlin.math.acos
 import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /** A flashlight in the tree frame (metres, z up): where it is and the direction it points (unit). */
@@ -93,9 +94,9 @@ object FlashlightAnimation : LedAnimation {
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
         val boost = (findBoost?.levelAt(System.nanoTime()) ?: 0.0).coerceIn(0.0, 1.0)
         // The glow, raised towards a neutral find level while the tracker looks for the tree.
-        val glowR = 40.0 * ambient + (FIND_LEVEL - 40.0 * ambient).coerceAtLeast(0.0) * boost
-        val glowG = 70.0 * ambient + (FIND_LEVEL - 70.0 * ambient).coerceAtLeast(0.0) * boost
-        val glowB = 160.0 * ambient + (FIND_LEVEL - 160.0 * ambient).coerceAtLeast(0.0) * boost
+        val glowR = towardsFind(40.0 * ambient, boost)
+        val glowG = towardsFind(70.0 * ambient, boost)
+        val glowB = towardsFind(160.0 * ambient, boost)
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -134,6 +135,20 @@ object FlashlightAnimation : LedAnimation {
             )
         }
     }
+
+    /**
+     * A glow channel [base] raised [boost] (0..1) of the way to [FIND_LEVEL], evenly as the eye
+     * sees it: LEDs are linear, so a straight blend makes a dim channel's first few steps (say red
+     * from 4 to 9) look like a jump. Blending in gamma-encoded values spreads them out.
+     */
+    internal fun towardsFind(base: Double, boost: Double): Double {
+        if (boost <= 0.0 || base >= FIND_LEVEL) return base
+        val a = base.pow(1 / GLOW_GAMMA)
+        val b = FIND_LEVEL.pow(1 / GLOW_GAMMA)
+        return (a + (b - a) * boost).pow(GLOW_GAMMA)
+    }
+
+    private const val GLOW_GAMMA = 2.2
 
     /** A beam that wanders over the tree from a spot 2.2 m in front of it. */
     private fun demoAim(bounds: TreeBounds, t: Double): FlashlightAim {
