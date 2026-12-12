@@ -48,12 +48,17 @@ class PassiveTracker(
         /** A fix whose heading is further than this from the current one needs a second, agreeing one. */
         val yawJumpDeg: Double = 15.0,
         /**
-         * The heading barely drifts (the gyro), so once this many fixes agree on it to within
-         * [settledYawDeg] searches only look that close to it, and a fix further off needs a
-         * second, agreeing one.
+         * The sensor's tilt error ([PassiveLocalizer.Fix.tilt]) changes slowly (walking throws it
+         * off by a few degrees): each fix moves the correction this far towards its own, the
+         * correction fades with this time constant after the last fix, and it is capped.
          */
-        val settledFixes: Int = 3,
-        val settledYawDeg: Double = 6.0,
+        val tiltBlend: Double = 0.5,
+        val tiltFadeSec: Double = 3.0,
+        val maxTiltDeg: Double = 8.0,
+        /** When a frame finds nothing, it is tried again with the sensor's pitch this far off. */
+        val pitchTriesDeg: DoubleArray = doubleArrayOf(3.0, -3.0),
+        /** More tries find more wrong poses by chance: a retry's fix must explain this share of the spots in the tree. */
+        val retryInlierShare: Double = 0.25,
         /** An LED at least this bright (any channel) counts as lit. */
         val litLevel: Int = 6,
         /** LEDs at least this share of the brightest are "bright" (when at least [minBright]). */
@@ -82,12 +87,16 @@ class PassiveTracker(
     private var lastRaw: PassiveLocalizer.Fix? = null
     private var pending: PassiveLocalizer.Fix? = null
     private var failedSearches = 0
+    private var searchTurn = 0
     private var lastSearchNs = Long.MIN_VALUE / 2
-    /** Fixes in a row that agree with the heading (see [Config.settledFixes]). */
-    private var yawSupport = 0
 
-    /** Whether the heading is settled (searches only look close to it). */
-    val headingSettled: Boolean get() = yawSupport >= config.settledFixes
+    private val tiltRaw = DoubleArray(3)
+
+    /** The correction to the sensor's tilt now (see [PassiveLocalizer.Fix.tilt]); fades without fixes. */
+    fun tiltAt(timeNs: Long): DoubleArray {
+        val f = kotlin.math.exp(-((timeNs - lastFixNs) / 1e9).coerceAtLeast(0.0) / config.tiltFadeSec)
+        return DoubleArray(3) { tiltRaw[it] * f }
+    }
 
     var lastSpots: Spots = Spots.NONE
         private set
@@ -132,9 +141,33 @@ class PassiveTracker(
         val near = raw?.takeIf { age < config.nearMaxAgeSec }?.let { PassiveLocalizer.Prior(it.eye, yawRad) }
         val open = (failedSearches + 1) % config.openSearchEvery == 0
         val hint = if (eye != null && !open) yawRad else null
-        val tol = if (headingSettled) config.settledYawDeg else localizerTolDeg
+        val tol = localizerTolDeg
         val canSearch = (timeNs - lastSearchNs) / 1e9 >= config.searchGapSec
-        val out = localizer.locate(spots, rot, mask, prior, hint, bright, tol, near, canSearch)
+        val tilt = if (eye != null) tiltAt(timeNs) else null
+        // Walking throws the sensor's pitch off by a few degrees, which no search survives, so
+        // the pitch is also tried a few degrees off: inline for tracking and the search near the
+        // last fix (cheap), one pitch per frame in turn for the full search.
+        val pitches = doubleArrayOf(0.0) + config.pitchTriesDeg
+        fun tiltFor(k: Int) = if (k == 0) tilt else withPitch(rot, tilt, pitches[k])
+        fun ok(o: PassiveLocalizer.Outcome, k: Int) = o.fix != null && (k == 0 || o.inliers >= config.retryInlierShare * o.inTree)
+        var out: PassiveLocalizer.Outcome? = null
+        if (near != null) {
+            for (k in pitches.indices) {
+                if (k > 0 && spots.count < MIN_RETRY_SPOTS) break
+                val o = localizer.locate(spots, rot, mask, prior, hint, bright, tol, near, false, tiltFor(k))
+                if (ok(o, k)) {
+                    out = o
+                    break
+                }
+                if (out == null) out = o.withoutFix(o.reason)
+            }
+        }
+        if (out?.fix == null && canSearch) {
+            val k = if (spots.count < MIN_RETRY_SPOTS) 0 else searchTurn++ % pitches.size
+            val o = localizer.locate(spots, rot, mask, null, hint, bright, tol, null, true, tiltFor(k))
+            out = if (ok(o, k)) o else if (o.fix != null) o.withoutFix("weak retry") else o
+        }
+        if (out == null) out = localizer.locate(spots, rot, mask, null, hint, bright, tol, null, false, tilt)
         if (out.searched) lastSearchNs = timeNs
         val fix = out.fix
         if (fix == null) {
@@ -143,7 +176,7 @@ class PassiveTracker(
         }
         failedSearches = 0
         val cur = eye
-        val jumpDeg = if (headingSettled) config.settledYawDeg else config.yawJumpDeg
+        val jumpDeg = config.yawJumpDeg
         val yawOff = kotlin.math.abs(angle(fix.yawRad - yawRad))
         val yawJump = cur != null && yawOff > Math.toRadians(jumpDeg)
         val far = cur != null && (yawJump || (dist(cur, fix.eye) > config.jumpM && age < config.priorMaxAgeSec))
@@ -155,7 +188,15 @@ class PassiveTracker(
             }
         }
         pending = null
-        yawSupport = if (cur != null && !yawJump && yawOff <= Math.toRadians(config.settledYawDeg)) yawSupport + 1 else 1
+        run {
+            val cur0 = tiltAt(timeNs)
+            val b = config.tiltBlend
+            val next = DoubleArray(3) { cur0[it] + (fix.tilt[it] - cur0[it]) * b }
+            val mag = sqrt(next[0] * next[0] + next[1] * next[1])
+            val cap = Math.toRadians(config.maxTiltDeg)
+            val k = if (mag > cap) cap / mag else 1.0
+            for (i in 0 until 3) tiltRaw[i] = next[i] * k
+        }
         if (cur == null || far || age >= config.priorMaxAgeSec) {
             eye = fix.eye.copyOf()
             if (cur == null || yawJump) yawRad = fix.yawRad else blendYaw(fix.yawRad)
@@ -193,7 +234,23 @@ class PassiveTracker(
         yawRad = atan2((1 - b) * sin(yawRad) + b * sin(y), (1 - b) * cos(yawRad) + b * cos(y))
     }
 
+    private companion object {
+        /** Frames with fewer spots are not retried at other pitches. */
+        const val MIN_RETRY_SPOTS = 30
+    }
+
     private fun angle(a: Double) = atan2(sin(a), cos(a))
+
+    /** [tilt] plus a pitch of [deg] about the horizontal axis across the camera's view. */
+    private fun withPitch(rot: DoubleArray, tilt: DoubleArray?, deg: Double): DoubleArray {
+        // The back camera looks along -z of the device frame.
+        val wx = -rot[2]
+        val wy = -rot[5]
+        val l = sqrt(wx * wx + wy * wy).coerceAtLeast(1e-9)
+        val a = Math.toRadians(deg)
+        val t = tilt ?: DoubleArray(3)
+        return doubleArrayOf(t[0] + a * wy / l, t[1] - a * wx / l, t[2])
+    }
 
     private fun dist(a: DoubleArray, b: DoubleArray) =
         sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]))

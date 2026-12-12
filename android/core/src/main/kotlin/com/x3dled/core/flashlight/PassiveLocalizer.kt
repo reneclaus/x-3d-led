@@ -52,6 +52,8 @@ class PassiveLocalizer(
         val polishDistFrac: Double = 0.04,
         val polishHeightM: Double = 0.05,
         val polishYawDeg: Double = 0.4,
+        /** Tracking refines this many distinct cells of the polish grid around the last fix. */
+        val trackCands: Int = 3,
         val refineGatesPx: DoubleArray = doubleArrayOf(8.0, 5.0, 4.0, 4.0),
         val inlierPx: Double = 4.0,
         val minInliers: Int = 12,
@@ -108,7 +110,13 @@ class PassiveLocalizer(
         /** A sensor-frame direction g is `Rz(yawRad) g` in the tree frame (as [LockResult.yawRad]). */
         val yawRad: Double,
         val inliers: Int,
-        val rmsPx: Double
+        val rmsPx: Double,
+        /**
+         * How far the sensor's tilt was off the camera's: a rotation vector (radians, horizontal,
+         * in the sensor's world frame) C with the camera's true axes `C * axes(rot)`. Walking
+         * throws the sensor's gravity estimate off by a few degrees.
+         */
+        val tilt: DoubleArray = DoubleArray(3)
     ) {
         override fun toString() =
             "Fix(eye=${eye.joinToString(prefix = "[", postfix = "]") { "%.2f".format(it) }}, " +
@@ -137,6 +145,10 @@ class PassiveLocalizer(
         val chance: Double = 0.0,
         val gatePx: Double = 0.0
     ) {
+        /** The same outcome, not accepted. */
+        fun withoutFix(why: String) =
+            Outcome(null, spots, litLeds, inliers, inTree, runnerUp, rmsPx, tracked, searched, hypotheses, ms, scoreMs, why, best, chance, gatePx)
+
         override fun toString() =
             "Outcome(${fix ?: reason}, spots=$spots, lit=$litLeds, inl=$inliers/$inTree, chance=${"%.1f".format(chance)}, " +
                 "gate=${"%.1f".format(gatePx)}, runnerUp=$runnerUp, " +
@@ -171,6 +183,7 @@ class PassiveLocalizer(
      * @param vote the LEDs that vote in the Hough search (the brightest), else all lit ones.
      * @param near a recent fix: when tracking fails, searched around first ([Config.localSearch]).
      * @param search whether to run the full search when tracking and the search near [near] fail.
+     * @param tilt a correction to the sensor's tilt ([Fix.tilt]), from recent fixes.
      */
     fun locate(
         spots: Spots,
@@ -181,7 +194,8 @@ class PassiveLocalizer(
         vote: BooleanArray? = null,
         yawTolDeg: Double = config.yawHintTolDeg,
         near: Prior? = prior,
-        search: Boolean = true
+        search: Boolean = true,
+        tilt: DoubleArray? = null
     ): Outcome {
         val t0 = System.nanoTime()
         pts =
@@ -197,7 +211,8 @@ class PassiveLocalizer(
             Outcome(null, nSpots, pts.size, 0, 0, 0, 0.0, false, false, 0, ms(t0), 0.0, reason)
         if (pts.size < config.minInliers) return fail("too few lit LEDs")
         if (nSpots < config.minInliers) return fail("too few spots")
-        val m = geometry.axes(rot)
+        val rawM = geometry.axes(rot)
+        val m = if (tilt == null) rawM else com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.rodrigues(tilt), rawM)
         val ledF = FloatArray(3 * pts.size)
         for ((i, p) in pts.withIndex()) {
             ledF[3 * i] = p[0].toFloat()
@@ -227,13 +242,14 @@ class PassiveLocalizer(
 
         /**
          * Around each seed, a grid over azimuth, distance, height and heading (two rounds, the
-         * second at half the steps and a tighter gate); returns the best of each seed's grid.
+         * second at half the steps and a tighter gate); returns the best of the seed's grid, or with
+         * [keep] > 1 the best of that many distinct first-round cells (the first round's wide gate
+         * can favour a wrong cell when the tree is densely lit).
          */
-        fun polishOne(seed: Hyp): Pair<Hyp, Int> {
-            val seeds = listOf(seed)
+        fun polishMany(seed: Hyp, keep: Int): List<Pair<Hyp, Int>> {
             val scale = gateScale(seed.eye())
-            var cur = seeds
-            var best = IntArray(seeds.size)
+            var cur = listOf(seed)
+            var best = IntArray(1)
             for ((round, gate0) in config.polishGatesPx.withIndex()) {
                 val gate = gate0 * scale
                 val f = 1.0 / (1 shl round)
@@ -253,12 +269,28 @@ class PassiveLocalizer(
                 }
                 val sc = score(grid, gate)
                 val per = grid.size / cur.size
-                val pick = cur.indices.map { k -> k * per + (0 until per).maxByOrNull { sc[k * per + it] }!! }
+                val pick =
+                    if (round == 0 && keep > 1) {
+                        val chosen = ArrayList<Int>()
+                        for (k in grid.indices.sortedByDescending { sc[it] }) {
+                            if (chosen.size >= keep) break
+                            val far = chosen.all { q ->
+                                dist(grid[q].eye(), grid[k].eye()) > config.polishHeightM * 1.5 ||
+                                    kotlin.math.abs(wrap(grid[q].yaw - grid[k].yaw)) > config.polishYawDeg * 1.5 * PI / 180
+                            }
+                            if (far) chosen.add(k)
+                        }
+                        chosen
+                    } else {
+                        cur.indices.map { k -> k * per + (0 until per).maxByOrNull { sc[k * per + it] }!! }
+                    }
                 cur = pick.map { grid[it] }
                 best = IntArray(pick.size) { sc[pick[it]] }
             }
-            return cur[0] to best[0]
+            return cur.indices.map { cur[it] to best[it] }
         }
+
+        fun polishOne(seed: Hyp): Pair<Hyp, Int> = polishMany(seed, 1)[0]
 
         fun polish(seeds: List<Hyp>): List<Pair<Hyp, Int>> = seeds.map { polishOne(it) }
 
@@ -272,10 +304,18 @@ class PassiveLocalizer(
         if (prior != null) {
             val e = prior.eye
             val seed = Hyp(atan2(e[1], e[0]), hypot(e[0], e[1]), e[2], prior.yawRad)
-            val c = finish(polish(listOf(seed)).first().first)
+            // A few distinct polished cells, each refined; the one matching most spots wins.
+            val c = polishMany(seed, config.trackCands).map { finish(it.first) }.maxByOrNull { it.ev.inliers }!!
+            if (DEBUG) {
+                println(
+                    "  track: seed=${seed.eye().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(seed.yaw * 180 / PI)} " +
+                        "-> inl=${c.ev.inliers}/${c.ev.inTree} eye=${c.pose.centre().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(yawOf(m, c.pose) * 180 / PI)}"
+                )
+            }
             if (accepts(c.ev, runnerUp = 0)) {
+                if (TILT) println("tilt: " + tiltOf(m, c.pose).joinToString { "%.2f".format(it * 180 / PI) })
                 return Outcome(
-                    Fix(c.pose, c.pose.centre(), yawOf(m, c.pose), c.ev.inliers, c.ev.rmsPx),
+                    fixOf(m, rawM, c.pose, c.ev),
                     nSpots, pts.size, c.ev.inliers, c.ev.inTree, 0, c.ev.rmsPx, true, false, nHyp,
                     ms(t0), scoreNs / 1e6, "tracked", c.pose, c.ev.chance, c.ev.gatePx
                 )
@@ -300,7 +340,8 @@ class PassiveLocalizer(
                     polished.drop(config.refineK).filter { (h, _) -> dist(h.eye(), eye) > config.distinctM }.maxOfOrNull { it.second } ?: 0
                 )
             val ok = accepts(best.ev, runnerUp)
-            val fix = if (ok) Fix(best.pose, eye, yawOf(m, best.pose), best.ev.inliers, best.ev.rmsPx) else null
+            if (TILT && ok) println("tilt: " + tiltOf(m, best.pose).joinToString { "%.2f".format(it * 180 / PI) })
+            val fix = if (ok) fixOf(m, rawM, best.pose, best.ev) else null
             return Outcome(
                 fix, nSpots, pts.size, best.ev.inliers, best.ev.inTree, runnerUp, best.ev.rmsPx,
                 tracked, searched, nHyp, ms(t0), scoreNs / 1e6, if (ok) okReason else rejectReason(best.ev, runnerUp)!!,
@@ -457,6 +498,49 @@ class PassiveLocalizer(
             out[o + 3 * i + 2] = r2.toFloat()
             out[o + 9 + i] = (-(r0 * ex + r1 * ey + r2 * ez)).toFloat()
         }
+    }
+
+    /**
+     * A [Fix] for a refined [pose]. The refinement frees the tilt and roll, which fits the spots
+     * best, but the sensor's tilt is a degree or two off the camera's, and a tilt trades against
+     * the eye's height. The beam and the next frame's tracking both use the sensor's tilt, so the
+     * fix's eye is moved to where, with the sensor's tilt and the fix's heading, the camera still
+     * looks at the same point of the tree (on its axis, at the tree's distance).
+     */
+    private fun fixOf(m: DoubleArray, rawM: DoubleArray, pose: CamPose, ev: Eval): Fix {
+        val c = pose.centre()
+        val yaw = yawOf(m, pose)
+        val dist = sqrt((centre[0] - c[0]) * (centre[0] - c[0]) + (centre[1] - c[1]) * (centre[1] - c[1]) + (centre[2] - c[2]) * (centre[2] - c[2]))
+        // Camera axis in the tree frame: the third row of R (R^T z).
+        val target = DoubleArray(3) { c[it] + dist * pose.r[6 + it] }
+        val rh = poseFrom(m, yaw, c).r
+        val eye = DoubleArray(3) { target[it] - dist * rh[6 + it] }
+        return Fix(pose, eye, yaw, ev.inliers, ev.rmsPx, tiltOfRaw(rawM, pose))
+    }
+
+    /**
+     * [Fix.tilt] for a refined [pose]: with R = (C M)^T Rz(-yaw), C^T = M R Rz(yaw); the vertical
+     * part belongs to the heading, so only the horizontal part is kept.
+     */
+    private fun tiltOfRaw(rawM: DoubleArray, pose: CamPose): DoubleArray {
+        val yaw = yawOf(rawM, pose)
+        val c = cos(yaw)
+        val s = sin(yaw)
+        val rz = doubleArrayOf(c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0)
+        val ct = com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.mul3(rawM, pose.r), rz)
+        // C = ct^T; its rotation vector (small angles): ((C21 - C12) / 2, (C02 - C20) / 2).
+        return doubleArrayOf((ct[5] - ct[7]) / 2, (ct[6] - ct[2]) / 2, 0.0)
+    }
+
+    /**
+     * How far [pose]'s orientation is from the sensor's ([m] turned by its own heading): the small
+     * rotation D = R Rh^T as a rotation vector in the camera frame (radians).
+     */
+    private fun tiltOf(m: DoubleArray, pose: CamPose): DoubleArray {
+        val rh = poseFrom(m, yawOf(m, pose), doubleArrayOf(0.0, 0.0, 0.0)).r
+        val d = DoubleArray(9)
+        for (i in 0 until 3) for (j in 0 until 3) d[3 * i + j] = (0 until 3).sumOf { k -> pose.r[3 * i + k] * rh[3 * j + k] }
+        return doubleArrayOf((d[7] - d[5]) / 2, (d[2] - d[6]) / 2, (d[3] - d[1]) / 2)
     }
 
     private fun yawOf(m: DoubleArray, pose: CamPose): Double {
@@ -997,6 +1081,7 @@ class PassiveLocalizer(
 
     internal companion object {
         val DEBUG = System.getenv("PL_DEBUG") != null
+        val TILT = System.getenv("PL_TILT") != null
 
         /** Debug (replays): the true eye and heading [x, y, z, yawRad] of the next frame, or null. */
         @JvmStatic var debugTruth: DoubleArray? = null

@@ -140,6 +140,24 @@ class PassiveLocalizerTest {
     }
 
     @Test
+    fun measuresTheSensorsTiltError() {
+        val rnd = Random(11)
+        val loc = PassiveLocalizer(cloud, CameraGeometry(cam0), w, h)
+        val s = scene(rnd, cam0)
+        // The sensor's gravity is off by about 3 degrees (walking): its reading is E * rot, and
+        // the correction C = E^T, as a rotation vector.
+        val c = doubleArrayOf(0.03, -0.04, 0.0)
+        val sensor = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(-c[0], -c[1], -c[2])), s.rot)
+        // Searched from a partly corrected tilt (as the last fixes left it), the fix measures the rest.
+        val out = loc.locate(spots(s, cam0, null, rnd), sensor, tilt = doubleArrayOf(c[0] * 0.7, c[1] * 0.7, 0.0))
+        println(out)
+        val fix = out.fix!!
+        assertEquals(c[0], fix.tilt[0], 0.006)
+        assertEquals(c[1], fix.tilt[1], 0.006)
+        assertTrue(err(fix.eye, s.eye) < 0.1)
+    }
+
+    @Test
     fun noTreeGivesNoFix() {
         val rnd = Random(9)
         val loc = PassiveLocalizer(cloud, CameraGeometry(cam0), w, h)

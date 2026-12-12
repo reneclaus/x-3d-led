@@ -733,3 +733,32 @@ Two more phone takes. In the first (glow 16/255, daylight) the camera never foun
 - **The 3D view always animates; Play only sends to the tree.** The render loop runs while the Play page is on screen (`setPreviewVisible`, from a `LifecycleStartEffect`) or while playing. Frames go to WLED (and into `SentFrames`, for the flashlight tracker) only while playing. `play()` needs a connected controller, and the button is disabled without one (it stays enabled to stop if the connection drops while playing). Stop no longer resets the animation clock. A lock without a connected controller says so instead of starting. The status line at the top of the page (tree name, "Ready: <controller>", FPS) is gone.
 - **The strip wraps around.** The pager holds 2,000 copies of the list and starts in the middle. The dots are bigger (8 dp, 11 dp for the current one, in 22 × 28 dp touch targets). Tapping a dot swings straight to that animation: the neighbouring page shows the target while it slides in, then the pager jumps, without a visible change, to the target's own page. The animations in between are never selected, so the tree does not flash through them.
 - **Tests**: under Robolectric the always-running preview keeps the main looper busy, so the Compose tests idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.
+
+### 6.37 Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
+
+The third phone test (two takes, CPU and GPU scorer) found the viewer's position well, and the gyro-led beam felt right. Two problems remained. The glow boost made the whole tree bright and hid the beam: it rose before the first fix, and again whenever tracking was lost, and once found it stayed at half that level. And tracking was lost soon after the viewer walked up to or around the tree.
+
+- **Why tracking was lost while walking**:
+  - The failing frames were clean: 150–290 spots, almost all LEDs, little blur.
+  - Re-running the search on them with the sensor's orientation turned a few degrees showed that the sensor's tilt was 2–4° off. Most frames then gave fixes with 110–170 inliers, where the sensor's own reading gave none.
+  - Walking accelerations disturb the rotation sensor's gravity estimate. Its readings also lag the camera by about 25 ms: fitting the tilt error against the turn rate gives 20–30 ms in both takes. The refined (6-DoF) poses show this error.
+  - Every search holds the tilt at the sensor's: the Hough vote uses each spot's elevation, and polishing only varies position and heading. At 3° off, the spots are about 25 px from where the LEDs should project.
+  - The narrow ±6° heading window of 6.36 also hurt: the Hough scores a cell against its heading neighbours, and in a 9-bin window those are too few. It was removed.
+- **Tilt correction** (`PassiveLocalizer.Fix.tilt`, `PassiveTracker.tiltAt`):
+  - Each fix reports how far the sensor's tilt was off: a horizontal rotation C in the sensor's world frame, with the camera's axes at `C · axes(rot)`.
+  - The tracker blends it in, half-way per fix, capped at 8°. It fades with a 3 s time constant once fixes stop.
+  - The next frame's tracking and searches use the corrected axes. This halves the tilt residual of later fixes: the pitch component's median absolute error falls from 1.5–1.8° to about 1.0°.
+  - The beam uses the same correction (`FlashlightPose.setTilt`, eased like position and heading).
+- **Pitch retries**:
+  - When a frame with at least 30 spots finds nothing, tracking and the search near the last fix are tried again with the pitch 3° up and 3° down.
+  - Full searches take turns at 0°, +3° and −3°, one per frame, so a search costs no more per frame.
+  - A fix found at a turned pitch must explain at least 25% of the spots in the tree outline. More tries give wrong poses more chances; replays showed one weak (22%) wrong fix without this rule.
+- **Tracking**: it now refines the three best distinct cells of the polish grid around the last fix, not just the best one. With the whole tree lit, the first round's wide gate can favour a wrong cell 10–15 cm off.
+- **Rotation timing**: the frame's rotation is now read 25 ms after mid-exposure (`ROT_DELAY_NS`), to match the fit above.
+- **Glow boost**: it rises only until the first fix (after 1 s, at 0.4/s) and drops to nothing within half a second of it. After that the glow stays at the user's level, even when tracking is lost.
+- **Results**, replaying all takes:
+  - Take 2 (091135): 118 → 132 fixes, 119 of 127 pseudo-truth frames, none wrong.
+  - Takes 194042 and 194117: 79 → 81 and 94 → 98 fixes.
+  - Take 3 (091314): 66 fixes (was 67).
+  - Trying all three pitches on every failing frame did better in replays (144, 86, 100), at three times the cost per frame. The replay cannot credit taking turns: in the app a cheaper frame means the next one comes sooner, so both make the same number of tries per second, and taking turns has less lag.
+- **Tools**: `PL_TILT=1` prints each fix's tilt residual. `PL_TILTSCAN=1` re-runs failed frames with the tilt turned ±2° and ±4°. The replay also reports wall time per frame.

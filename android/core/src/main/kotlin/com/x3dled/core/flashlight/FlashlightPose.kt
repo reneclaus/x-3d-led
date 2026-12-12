@@ -42,6 +42,9 @@ class FlashlightPose(
     private var targetCos = 1.0
     private var targetSin = 0.0
     private var lastUpdateNs = Long.MIN_VALUE
+    // Correction to the sensor's tilt (see PassiveLocalizer.Fix.tilt), eased like the rest.
+    private val tilt = DoubleArray(3)
+    private val targetTilt = DoubleArray(3)
 
     /**
      * After the first, a new calibration is eased in over about this long rather than jumping
@@ -72,13 +75,22 @@ class FlashlightPose(
     }
 
     /**
+     * Corrects the sensor's tilt by the rotation vector [t] (radians, sensor world frame: the
+     * phone's true orientation is `rodrigues(t) * rot`), as the camera measured it.
+     */
+    fun setTilt(t: DoubleArray) {
+        for (i in 0 until 3) targetTilt[i] = t[i]
+    }
+
+    /**
      * @param rot the device-to-world rotation, row-major 3x3 (as Android's rotation matrix).
      * @param timeNs now (any monotonic clock), for easing towards the last calibration.
      */
-    fun update(rot: DoubleArray, blob: TreeBlob?, timeNs: Long = System.nanoTime()): FlashlightAim {
+    fun update(rawRot: DoubleArray, blob: TreeBlob?, timeNs: Long = System.nanoTime()): FlashlightAim {
         if (calibrated && easeSec > 0) {
             val dt = if (lastUpdateNs == Long.MIN_VALUE) 0.0 else ((timeNs - lastUpdateNs) / 1e9).coerceIn(0.0, 1.0)
             val a = 1 - kotlin.math.exp(-dt / easeSec)
+            for (i in 0 until 3) tilt[i] += (targetTilt[i] - tilt[i]) * a
             px += (target[0] - px) * a
             py += (target[1] - py) * a
             pz += (target[2] - pz) * a
@@ -89,6 +101,9 @@ class FlashlightPose(
             sinYaw = s / l
         }
         lastUpdateNs = timeNs
+        val rot =
+            if (tilt[0] == 0.0 && tilt[1] == 0.0 && tilt[2] == 0.0) rawRot
+            else com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.rodrigues(tilt), rawRot)
         // The back camera looks along -z of the device frame.
         val gx = -rot[2]
         val gy = -rot[5]

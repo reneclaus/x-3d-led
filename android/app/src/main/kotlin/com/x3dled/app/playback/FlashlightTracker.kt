@@ -81,7 +81,9 @@ interface AimSource {
  * the time a frame takes to reach the tree; the camera's fixes only correct the position and
  * heading, eased in ([FlashlightPose.easeSec]). Each camera frame is paired with the rotation at
  * the moment it was exposed (a short history), not the latest one, so a waved phone still lines
- * up. While the camera cannot find the tree the glow rises ([GlowBoost]).
+ * up. Each fix also measures how far the sensor's tilt is off (walking throws it off by a few
+ * degrees), which corrects the searches and the beam. Until the camera first finds the tree the
+ * glow rises ([GlowBoost]).
  *
  * Sensors, camera frames and localising each have their own thread; frames that arrive while the
  * localizer is busy are dropped.
@@ -245,8 +247,9 @@ class FlashlightTracker(private val context: Context) : AimSource {
                 for (i in 0 until sw * sh) img[i] = (floats[i] + 0.5f).toInt().coerceAtMost(255).toByte()
                 val timeNs = f.timeNs
                 val exposure = cam.exposure?.timeUs?.toInt() ?: 0
-                // The orientation halfway through the exposure.
-                val rot = rotationAt(timeNs + exposure * 500L)
+                // The orientation halfway through the exposure, and the readout (rolling shutter):
+                // replays fit the camera as about [ROT_DELAY_NS] later than the frame's stamp.
+                val rot = rotationAt(timeNs + exposure * 500L + ROT_DELAY_NS)
                 wh.post {
                     try {
                         process(img, sw, sh, timeNs, rot, exposure)
@@ -298,6 +301,10 @@ class FlashlightTracker(private val context: Context) : AimSource {
         if (step.accepted && eye != null) {
             pose?.let { p -> synchronized(poseLock) { p.calibrate(eye, tr.yawRad) } }
             fixesSinceLog++
+        }
+        if (eye != null) {
+            val t = tr.tiltAt(timeNs)
+            pose?.let { p -> synchronized(poseLock) { p.setTilt(t) } }
         }
         FlashlightAnimation.findBoost = boost.update(timeNs, step.accepted).toFloat()
         adjustExposure(tr.lastSpots, img)
@@ -451,6 +458,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private companion object {
         const val TAG = "FlashlightTracker"
         const val SENSOR_PERIOD_US = 10_000
+        const val ROT_DELAY_NS = 25_000_000L
         const val HISTORY = 64
 
         /**
