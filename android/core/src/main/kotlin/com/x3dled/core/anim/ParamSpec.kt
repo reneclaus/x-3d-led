@@ -1,6 +1,7 @@
 package com.x3dled.core.anim
 
-enum class ParamKind { SLIDER, TOGGLE, PALETTE }
+/** [GIF] picks the projected picture: not a value in [AnimationParams]. */
+enum class ParamKind { SLIDER, TOGGLE, PALETTE, GIF }
 
 /** How a slider value is shown next to its label. */
 enum class ParamDisplay(val format: String, val scale: Float = 1f) {

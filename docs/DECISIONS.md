@@ -305,7 +305,6 @@ This document records architectural and minor design decisions made during imple
   - Phase 1: the reference pipeline goes into `sim/colorscan` with tests and an evaluation CLI.
   - Phase 3: a Kotlin port in `core` (tracker, decoder, SfM) and a live colour scan in the Lab tab.
 
-
 ### 6.23 Colour Scan Phase 1 and 3: Reference Pipeline, Kotlin Port, Live Lab Scan
 - **Phase 1 (offline reference)**: `sim/colorscan` (colour model, tracker, decoder with latency self-calibration, incremental SfM with SciPy bundle adjustment, a synthetic take generator) with tests in `sim/tests/test_colorscan.py`. CLI: `python -m sim.colorscan TAKES… --truth truth.json`. On walk60 it gives 429 LEDs at 0.55 cm median against Tree6 from re-detected video blobs, and 404 LEDs at 0.72 cm from the live GPU blobs, which lack the halo colour.
 - **Kotlin port (`core/colorscan`)**: `BlobTracker`, `ColorModel`, `ColorCodeDecoder` (streaming, five latency hypotheses, locked after 300 accepted windows), `ColorScanSfm`, `ColorScanSession`, `ColorScanSolve` and `ColorScanTreeFrame`. Linear algebra uses EJML (`org.ejml:ejml-ddense`, SVD/Cholesky/null space) rather than hand-written decompositions. Desktop parity on walk60 with live blobs: 452 LEDs identified, 409 reconstructed, 0.49 cm median against Tree6, 93% within 3 cm. Decoding takes 0.8 s and SfM 6 s for the 31 s take. `./gradlew :core:runColorScan --args="<take>… --out pts.json --tree-out cloud.json"` replays recorded takes.
@@ -517,7 +516,6 @@ This document records architectural and minor design decisions made during imple
 - **Still open**:
   - The tree saved from the first scan carries LED 492 at the wrong place. A new rescan replaces the map.
   - A first-scan solve from scratch, the fallback, registers only two-thirds of the keyframes on dark-LED takes. Batch PnP struggles with 13–14 LEDs per keyframe where the live map, registering in time order, does not.
-
 
 ### 6.31 Afternoon Rescans: Sunlight False IDs, Seeded Rescan Solve, Dimming Removed, Code Options (2026-12-10)
 - **What happened**: two more rescans of the 13:22 tree, at 13:47 (48 s) and 13:49 (52 s), with afternoon sun falling near the tree. Takes and the resulting tree profile and keyframes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1347/`.
@@ -734,7 +732,7 @@ Two more phone takes. In the first (glow 16/255, daylight) the camera never foun
 - **The strip wraps around.** The pager holds 2,000 copies of the list and starts in the middle. The dots are bigger (8 dp, 11 dp for the current one, in 22 × 28 dp touch targets). Tapping a dot swings straight to that animation: the neighbouring page shows the target while it slides in, then the pager jumps, without a visible change, to the target's own page. The animations in between are never selected, so the tree does not flash through them.
 - **Tests**: under Robolectric the always-running preview keeps the main looper busy, so the Compose tests idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.
 
-### 6.37 Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
+### 6.38 Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
 
 The third phone test (two takes, CPU and GPU scorer) found the viewer's position well, and the gyro-led beam felt right. Two problems remained. The glow boost made the whole tree bright and hid the beam: it rose before the first fix, and again whenever tracking was lost, and once found it stayed at half that level. And tracking was lost soon after the viewer walked up to or around the tree.
 
@@ -762,3 +760,11 @@ The third phone test (two takes, CPU and GPU scorer) found the viewer's position
   - Take 3 (091314): 66 fixes (was 67).
   - Trying all three pitches on every failing frame did better in replays (144, 86, 100), at three times the cost per frame. The replay cannot credit taking turns: in the app a cheaper frame means the next one comes sooner, so both make the same number of tries per second, and taking turns has less lag.
 - **Tools**: `PL_TILT=1` prints each fix's tilt residual. `PL_TILTSCAN=1` re-runs failed frames with the tilt turned ±2° and ±4°. The replay also reports wall time per frame.
+
+### 6.39 Play Page View: Boosted Brightness, Projection Faces the View's Camera, GIF Picker (2026-12-12)
+
+- **The 3D view is rendered separately from the tree.** While the Play page shows, the loop renders the frame for the screen with `LedAnimation.renderPreview`, and renders the tree's frame with `render` only while playing. The tree's frame uses the settings exactly as set.
+- **Brightness in the view.** The view ignores the Brightness slider (it renders at full brightness) and then applies `PreviewBoost`: each LED keeps its hue while its brightest channel is lifted to `255 · (m/255)^0.45`, so a faint ribbon or twinkle shows clearly and full-on LEDs stay as they are. In the diorama, unlit bulbs are now a floor that light adds to (it used to be a per-channel maximum, which hid dim colours), and lit LEDs get a glow and a bright core drawn over the front of the cone, as real lights shine through foliage. The stills of the pages beside the live one go through the same path (`PlaybackController.previewStill`).
+- **The projected GIF faces the view's camera on the phone.** `ProjectionAnimation.renderPreview` projects the picture for the diorama's fixed camera (`TreeDiorama.cameraEye`: 7 m out at the diorama's bearing, looking 0.3 rad down at the tree's middle), so the screen shows the picture the right way round. The tree still shows it for the locked viewer, so the two differ, as intended.
+- **Per-animation defaults.** `LedAnimation.defaults` gives the settings an animation starts with. Volumetric Plasma now starts at speed 2.0 and scale 0.7, as tuned on the phone (2026-12-11).
+- **GIF picker in the parameters.** The projection's first parameter (`ParamKind.GIF`) shows the built-in Santa, up to 8 recently picked GIFs (newest first) and a + that opens the phone's file picker. `GifLibrary` keeps them in `files/gifs` (`<sha1>.gif` and `index.json` with the order and the choice), so the choice survives restarts; picking one again moves it to the front. The "Choose GIF" button on the page is gone; Lock view stays there.

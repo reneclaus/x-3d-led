@@ -30,7 +30,7 @@ class NewAnimationsTest {
     @Test
     fun everyParameterSpecIsReadableAndWritable() {
         for (anim in AnimationRegistry.all) {
-            for (spec in anim.parameters.filter { it.kind != ParamKind.PALETTE }) {
+            for (spec in anim.parameters.filter { it.kind == ParamKind.SLIDER || it.kind == ParamKind.TOGGLE }) {
                 val p = AnimationParams().with(spec.key, spec.max, spec)
                 assertEquals("${anim.id}/${spec.key}", spec.max, p.get(spec.key), 1e-4f)
                 assertTrue(spec.description.isNotBlank())

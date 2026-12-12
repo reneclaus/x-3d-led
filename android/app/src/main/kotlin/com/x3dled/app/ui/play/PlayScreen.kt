@@ -42,11 +42,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,7 +100,6 @@ import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamKind
 import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.model.LedCloud
-import com.x3dled.core.model.RgbBuffer
 
 /**
  * The 3D animations page: a swipeable strip of panels (each a title over a read-only render of
@@ -201,7 +210,7 @@ fun PlayScreen(
                             null
                         } else {
                             val params = playback.paramsFor(animation.id)
-                            stills.getOrPut(animation.id to params) { stillFrame(animation, cloud, params) }
+                            stills.getOrPut(animation.id to params) { viewModel.previewStill(animation, cloud, params) }
                         }
                     AnimationPanel(
                         animation = animation,
@@ -279,14 +288,6 @@ private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
         diorama = true,
         modifier = Modifier.fillMaxSize().testTag("tree_canvas")
     )
-}
-
-/** A representative frame of [animation] with its [params] (it is not the playing one). */
-private fun stillFrame(animation: LedAnimation, cloud: LedCloud, params: AnimationParams): ByteArray {
-    val buf = RgbBuffer(cloud.ledCount)
-    animation.render(cloud, 3.0, params, buf)
-    animation.reset()
-    return buf.bytes.copyOf()
 }
 
 /** The parameters panel: slides up over the page, closes by tapping outside or swiping down. */
@@ -446,35 +447,15 @@ private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Un
 @Composable
 private fun ProjectionControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var gifNote by remember { mutableStateOf<String?>(null) }
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null) {
-                scope.launch {
-                    val ok =
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            }.getOrNull()?.let(viewModel::setGif) ?: false
-                        }
-                    gifNote = if (ok) null else "That file isn't a GIF this app can read."
-                }
-            }
-        }
     CameraAccessNote()
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(
-            onClick = viewModel::lockView,
-            enabled = !state.playback.isLocking,
-            modifier = Modifier.testTag("lock_button")
-        ) {
-            Text(if (state.playback.isLocking) "Locking..." else "Lock view")
-        }
-        OutlinedButton(onClick = { picker.launch("image/gif") }) { Text("Choose GIF") }
+    Button(
+        onClick = viewModel::lockView,
+        enabled = !state.playback.isLocking,
+        modifier = Modifier.testTag("lock_button")
+    ) {
+        Text(if (state.playback.isLocking) "Locking..." else "Lock view")
     }
-    val note = gifNote ?: state.playback.lockMessage
+    val note = state.playback.lockMessage
     if (note != null) {
         Text(
             text = note,
@@ -683,6 +664,7 @@ private fun ParametersPanel(
                         )
                     }
                 }
+                ParamKind.GIF -> ParameterRow(spec, null) { GifPicker(viewModel) }
                 ParamKind.PALETTE ->
                     ParameterRow(spec, null) {
                         FlowRow(
@@ -703,6 +685,111 @@ private fun ParametersPanel(
         }
     }
 }
+
+/**
+ * The projection's picture: the built-in GIF, then the recently picked ones (newest first), then
+ * + to pick another from the phone. Tapping one shows it.
+ */
+@Composable
+private fun GifPicker(viewModel: PlayViewModel) {
+    val recent by viewModel.recentGifs.collectAsStateWithLifecycle()
+    val selected by viewModel.selectedGif.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<String?>(null) }
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val bytes =
+                        withContext(Dispatchers.IO) {
+                            runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                        }
+                    val ok = bytes != null && viewModel.addGif(bytes)
+                    note = if (ok) null else "That file isn't a GIF this app can read."
+                }
+            }
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GifTile(viewModel, null, selected == null, "Dancing Santa") { viewModel.selectGif(null) }
+            recent.forEachIndexed { i, id ->
+                GifTile(viewModel, id, selected == id, "Recent GIF ${i + 1}") { viewModel.selectGif(id) }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                Modifier
+                    .size(GIF_TILE)
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                    .clickable { picker.launch("image/gif") }
+                    .testTag("gif_add")
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Add a GIF")
+            }
+        }
+        note?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+/** One GIF's first frame, outlined when it is the one shown. */
+@Composable
+private fun GifTile(
+    viewModel: PlayViewModel,
+    id: String?,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    val thumb by produceState<ImageBitmap?>(null, id) {
+        value =
+            withContext(Dispatchers.IO) {
+                viewModel.gifThumbnail(id)?.let { f ->
+                    android.graphics.Bitmap
+                        .createBitmap(f.argb.first(), f.width, f.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        .asImageBitmap()
+                }
+            }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+        Modifier
+            .size(GIF_TILE)
+            .clip(shape)
+            .background(Color(0xFF0D121C))
+            .border(
+                if (selected) 3.dp else 1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape
+            )
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            }
+            .testTag(if (id == null) "gif_tile_builtin" else "gif_tile_$id")
+    ) {
+        thumb?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier.fillMaxSize().padding(4.dp)
+            )
+        }
+    }
+}
+
+private val GIF_TILE = 64.dp
 
 /** A parameter: its label (and value), a one-line explanation, then the control. */
 @Composable

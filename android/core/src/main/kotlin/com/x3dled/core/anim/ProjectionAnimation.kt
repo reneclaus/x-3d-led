@@ -22,7 +22,18 @@ object ProjectionAnimation : LedAnimation {
     override val description: String =
         "Sit where you will watch from, point the phone at the tree and tap Lock: the tree plays the GIF for that view."
 
-    override val parameters: List<ParamSpec> = listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE)
+    override val parameters: List<ParamSpec> =
+        listOf(
+            ParamSpec(
+                "gif",
+                "Picture",
+                "The GIF the tree shows. Tap + to add one from the phone.",
+                kind = ParamKind.GIF
+            ),
+            ParamSpec.BRIGHTNESS,
+            ParamSpec.SPEED,
+            ParamSpec.SCALE
+        )
 
     /** The picture; null shows the built-in dancing Santa. */
     @Volatile var gif: GifFrames? = null
@@ -50,6 +61,23 @@ object ProjectionAnimation : LedAnimation {
         timeSec: Double,
         params: AnimationParams,
         outBuffer: RgbBuffer
+    ) = renderFor(eye, cloud, timeSec, params, outBuffer)
+
+    /** The phone's 3D view shows the picture facing its own camera, not the locked viewer. */
+    override fun renderPreview(
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        outBuffer: RgbBuffer,
+        viewer: DoubleArray
+    ) = renderFor(viewer, cloud, timeSec, params, outBuffer)
+
+    private fun renderFor(
+        viewer: DoubleArray?,
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        outBuffer: RgbBuffer
     ) {
         val n = min(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
@@ -60,7 +88,7 @@ object ProjectionAnimation : LedAnimation {
         val picture = gif ?: DancingSanta.frames
         val frame = picture.frameAt(timeSec * params.speed)
         val bounds = TreeBounds.of(cloud)
-        val e = eye ?: doubleArrayOf(0.0, -2.5, bounds.zMax * 0.6)
+        val e = viewer ?: doubleArrayOf(0.0, -2.5, bounds.zMax * 0.6)
 
         // The viewer looks horizontally at the trunk: the picture plane stays upright.
         var fx = -e[0]

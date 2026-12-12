@@ -124,7 +124,8 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                         PlayViewModel(
                             treeProfileStore = container.treeProfileStore,
                             wledRepository = container.wledRepository,
-                            playbackController = container.playbackController
+                            playbackController = container.playbackController,
+                            gifLibrary = container.gifLibrary
                         )
                     }
                 PlayScreen(viewModel = vm, onScanTree = { navigateToTab(AppTab.Trees) })

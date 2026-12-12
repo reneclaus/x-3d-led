@@ -29,10 +29,27 @@ interface LedAnimation {
      */
     val parameters: List<ParamSpec>
 
+    /** The settings this animation starts with, before the user changes any. */
+    val defaults: AnimationParams
+        get() = AnimationParams()
+
     /** Drops any simulation state (stateful animations); called when the animation is started. */
     fun reset() {}
 
     fun render(cloud: LedCloud, timeSec: Double, params: AnimationParams, outBuffer: RgbBuffer)
+
+    /**
+     * Renders for the phone's 3D view, seen from [viewer] (the view's camera in the tree frame,
+     * metres). Most animations look the same from anywhere; one drawn for a viewpoint (the
+     * projected GIF) is drawn for the view's camera instead of the real viewer.
+     */
+    fun renderPreview(
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        outBuffer: RgbBuffer,
+        viewer: DoubleArray
+    ) = render(cloud, timeSec, params, outBuffer)
 }
 
 internal fun writeScaledRgb(
@@ -164,6 +181,9 @@ object VolumetricPlasmaAnimation : LedAnimation {
     override val id: String = "volumetric_plasma"
     override val displayName: String = "Volumetric Plasma"
     override val description: String = "Organic 3D simplex noise fields flowing through space."
+
+    // Tuned on the real tree (2026-12-11).
+    override val defaults: AnimationParams = AnimationParams(speed = 2.0f, scale = 0.7f)
 
     override val parameters: List<ParamSpec> =
         listOf(ParamSpec.BRIGHTNESS, ParamSpec.SPEED, ParamSpec.SCALE, ParamSpec.PALETTE)

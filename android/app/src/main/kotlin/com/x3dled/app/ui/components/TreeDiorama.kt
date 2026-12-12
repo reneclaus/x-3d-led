@@ -515,6 +515,24 @@ internal class TreeDiorama(
         private const val CONE_BANDS = 12
         private const val FADE_TOP = 0.4
         const val AZIMUTH = 0.7853982
+
+        /** The view's camera: looking slightly down (negative elevation) from this far away. */
+        const val ELEVATION = -0.3
+        const val CAMERA_DISTANCE = 7.0
+
+        /**
+         * Where the diorama's camera is in the tree's own frame (metres, LED coordinates), as
+         * `Tree3DPreviewCanvas` places it when it is not being dragged: what a picture projected
+         * for the screen should face.
+         */
+        fun cameraEye(cloud: com.x3dled.core.model.LedCloud): DoubleArray {
+            val active = cloud.leds.filter { it.status != com.x3dled.core.model.LedStatus.UNSEEN }
+            val zMid = if (active.isEmpty()) 0.85 else active.map { it.z }.average()
+            // The canvas puts the camera at depth -distance along its view axis.
+            val back = -CAMERA_DISTANCE * cos(ELEVATION)
+            return doubleArrayOf(back * sin(AZIMUTH), back * cos(AZIMUTH), zMid - CAMERA_DISTANCE * sin(ELEVATION))
+        }
+
         val CORNERS = arrayOf(doubleArrayOf(-1.0, -1.0), doubleArrayOf(1.0, -1.0), doubleArrayOf(1.0, 1.0), doubleArrayOf(-1.0, 1.0))
     }
 }

@@ -71,7 +71,8 @@ class AnimationParametersTest {
     @Test
     fun everyListedParameterChangesThePicture() {
         for (anim in AnimationRegistry.all) {
-            for (spec in anim.parameters) {
+            // The GIF picker chooses the picture, not a value in AnimationParams.
+            for (spec in anim.parameters.filter { it.kind != ParamKind.GIF }) {
                 val pair = all[spec.key] ?: error("${anim.id}: no test values for ${spec.key}")
                 assertTrue("${anim.id} lists ${spec.key} but ignores it", differs(anim, pair))
             }

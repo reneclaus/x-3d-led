@@ -15,6 +15,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import com.x3dled.core.anim.VolumetricFireAnimation
 import kotlinx.coroutines.launch
@@ -259,6 +260,40 @@ class PlayScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Flame Height").performScrollTo().assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Color Palette").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun theProjectionsParametersPickTheGif() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val gifs = com.x3dled.app.data.GifLibrary(null)
+        val picked = gifs.add(com.x3dled.app.data.GifLibraryTest.tinyGif(200))!!
+        gifs.select(null)
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val vm = PlayViewModel(store, repo, controller, gifs)
+        vm.selectAnimation(com.x3dled.core.anim.ProjectionAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        // The page itself no longer has a GIF button: it moved into the parameters.
+        assertTrue(composeRule.onAllNodesWithText("Choose GIF").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithContentDescription("Show parameters").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gif_tile_builtin").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("gif_add").assertIsDisplayed()
+        composeRule.onNodeWithTag("gif_tile_$picked").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            com.x3dled.core.anim.ProjectionAnimation.gif?.width == 1
+        }
+        assertEquals(picked, gifs.selected.value)
+        composeRule.onNodeWithTag("gif_tile_$picked").assertIsSelected()
+        com.x3dled.core.anim.ProjectionAnimation.gif = null
     }
 
     private lateinit var lastController: PlaybackController

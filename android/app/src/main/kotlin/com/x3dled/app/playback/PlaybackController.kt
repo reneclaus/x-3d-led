@@ -10,6 +10,10 @@ import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.anim.LedAnimation
+import com.x3dled.core.anim.PreviewBoost
+import com.x3dled.app.ui.components.TreeDiorama
+import com.x3dled.core.model.LedCloud
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.flashlight.SentFrames
@@ -53,13 +57,17 @@ data class PlaybackState(
     val params: AnimationParams
         get() = paramsFor(selectedAnimationId)
 
-    fun paramsFor(animationId: String): AnimationParams = paramsById[animationId] ?: AnimationParams()
+    fun paramsFor(animationId: String): AnimationParams =
+        paramsById[animationId] ?: AnimationRegistry.byId(animationId).defaults
 }
 
 /**
  * Runs the selected animation at 60 FPS. The frames feed the Play page's 3D view while it is on
  * screen ([setPreviewVisible]) and go to the WLED tree over DDP while playing ([play], which needs
  * a connected controller), kept alive in the background by [AnimationPlaybackService].
+ *
+ * The view gets its own render: at full brightness, lifted by [PreviewBoost] so faint patterns
+ * show, and seen from the view's camera ([previewEye]). The tree's frame uses the settings as set.
  */
 class PlaybackController(
     private val appContext: Context,
@@ -75,7 +83,9 @@ class PlaybackController(
     private val aimSource: AimSource = FlashlightTracker(appContext),
     private val lockSource: LockSource = LockTracker(appContext),
     private val settingsStore: AnimationSettingsStore =
-        AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME))
+        AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME)),
+    /** Where the 3D view's camera is, in the tree's frame. */
+    private val previewEye: (LedCloud) -> DoubleArray = TreeDiorama::cameraEye
 ) {
     private val _state = MutableStateFlow(PlaybackState(paramsById = settingsStore.load()))
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -264,13 +274,42 @@ class PlaybackController(
         val anim = AnimationRegistry.byId(_state.value.selectedAnimationId)
         val params = _state.value.params
         val buf = RgbBuffer(cloud.ledCount)
-        anim.render(cloud, simTimeSec, params, buf)
+        renderForView(anim, cloud, simTimeSec, params, buf)
         _state.update { prev ->
             prev.copy(
                 latestRgb = buf.bytes.copyOf(),
                 frameSequence = prev.frameSequence + 1L
             )
         }
+    }
+
+    @Volatile
+    private var eyeFor: Pair<LedCloud, DoubleArray>? = null
+
+    private fun eyeOf(cloud: LedCloud): DoubleArray =
+        eyeFor?.takeIf { it.first === cloud }?.second ?: previewEye(cloud).also { eyeFor = cloud to it }
+
+    /** The 3D view's frame: full brightness (the slider is for the tree), boosted, from the view's camera. */
+    private fun renderForView(
+        anim: LedAnimation,
+        cloud: LedCloud,
+        timeSec: Double,
+        params: AnimationParams,
+        out: RgbBuffer
+    ) {
+        anim.renderPreview(cloud, timeSec, params.copy(brightness = 1f), out, eyeOf(cloud))
+        PreviewBoost.apply(out)
+    }
+
+    /**
+     * A representative frame of [anim] with [params] for the 3D view, for the pages beside the
+     * live one. It does not touch the playing animation's state unless [anim] is the playing one.
+     */
+    fun previewStill(anim: LedAnimation, cloud: LedCloud, params: AnimationParams): ByteArray {
+        val buf = RgbBuffer(cloud.ledCount)
+        renderForView(anim, cloud, 3.0, params, buf)
+        anim.reset()
+        return buf.bytes
     }
 
     /** The loop runs while the 3D view is on screen or the tree is playing. */
@@ -297,6 +336,7 @@ class PlaybackController(
                 // The client live streaming was last switched on for; null while not playing.
                 var streamingClient: com.x3dled.core.wled.WledClient? = null
                 var rgbBuffer = RgbBuffer(treeProfileStore.activeProfile.value.cloud.ledCount)
+                var viewBuffer = RgbBuffer(rgbBuffer.ledCount)
                 var lastTickNs = System.nanoTime()
                 var emaFps = 60.0
                 var sendFailures = 0L
@@ -312,15 +352,16 @@ class PlaybackController(
                     val cloud = treeProfileStore.activeProfile.value.cloud
                     if (rgbBuffer.ledCount != cloud.ledCount) {
                         rgbBuffer = RgbBuffer(cloud.ledCount)
+                        viewBuffer = RgbBuffer(cloud.ledCount)
                     }
                     val curState = _state.value
                     val anim = AnimationRegistry.byId(curState.selectedAnimationId)
-                    anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
 
                     val liveClient = if (curState.isPlaying) wledRepository.currentClient() else null
                     val liveConn =
                         wledRepository.connectionState.value as? ConnectionState.Connected
                     if (liveClient != null) {
+                        anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
                         if (streamingClient !== liveClient) {
                             streamingClient = liveClient
                             liveClient.enableLiveStream().onFailure { err ->
@@ -338,6 +379,13 @@ class PlaybackController(
                     } else {
                         streamingClient = null
                     }
+                    val viewRgb =
+                        if (previewVisible) {
+                            renderForView(anim, cloud, simTimeSec, curState.params, viewBuffer)
+                            viewBuffer.bytes.copyOf()
+                        } else {
+                            null
+                        }
 
                     _state.update { prev ->
                         if (activeLoopToken !== loopToken) {
@@ -347,7 +395,7 @@ class PlaybackController(
                                 measuredFps = emaFps,
                                 isStreamingToWled = prev.isPlaying && liveClient != null,
                                 wledTargetName = if (prev.isPlaying) liveConn?.device?.name else null,
-                                latestRgb = rgbBuffer.bytes.copyOf(),
+                                latestRgb = viewRgb ?: prev.latestRgb,
                                 frameSequence = prev.frameSequence + 1L
                             )
                         }

@@ -54,7 +54,10 @@ private data class ProjectedLed(
     val yPx: Float,
     val depth: Double,
     val radiusPx: Float,
-    val color: Color
+    val color: Color,
+    /** The animation's colour and level (brightest channel, 0–1) of a lit LED; null when unlit. */
+    val light: Color? = null,
+    val level: Float = 0f
 )
 
 /**
@@ -78,7 +81,7 @@ fun Tree3DPreviewCanvas(
     var azimuthRad by remember {
         mutableFloatStateOf(if (diorama) TreeDiorama.AZIMUTH.toFloat() else 0.55f)
     }
-    var elevationRad by remember { mutableFloatStateOf(if (diorama) -0.3f else 0.28f) }
+    var elevationRad by remember { mutableFloatStateOf(if (diorama) TreeDiorama.ELEVATION.toFloat() else 0.28f) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var showRoom by remember { mutableStateOf(true) }
 
@@ -130,7 +133,7 @@ fun Tree3DPreviewCanvas(
             val sinAz = sin(azimuthRad.toDouble())
             val cosEl = cos(elevationRad.toDouble())
             val sinEl = sin(elevationRad.toDouble())
-            val camDist = (if (scene != null) 7.0 else 3.2) / zoom.toDouble().coerceIn(0.4, 2.8)
+            val camDist = (if (scene != null) TreeDiorama.CAMERA_DISTANCE else 3.2) / zoom.toDouble().coerceIn(0.4, 2.8)
             val focalPx = min(size.width, size.height) * (if (scene != null) 2.0f else 1.18f)
             val cx = size.width * 0.5f
             val cy = size.height * (if (scene != null) 0.5f else 0.52f)
@@ -234,6 +237,8 @@ fun Tree3DPreviewCanvas(
                             (6.5f / zCam.toFloat()).coerceIn(2.2f, 8f)
                     }
 
+                var light: Color? = null
+                var level = 0f
                 val dotColor =
                     when (colorMode) {
                         TreePreviewColorMode.CONFIDENCE_STATUS ->
@@ -252,9 +257,15 @@ fun Tree3DPreviewCanvas(
                                 val r = liveRgbBytes[rgbOffset].toInt() and 0xFF
                                 val g = liveRgbBytes[rgbOffset + 1].toInt() and 0xFF
                                 val b = liveRgbBytes[rgbOffset + 2].toInt() and 0xFF
-                                // Unlit LEDs show as dim bulbs rather than holes.
+                                val m = maxOf(r, g, b)
+                                if (m > 8) {
+                                    light = Color(r, g, b)
+                                    level = m / 255f
+                                }
+                                // Unlit LEDs show as dim bulbs rather than holes; light adds
+                                // on top, so even a faint colour still shows.
                                 if (scene != null) {
-                                    Color(maxOf(r, 46), maxOf(g, 56), maxOf(b, 70))
+                                    Color(46 + r * 209 / 255, 56 + g * 199 / 255, 70 + b * 185 / 255)
                                 } else {
                                     Color(r, g, b)
                                 }
@@ -264,7 +275,7 @@ fun Tree3DPreviewCanvas(
                         }
                     }
 
-                projected.add(ProjectedLed(p.first, p.second, zCam, baseRadius, dotColor))
+                projected.add(ProjectedLed(p.first, p.second, zCam, baseRadius, dotColor, light, level))
             }
 
             // Back-to-front painter's sort
@@ -289,6 +300,15 @@ fun Tree3DPreviewCanvas(
 
             if (scene != null) {
                 scene.drawCone(this, projector, front = true)
+                // Lit LEDs shine through the foliage: their glow and a bright core go over the cone.
+                if (colorMode == TreePreviewColorMode.LIVE_RGB) {
+                    for (dot in projected) {
+                        val c = dot.light ?: continue
+                        val center = Offset(dot.xPx, dot.yPx)
+                        drawCircle(c.copy(alpha = 0.3f * dot.level), dot.radiusPx * 2.6f, center)
+                        drawCircle(c.copy(alpha = 0.5f + 0.5f * dot.level), dot.radiusPx * 0.7f, center)
+                    }
+                }
                 scene.drawStar(this, projector)
                 scene.drawPresents(this, projector, behind = false, axisDepth = axisDepth)
             }

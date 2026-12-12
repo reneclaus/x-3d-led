@@ -9,11 +9,17 @@ import com.x3dled.app.playback.PlaybackState
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.ColorPalette
+import com.x3dled.core.model.LedCloud
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.anim.ProjectionAnimation
-import com.x3dled.core.gif.GifDecoder
+import com.x3dled.app.data.GifLibrary
+import com.x3dled.core.gif.GifFrames
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -21,9 +27,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlin.math.roundToInt
-
-/** The longest side, in pixels, a projected GIF is shrunk to: LEDs are far coarser than that. */
-private const val GIF_MAX_SIDE = 96
 
 data class PlayUiState(
     val activeProfile: TreeProfile,
@@ -44,8 +47,21 @@ data class PlayUiState(
 class PlayViewModel(
     treeProfileStore: TreeProfileStore,
     wledRepository: WledRepository,
-    private val playbackController: PlaybackController
+    private val playbackController: PlaybackController,
+    private val gifLibrary: GifLibrary = GifLibrary(null)
 ) : ViewModel() {
+    /** The projection's recently picked GIFs (ids, newest first) and the one shown (null: built-in). */
+    val recentGifs: StateFlow<List<String>> = gifLibrary.recent
+    val selectedGif: StateFlow<String?> = gifLibrary.selected
+
+    init {
+        // Put the chosen picture back on the projection after a restart.
+        val chosen = gifLibrary.selected.value
+        if (chosen != null) {
+            viewModelScope.launch(Dispatchers.IO) { gifLibrary.frames(chosen)?.let(::showGif) }
+        }
+    }
+
     val uiState: StateFlow<PlayUiState> =
         combine(
             treeProfileStore.activeProfile,
@@ -157,12 +173,29 @@ class PlayViewModel(
 
     fun setFlashlightGpu(on: Boolean) = playbackController.setFlashlightGpu(on)
 
-    /** Uses the GIF in [bytes] for the projection animation; false if it cannot be read. */
-    fun setGif(bytes: ByteArray): Boolean {
-        val gif = GifDecoder.decode(bytes)?.downscaled(GIF_MAX_SIDE) ?: return false
-        ProjectionAnimation.gif = gif
+    /** Adds the GIF in [bytes] to the recent ones and shows it; false if it cannot be read. */
+    suspend fun addGif(bytes: ByteArray): Boolean =
+        withContext(Dispatchers.IO) {
+            val id = gifLibrary.add(bytes) ?: return@withContext false
+            gifLibrary.frames(id)?.let(::showGif) != null
+        }
+
+    /** Shows the recent GIF [id] (null: the built-in one). */
+    fun selectGif(id: String?) {
+        gifLibrary.select(id)
+        viewModelScope.launch(Dispatchers.IO) { gifLibrary.frames(id)?.let(::showGif) }
+    }
+
+    /** A still of [animation] with [params] as the 3D view shows it, for the pages beside the live one. */
+    fun previewStill(animation: LedAnimation, cloud: LedCloud, params: AnimationParams): ByteArray =
+        playbackController.previewStill(animation, cloud, params)
+
+    /** A thumbnail of [id] (null: the built-in GIF); blocks, so call it off the main thread. */
+    fun gifThumbnail(id: String?): GifFrames? = gifLibrary.thumbnail(id)
+
+    private fun showGif(frames: GifFrames) {
+        ProjectionAnimation.gif = frames
         playbackController.renderSingleFrame()
-        return true
     }
 
     fun togglePlayPause() {
