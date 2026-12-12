@@ -75,7 +75,7 @@ object FlashlightReplayMain {
             PassiveTracker(
                 cloud, meta.camera, meta.fullWidth, meta.fullHeight, meta.step, CpuPoseScorer(threads),
                 config = trackerConfigFromEnv(),
-                localizerConfig = com.x3dled.core.flashlight.PassiveLocalizer.Config(houghThreads = houghThreads)
+                localizerConfig = locConfigFromEnv(com.x3dled.core.flashlight.PassiveLocalizer.Config(houghThreads = houghThreads))
             )
         val diag by lazy { com.x3dled.core.flashlight.PassiveLocalizer(cloud, com.x3dled.core.flashlight.CameraGeometry(meta.camera), meta.fullWidth, meta.fullHeight) }
         val csv = out?.printWriter()?.also { it.println(FlashlightRecording.OUTCOME_HEADER) }
@@ -94,7 +94,9 @@ object FlashlightReplayMain {
         FlashlightRecording.forEachFrame(d) { f ->
             if (t0 == 0L) t0 = f.timeNs
             if (n++ % every != 0 || n - 1 < first || n - 1 > last) return@forEachFrame
-            val rot = f.rot ?: return@forEachFrame
+            val rot = f.rot?.let { r0 ->
+                ROT_ERR?.let { e -> mul(com.x3dled.core.colorscan.CsMath.rodrigues(doubleArrayOf(Math.toRadians(e[0]), Math.toRadians(e[1]), 0.0)), r0) } ?: r0
+            } ?: return@forEachFrame
             com.x3dled.core.flashlight.PassiveLocalizer.debugTruth =
                 truth[n - 1]?.let { t -> doubleArrayOf(t[0], t[1], t[2], Math.toRadians(t[3])) }
             com.x3dled.core.flashlight.PassiveLocalizer.debugRanks = null
@@ -161,6 +163,7 @@ object FlashlightReplayMain {
     }
 
     private val TILT_SCAN = System.getenv("PL_TILTSCAN") != null
+    private val ROT_ERR = System.getenv("PL_ROTERR")?.split(",")?.map { it.toDouble() }
 
     /** Tuning experiments: PL_CFG="blend=0.3,yawBlend=0.1,..." overrides tracker settings. */
     private fun trackerConfigFromEnv(): com.x3dled.core.flashlight.PassiveTracker.Config {
@@ -173,6 +176,34 @@ object FlashlightReplayMain {
                 "yawBlend" -> c.copy(yawBlend = d)
                 "tiltBlend" -> c.copy(tiltBlend = d)
                 "tiltFadeSec" -> c.copy(tiltFadeSec = d)
+                "minBright" -> c.copy(minBright = d.toInt())
+                "cycle" -> c.copy(searchPitchCycle = d > 0)
+                "brightShare" -> c.copy(brightShare = d)
+                "minBrightRatio" -> c.copy(minBrightRatio = d)
+                else -> error("unknown setting $k")
+            }
+        }
+        return c
+    }
+    private fun locConfigFromEnv(c0: com.x3dled.core.flashlight.PassiveLocalizer.Config): com.x3dled.core.flashlight.PassiveLocalizer.Config {
+        var c = c0
+        System.getenv("PL_LOC")?.split(",")?.filter { it.contains("=") }?.forEach { kv ->
+            val (k, v) = kv.split("=")
+            if (k == "refineGates") {
+                c = c.copy(refineGatesPx = v.split(":").map { it.toDouble() }.toDoubleArray())
+                return@forEach
+            }
+            val d = v.toDouble()
+            c = when (k) {
+                "finishTilts" -> c.copy(finishTilts = d.toInt())
+                "finishTiltDeg" -> c.copy(finishTiltDeg = d)
+                "tiltSeeds" -> c.copy(tiltSeeds = d.toInt())
+                "minDist" -> c.copy(minDist = d)
+                "houghDistMin" -> c.copy(houghDistMin = d)
+                "houghBackM" -> c.copy(houghBackM = d)
+                "houghSpanMarginDeg" -> c.copy(houghSpanMarginDeg = d)
+                "houghInnerFrac" -> c.copy(houghInnerFrac = d)
+                "coneMarginM" -> c.copy(coneMarginM = d)
                 else -> error("unknown setting $k")
             }
         }

@@ -57,6 +57,8 @@ class PassiveTracker(
         val maxTiltDeg: Double = 8.0,
         /** When a frame finds nothing, it is tried again with the sensor's pitch this far off. */
         val pitchTriesDeg: DoubleArray = doubleArrayOf(3.0, -3.0),
+        /** Whether the full search also takes the pitches in turn (one per frame). */
+        val searchPitchCycle: Boolean = true,
         /**
          * More tries find more wrong poses by chance: a fix from a retry, or from the search near
          * the last fix, must explain this share of the spots in the tree.
@@ -66,7 +68,9 @@ class PassiveTracker(
         val litLevel: Int = 6,
         /** LEDs at least this share of the brightest are "bright" (when at least [minBright]). */
         val brightShare: Double = 0.5,
-        val minBright: Int = 30
+        val minBright: Int = 30,
+        /** ...and only when they are at least this many times as bright as the other lit LEDs (median). */
+        val minBrightRatio: Double = 8.0
     )
 
     val ledCount = cloud.ledCount
@@ -135,7 +139,14 @@ class PassiveTracker(
                 val b = BooleanArray(l.size) { l[it] >= cut }
                 val nb = b.count { it }
                 val nl = mask!!.count { it }
-                b.takeIf { nb >= config.minBright && nb <= 0.8 * nl }
+                // A brightened glow (while finding the tree) is seen as well as the beam.
+                val rest = IntArray(nl - nb.coerceAtMost(nl)).also { r ->
+                    var j = 0
+                    for (k in l.indices) if (mask[k] && !b[k] && j < r.size) r[j++] = l[k]
+                }
+                rest.sort()
+                val glow = if (rest.isEmpty()) 0 else rest[rest.size / 2]
+                b.takeIf { nb >= config.minBright && nb <= 0.8 * nl && top >= config.minBrightRatio * glow }
             }
         val age = (timeNs - lastFixNs) / 1e9
         val raw = lastRaw
@@ -153,7 +164,7 @@ class PassiveTracker(
         val pitches = doubleArrayOf(0.0) + config.pitchTriesDeg
         fun tiltFor(k: Int) = if (k == 0) tilt else withPitch(rot, tilt, pitches[k])
         fun ok(o: PassiveLocalizer.Outcome, k: Int) =
-            o.fix != null && (k == 0 && o.reason != "near" || o.inliers >= config.retryInlierShare * o.inTree)
+            o.fix != null && (k == 0 && (o.reason == "found" || o.reason == "tracked") || o.inliers >= config.retryInlierShare * o.inTree)
         var out: PassiveLocalizer.Outcome? = null
         if (near != null) {
             for (k in pitches.indices) {
@@ -167,7 +178,7 @@ class PassiveTracker(
             }
         }
         if (out?.fix == null && canSearch) {
-            val k = if (spots.count < MIN_RETRY_SPOTS) 0 else searchTurn++ % pitches.size
+            val k = if (spots.count < MIN_RETRY_SPOTS || !config.searchPitchCycle) 0 else searchTurn++ % pitches.size
             val o = localizer.locate(spots, rot, mask, null, hint, bright, tol, null, true, tiltFor(k))
             out = if (ok(o, k)) o else if (o.fix != null) o.withoutFix("weak retry") else o
         }

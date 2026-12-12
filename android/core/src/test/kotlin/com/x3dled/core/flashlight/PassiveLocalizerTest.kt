@@ -158,6 +158,34 @@ class PassiveLocalizerTest {
     }
 
     @Test
+    fun findsThePhoneCloseUpWithTheSensorsTiltOff() {
+        // 1.5 m from the trunk, the tree filling the view, the sensor's gravity 2 degrees off
+        // (walking) and nothing yet known about it.
+        val rnd = Random(12)
+        val loc = PassiveLocalizer(cloud, CameraGeometry(cam0), w, h)
+        var found = 0
+        for (k in 0 until 4) {
+            val az = rnd.nextDouble(0.0, 2 * PI)
+            val eye = doubleArrayOf(1.5 * cos(az), 1.5 * sin(az), 1.1)
+            val pose = lookAt(eye, doubleArrayOf(0.0, 0.0, 0.85))
+            val yaw = rnd.nextDouble(-PI, PI)
+            val rot = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(0.0, 0.0, -yaw)), sensorRot(pose, cam0.sensorOrientation))
+            val t = rnd.nextDouble(0.0, 2 * PI)
+            val sensor = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(0.035 * cos(t), 0.035 * sin(t), 0.0)), rot)
+            // Spots come strongest first: in no particular order across the tree.
+            val sp0 = spots(Scene(pose, eye, rot, yaw), cam0, null, rnd)
+            val order = (0 until sp0.count).shuffled(rnd)
+            val sp = Spots(sp0.count, FloatArray(sp0.count) { sp0.x[order[it]] }, FloatArray(sp0.count) { sp0.y[order[it]] }, FloatArray(sp0.count) { 100f })
+            val out = loc.locate(sp, sensor)
+            println("close up: $out")
+            val fix = out.fix ?: continue
+            assertTrue(err(fix.eye, eye) < 0.15)
+            found++
+        }
+        assertTrue(found >= 3)
+    }
+
+    @Test
     fun noTreeGivesNoFix() {
         val rnd = Random(9)
         val loc = PassiveLocalizer(cloud, CameraGeometry(cam0), w, h)

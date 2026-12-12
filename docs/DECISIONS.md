@@ -793,3 +793,44 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - The glow boost comes back after 2.5 s without a fix, but only to half strength, and goes within half a second of the next fix. By then the beam points at the wrong place anyway; before the first fix it still rises to full.
 - **Results**: no wrong fixes on any of the six takes. The fix counts are 65 (take 3), 133 (take 2), 82, 99 and 183 (latest take, was 182).
 - **Tools**: `PL_CFG=blend=…,yawBlend=…,tiltBlend=…,tiltFadeSec=…` overrides tracker settings in replays. `PL_BEAMLOG=1` prints the beam error per frame.
+
+### 6.40 Passive Localization: Tilt Retries, Visible-Side Voting, Cone-Based Distance Limit, Smooth Glow Boost (2026-12-12)
+
+- **Take analysed**: one 91 s take (534 frames) of walking up to and around the tree. The tracker lost the tree for 6–13 s at a time, always within about 1 m of the trunk. Each loss brought the glow boost on, sometimes while the beam (held by the rotation sensor) still looked right.
+- **Why close-up searches failed**:
+  - The frames were fine: they had 150–330 spots. Searching them again with the sensor's tilt changed by 2° found most of them with 3–4 times the matches.
+  - Feeding a known-good frame a sensor 1.1° off still put the right Hough cell first. The polish (azimuth, distance, height and heading, with the tilt held) then moved the eye to make up for the tilt. The 6-DoF refinement's gates held it there: the wrong match set agrees with itself.
+  - Walking throws the sensor's gravity off by 2–4°, so close up this was the main cause of losses.
+- **Tilt retry**:
+  - When no candidate passes, the best polished cell is polished and refined again from 8 tilts 2° off the sensor's (`finishTilts`, `finishTiltDeg`, `tiltSeeds`). This costs about 12k extra pose scores, and only on failed searches.
+  - A fix found this way ("…, tilted") must explain 30% of the spots in the tree outline, like the pitch retries.
+  - Refining from tilted axes alone, without a new polish, did not help, and neither did wider refinement gates.
+  - The pitch retries of the full search stay: dropping them cost fixes.
+- **Bright voters only with real contrast**:
+  - With the glow boosted, the beam is only about 4.6 times as bright as the glow (14 times normally). The camera's brightest 100 spots are then mostly glow LEDs, and voting with only the beam's LEDs failed.
+  - The beam's LEDs now vote alone only when they are at least 8 times the median of the other lit LEDs (`minBrightRatio`).
+- **Voting from the visible side**:
+  - In the Hough search an LED votes for an eye only if it is not more than 5 cm behind the trunk as seen from there (`houghBackM`). Most far-side LEDs are hidden by the branches.
+  - This also makes the search faster.
+- **Skipping eyes the tree would look too small from**:
+  - Distances from which the whole tree (radius and height from the map) would span less than the spots do (their middle 80%, plus 4°) are not searched (`houghSpanMarginDeg`).
+  - This removed false peaks 3–5 m out when the tree filled the view.
+- **Outer LEDs only (tested, not adopted)**:
+  - Letting only LEDs at least half (or 0.35) of the tree's radius out vote helped the far takes and cost the close ones.
+  - The fix totals over the 7 takes were within noise. It is left in as `houghInnerFrac`, off.
+- **Distance limit from the tree's shape**:
+  - `TreeCone` takes the radius that 90% of the LEDs lie within, per eighth of the tree's height.
+  - The eye must be at least that radius less 5 cm from the trunk axis at its own height, and at least 0.1 m (was a flat 0.35 m). The Hough search starts at 0.2 m (was 0.4 m) and skips heights inside the cone.
+  - Holding the phone at arm level beside the tree, inside the bottom's radius, is now allowed.
+- **Glow boost**:
+  - Processed frames come as seldom as once a second while the tracker searches. The boost was updated only on processed frames, so it rose in visible steps of up to 0.3.
+  - `FlashlightAnimation.findBoost` is now the `GlowBoost` itself. Every LED frame reads `levelAt(now)`, which carries the ramp on between camera frames.
+  - After the first fix it waits 3 s (was 2.5 s) and rises at 0.15/s (was 0.4/s) to half strength. It falls at 1/s (was 2/s).
+- **Camera gain**:
+  - In this take the controller was already at the 8 ms blur cap with ISO 800–3200 most of the time, and at ISO 3200 it still placed 83% of frames.
+  - The failed frames had plenty of spots, so more gain, longer exposures or alternating short and long exposures would not have helped them. Not pursued.
+- **Results**:
+  - Fixes over seven takes rose from 1002 to 1061, with no wrong fixes (truth takes: 71/72 and 124/140 good, rest unverified).
+  - On the new take: 429 fixes (was 410), the longest loss down from 12.8 s to about 7 s, and replay wall time 30 ms a frame (was 25).
+  - Beam error while still: median 0.3°, p90 about 1.5°. Larger beam moves come after 0.5–1.5 s without a fix (median 4.6°), and from moving close up: the IMU gives no translation.
+- **Tools**: `PL_LOC=finishTilts=…,houghBackM=…,houghInnerFrac=…,…` overrides localizer settings in replays. `PL_ROTERR=x,y` adds a sensor tilt error (degrees) to every frame. `PL_CFG` also takes `minBright`, `brightShare`, `minBrightRatio` and `cycle`.

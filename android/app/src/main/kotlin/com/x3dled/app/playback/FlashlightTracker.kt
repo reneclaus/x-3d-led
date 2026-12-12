@@ -201,7 +201,8 @@ class FlashlightTracker(private val context: Context) : AimSource {
         pose = FlashlightPose(height, model ?: CameraModel(0.62, 0.47, 90)).apply { easeSec = EASE_SEC }
         FlashlightAnimation.aim = null
         FlashlightAnimation.searching = true
-        FlashlightAnimation.findBoost = 0f
+        boost.reset()
+        FlashlightAnimation.findBoost = boost
         java.util.Arrays.fill(historyNs, 0L)
         java.util.Arrays.fill(gyro, 0.0)
         sm.registerListener(sensorListener, sensor, SENSOR_PERIOD_US, sh)
@@ -306,7 +307,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
             val t = tr.tiltAt(timeNs)
             pose?.let { p -> synchronized(poseLock) { p.setTilt(t) } }
         }
-        FlashlightAnimation.findBoost = boost.update(timeNs, step.accepted).toFloat()
+        boost.update(timeNs, step.accepted)
         adjustExposure(tr.lastSpots, img, lost = (System.nanoTime() - tr.lastFixNs) > 1_000_000_000L)
         writer?.let {
             it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, iso, rot, w, h, img.copyOf()))
@@ -453,7 +454,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
         haveRotation = false
         FlashlightAnimation.aim = null
         FlashlightAnimation.searching = false
-        FlashlightAnimation.findBoost = 0f
+        FlashlightAnimation.findBoost = null
         publish(null)
     }
 

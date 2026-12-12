@@ -68,12 +68,24 @@ class PassiveLocalizer(
         val maxRunnerUpShare: Double = 0.8,
         val distinctM: Double = 0.6,
         val maxRmsPx: Double = 3.0,
-        val minDist: Double = 0.35,
+        /**
+         * The phone is not inside the tree: at its height, at least the tree's radius there
+         * ([TreeCone]) less [coneMarginM] from the trunk (the branch tips give), and at least
+         * [minDist]; at most [maxDist].
+         */
+        val minDist: Double = 0.1,
+        val coneMarginM: Double = 0.05,
         val maxDist: Double = 8.0,
         /** Hough search ([houghHypotheses]): grid steps and ranges, and how many spots / LEDs vote. */
         val hough: Boolean = true,
         val houghAzDeg: Double = 3.0,
-        val houghDistMin: Double = 0.4,
+        val houghDistMin: Double = 0.2,
+        /** An LED votes for an eye only on its side of the tree: at most this far behind the trunk (m) as seen from it. */
+        val houghBackM: Double = 0.05,
+        /** Distances from which the whole tree would look smaller than the spots' spread (by this much) are not searched. */
+        val houghSpanMarginDeg: Double = 4.0,
+        /** Only LEDs at least this share of the tree's radius out from the trunk vote (deeper ones are often hidden). */
+        val houghInnerFrac: Double = 0.0,
         val houghDistMax: Double = 5.0,
         val houghDistRatio: Double = 1.15,
         val houghHMin: Double = -0.3,
@@ -98,7 +110,14 @@ class PassiveLocalizer(
         val localAzDeg: Double = 30.0,
         val localDistRatio: Double = 1.6,
         val localYawDeg: Double = 8.0,
-        val localTopK: Int = 6
+        val localTopK: Int = 6,
+        /**
+         * When no candidate passes, the best [tiltSeeds] polished cells are polished again from
+         * this many tilts this far off the sensor's.
+         */
+        val finishTilts: Int = 8,
+        val finishTiltDeg: Double = 2.0,
+        val tiltSeeds: Int = 1
     )
 
     /** The last fix, for tracking. */
@@ -159,6 +178,12 @@ class PassiveLocalizer(
     private val mapped = cloud.leds.indices.filter { cloud.leds[it].status != LedStatus.UNSEEN }.toIntArray()
     private val allPts = Array(mapped.size) { k -> cloud.leds[mapped[k]].let { doubleArrayOf(it.x, it.y, it.z) } }
     private val centre = DoubleArray(3) { a -> allPts.sumOf { it[a] } / allPts.size.coerceAtLeast(1) }
+    private val cone = TreeCone(allPts)
+    private val treeRadius = allPts.maxOfOrNull { cone.radiusAt(it[2]) } ?: 0.0
+    private val treeHeight = (allPts.maxOfOrNull { it[2] } ?: 0.0) - (allPts.minOfOrNull { it[2] } ?: 0.0)
+
+    /** How close to the trunk axis the eye may be at height [z] (see [Config.minDist]). */
+    private fun minDistAt(z: Double) = maxOf(config.minDist, cone.radiusAt(z) - config.coneMarginM)
     private val fx = width / (2.0 * geometry.camera.tanHalfX)
     private val fy = height / (2.0 * geometry.camera.tanHalfY)
     private val lw = (width + config.cellPx - 1) / config.cellPx
@@ -262,7 +287,8 @@ class PassiveLocalizer(
                                 sd.az + a,
                                 sd.d * (1 + dd * config.polishDistFrac * f),
                                 sd.h + dh * config.polishHeightM * f,
-                                sd.yaw + a + dy * config.polishYawDeg * f * PI / 180
+                                sd.yaw + a + dy * config.polishYawDeg * f * PI / 180,
+                                sd.axes
                             )
                         )
                     }
@@ -301,6 +327,21 @@ class PassiveLocalizer(
             return Cand(pose, evaluate(pose))
         }
 
+        // The polish and refinement do not get past a sensor tilt more than about a degree off
+        // (close up, the polish moves the eye to make up for it and the refinement's gates hold
+        // it there), so when nothing passes, the best few polished cells are polished again
+        // from tilts a little off the sensor's.
+        fun tiltRetry(polished: List<Pair<Hyp, Int>>): List<Cand> {
+            if (config.finishTilts == 0) return emptyList()
+            val a = config.finishTiltDeg * PI / 180
+            val ms = List(config.finishTilts) { k ->
+                val t = 2 * PI * k / config.finishTilts
+                com.x3dled.core.colorscan.CsMath.mul3(com.x3dled.core.colorscan.CsMath.rodrigues(doubleArrayOf(a * cos(t), a * sin(t), 0.0)), m)
+            }
+            val seeds = polished.take(config.tiltSeeds).flatMap { (h, _) -> ms.map { mk -> Hyp(h.az, h.d, h.h, h.yaw, mk) } }
+            return polish(seeds).sortedByDescending { it.second }.take(config.refineK).map { (h, _) -> finish(h) }
+        }
+
         if (prior != null) {
             val e = prior.eye
             val seed = Hyp(atan2(e[1], e[0]), hypot(e[0], e[1]), e[2], prior.yawRad)
@@ -328,7 +369,16 @@ class PassiveLocalizer(
         val tolRad = yawTolDeg * PI / 180
 
         /** The best of [cands] (within the heading window), its runner-up, and the outcome. */
-        fun decide(cands: List<Cand>, polished: List<Pair<Hyp, Int>>, hint: Double?, tol: Double, tracked: Boolean, searched: Boolean, okReason: String): Outcome? {
+        fun decide(
+            cands: List<Cand>,
+            polished: List<Pair<Hyp, Int>>,
+            hint: Double?,
+            tol: Double,
+            tracked: Boolean,
+            searched: Boolean,
+            okReason: String,
+            retried: List<Cand> = emptyList()
+        ): Outcome? {
             val best =
                 cands.filter { hint == null || kotlin.math.abs(wrap(yawOf(m, it.pose) - hint)) <= tol }
                     .maxWithOrNull(compareBy<Cand> { it.ev.inliers }.thenByDescending { it.ev.rmsPx })
@@ -344,7 +394,8 @@ class PassiveLocalizer(
             val fix = if (ok) fixOf(m, rawM, best.pose, best.ev) else null
             return Outcome(
                 fix, nSpots, pts.size, best.ev.inliers, best.ev.inTree, runnerUp, best.ev.rmsPx,
-                tracked, searched, nHyp, ms(t0), scoreNs / 1e6, if (ok) okReason else rejectReason(best.ev, runnerUp)!!,
+                tracked, searched, nHyp, ms(t0), scoreNs / 1e6,
+                if (!ok) rejectReason(best.ev, runnerUp)!! else if (retried.any { it === best }) "$okReason, tilted" else okReason,
                 best.pose, best.ev.chance, best.ev.gatePx
             )
         }
@@ -362,7 +413,11 @@ class PassiveLocalizer(
             )
             val polished = polish(hh.map { it.first }).sortedByDescending { it.second }
             val cands = polished.take(config.refineK).map { (h, _) -> finish(h) }
-            val o = decide(cands, polished, near.yawRad, tol, tracked = true, searched = false, okReason = "near")
+            var o = decide(cands, polished, near.yawRad, tol, tracked = true, searched = false, okReason = "near")
+            if (o?.fix == null) {
+                val more = tiltRetry(polished)
+                o = decide(cands + more, polished, near.yawRad, tol, tracked = true, searched = false, okReason = "near", retried = more) ?: o
+            }
             if (o?.fix != null) return o
             localMiss = o
             if (DEBUG) println("  local search: ${ms(t0)} ms, ${o ?: "no candidate"}")
@@ -418,15 +473,22 @@ class PassiveLocalizer(
             }
         }
         if (DEBUG) println("  finish: ${ms(tF)} ms")
-        return decide(cands, polished, yawHint, tolRad, prior != null, true, "found")
+        var found = decide(cands, polished, yawHint, tolRad, prior != null, true, "found")
+        if (found?.fix == null) {
+            val more = tiltRetry(polished)
+            if (DEBUG) for (c in more) println("  tilt cand -> inl=${c.ev.inliers} eye=${c.pose.centre().joinToString { "%.2f".format(it) }}")
+            found = decide(cands + more, polished, yawHint, tolRad, prior != null, true, "found", retried = more) ?: found
+        }
+        return found
             ?: Outcome(null, nSpots, pts.size, 0, 0, 0, 0.0, prior != null, true, nHyp, ms(t0), scoreNs / 1e6, "no candidate")
     }
 
     /** A candidate: the eye at azimuth [az], distance [d] from the trunk, height [h]; heading offset [yaw]. */
-    private inner class Hyp(val az: Double, val d: Double, val h: Double, val yaw: Double) {
+    private inner class Hyp(val az: Double, val d: Double, val h: Double, val yaw: Double, val axes: DoubleArray? = null) {
         fun eye() = doubleArrayOf(d * cos(az), d * sin(az), h)
 
-        fun pose(m: DoubleArray) = poseFrom(m, yaw, eye())
+        /** With the sensor's axes [m], unless this hypothesis has its own (a tilt retry). */
+        fun pose(m: DoubleArray) = poseFrom(axes ?: m, yaw, eye())
     }
 
     private fun intrinsics() =
@@ -446,6 +508,7 @@ class PassiveLocalizer(
         val inTree: Int,
         val rmsPx: Double,
         val eyeDist: Double,
+        val eyeZ: Double,
         val chance: Double,
         val gatePx: Double
     )
@@ -459,7 +522,7 @@ class PassiveLocalizer(
             ev.inliers < config.minOverChance * ev.chance + config.minInliers -> "no better than chance"
             runnerUp > config.maxRunnerUpShare * ev.inliers -> "ambiguous"
             ev.rmsPx > config.maxRmsPx * ev.gatePx / config.inlierPx -> "loose fit"
-            ev.eyeDist !in config.minDist..config.maxDist -> "implausible distance"
+            ev.eyeDist < minDistAt(ev.eyeZ) || ev.eyeDist > config.maxDist -> "implausible distance"
             else -> null
         }
 
@@ -483,7 +546,8 @@ class PassiveLocalizer(
     }
 
     /** [poseFrom] for a [Hyp], written as floats (R row-major, t) into [out] at [o]. */
-    private fun packPose(m: DoubleArray, hy: Hyp, out: FloatArray, o: Int) {
+    private fun packPose(m0: DoubleArray, hy: Hyp, out: FloatArray, o: Int) {
+        val m = hy.axes ?: m0
         val c = cos(hy.yaw)
         val s = sin(hy.yaw)
         val ex = hy.d * cos(hy.az)
@@ -675,7 +739,8 @@ class PassiveLocalizer(
             te = DoubleArray(ns) { t0[order[it]] }
             bs = DoubleArray(ns) { b0[order[it]] }
         }
-        val leds = if (voters.size <= c.houghLeds) voters else Array(c.houghLeds) { voters[(it.toLong() * voters.size / c.houghLeds).toInt()] }
+        val outer = if (c.houghInnerFrac <= 0) voters else voters.filter { hypot(it[0], it[1]) >= c.houghInnerFrac * cone.radiusAt(it[2]) }.toTypedArray().takeIf { it.size >= c.minInliers } ?: voters
+        val leds = if (outer.size <= c.houghLeds) outer else Array(c.houghLeds) { outer[(it.toLong() * outer.size / c.houghLeds).toInt()] }
         val nY = kotlin.math.round(360.0 / c.houghYawDeg).toInt()
         // With a heading hint only a window of headings is open.
         val hintBin = yawHint?.let { ((wrap(it) / yawStep).toInt() % nY + nY) % nY } ?: -1
@@ -695,13 +760,40 @@ class PassiveLocalizer(
             k0Az = kc - kh
             nAz = minOf(nAzAll, 2 * kh + 1)
         }
+        // The spots' spread (most of them, not counting a few stray lights): from too far, the
+        // whole tree would look smaller than that.
+        var spanB = 0.0
+        var spanE = 0.0
+        if (ns >= 10) {
+            val el = DoubleArray(ns) { kotlin.math.atan(te[it]) }.also { it.sort() }
+            spanE = el[(ns * 9) / 10] - el[ns / 10]
+            // Bearings about their circular mean.
+            var cx = 0.0
+            var cy = 0.0
+            for (i in 0 until ns) {
+                cx += cos(bs[i] * yawStep)
+                cy += sin(bs[i] * yawStep)
+            }
+            val mean = atan2(cy, cx)
+            val dev = DoubleArray(ns) { wrap(bs[it] * yawStep - mean) }.also { it.sort() }
+            spanB = dev[(ns * 9) / 10] - dev[ns / 10]
+        }
+        val margin = c.houghSpanMarginDeg * PI / 180
         val dists = ArrayList<Double>()
         run {
             var d = c.houghDistMin
             while (d <= c.houghDistMax) {
-                if (d >= dMin / c.houghDistRatio && d <= dMax * c.houghDistRatio) dists.add(d)
+                val wide = if (d <= treeRadius) 2 * PI else 2 * kotlin.math.asin(treeRadius / d)
+                val tall = if (d <= treeRadius) PI else 2 * atan2(treeHeight / 2, d - treeRadius)
+                if (d >= dMin / c.houghDistRatio && d <= dMax * c.houghDistRatio && spanB <= wide + margin && spanE <= tall + margin) dists.add(d)
                 d *= c.houghDistRatio
             }
+        }
+
+        // Eyes inside the tree are not searched: for each distance, the lowest height row outside it.
+        val nRows = ((c.houghHMax - c.houghHMin) / c.houghHStep).toInt() + 1
+        val firstRow = IntArray(dists.size) { di ->
+            (0 until nRows).firstOrNull { r -> dists[di] >= minDistAt(c.houghHMin + (r + 0.5) * c.houghHStep) } ?: nRows
         }
 
         /** The best (h, yaw) cell of each (az, d) for azimuth steps [k0] until [k1]. */
@@ -717,9 +809,14 @@ class PassiveLocalizer(
             val nbr = c.houghNeighbourBins
             val out = ArrayList<Peak>((k1 - k0) * dists.size)
             val seg = IntArray(12)
+            val side = BooleanArray(nl)
             for (k in k0 until k1) {
                 val az = k * c.houghAzDeg * PI / 180
-                for (d in dists) {
+                val ca = cos(az)
+                val sa = sin(az)
+                for (j in 0 until nl) side[j] = leds[j][0] * ca + leds[j][1] * sa >= -c.houghBackM
+                for ((di, d) in dists.withIndex()) {
+                    val r0 = firstRow[di]
                     val ex = d * cos(az)
                     val ey = d * sin(az)
                     for (j in 0 until nl) {
@@ -731,6 +828,7 @@ class PassiveLocalizer(
                     java.util.Arrays.fill(acc, 0)
                     java.util.Arrays.fill(rows, 0)
                     for (j in 0 until nl) {
+                        if (!side[j]) continue
                         val zj = (leds[j][2] - c.houghHMin) * invH
                         val rj = rho[j] * invH
                         val bj = bl[j] + nY // keep the difference positive
@@ -758,7 +856,7 @@ class PassiveLocalizer(
                         }
                         for (sg in 0 until nSeg) for (i in seg[2 * sg] until seg[2 * sg + 1]) {
                             val hf = zj - rj * te[i]
-                            if (hf < 0.0 || hf >= nH) continue
+                            if (hf < r0 || hf >= nH) continue
                             var yb = (bj - bs[i]).toInt()
                             if (yb >= nY) yb -= nY
                             if (yb >= nY) yb -= nY
@@ -1071,7 +1169,7 @@ class PassiveLocalizer(
         }
         val chance = if (bw * bh < 1.0) 0.0 else inTree * minOf(1.0, inView * PI * gate * gate / (bw * bh))
         val c = pose.centre()
-        return Eval(si.size, inTree, rms, hypot(c[0], c[1]), chance, gate)
+        return Eval(si.size, inTree, rms, hypot(c[0], c[1]), c[2], chance, gate)
     }
 
     private fun dist(a: DoubleArray, b: DoubleArray) =

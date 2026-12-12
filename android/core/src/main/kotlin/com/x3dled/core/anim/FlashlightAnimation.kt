@@ -35,11 +35,11 @@ object FlashlightAnimation : LedAnimation {
     @Volatile var searching: Boolean = false
 
     /**
-     * 0..1: how far the tracker has raised the glow because the camera cannot find the tree (the
-     * glow too dim for it). At 1 every LED shows a neutral [FIND_LEVEL] (times the brightness),
-     * which the camera sees far better than the dim blue glow.
+     * How far the tracker has raised the glow because the camera cannot find the tree (the glow
+     * too dim for it), 0..1, read each frame; null for none. At 1 every LED shows a neutral
+     * [FIND_LEVEL] (times the brightness), which the camera sees far better than the dim blue glow.
      */
-    @Volatile var findBoost: Float = 0f
+    @Volatile var findBoost: com.x3dled.core.flashlight.GlowBoost? = null
 
     /** The boosted glow's level per channel at [findBoost] 1 (before brightness). */
     const val FIND_LEVEL = 110.0
@@ -91,7 +91,7 @@ object FlashlightAnimation : LedAnimation {
         val beamB = 235.0 - 135.0 * warmth
         val ambient = params.flashlightAmbient.toDouble().coerceIn(0.0, 0.5)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-        val boost = findBoost.toDouble().coerceIn(0.0, 1.0)
+        val boost = (findBoost?.levelAt(System.nanoTime()) ?: 0.0).coerceIn(0.0, 1.0)
         // The glow, raised towards a neutral find level while the tracker looks for the tree.
         val glowR = 40.0 * ambient + (FIND_LEVEL - 40.0 * ambient).coerceAtLeast(0.0) * boost
         val glowG = 70.0 * ambient + (FIND_LEVEL - 70.0 * ambient).coerceAtLeast(0.0) * boost
