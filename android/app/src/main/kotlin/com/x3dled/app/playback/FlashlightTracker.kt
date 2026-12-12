@@ -249,8 +249,8 @@ class FlashlightTracker(private val context: Context) : AimSource {
                 for (i in 0 until sw * sh) img[i] = (floats[i] + 0.5f).toInt().coerceAtMost(255).toByte()
                 val timeNs = f.timeNs
                 val exposure = cam.exposure?.timeUs?.toInt() ?: 0
-                // The orientation halfway through the exposure, and the readout (rolling shutter):
-                // replays fit the camera as about [ROT_DELAY_NS] later than the frame's stamp.
+                // The orientation halfway through the exposure, shifted by [ROT_DELAY_NS]: replays
+                // of recorded takes fit the camera best with the rotation read 35 ms before that.
                 val rot = rotationAt(timeNs + exposure * 500L + ROT_DELAY_NS)
                 wh.post {
                     val t0 = System.nanoTime()
@@ -340,7 +340,10 @@ class FlashlightTracker(private val context: Context) : AimSource {
             val t = tr.tiltAt(timeNs)
             pose?.let { p -> synchronized(poseLock) { p.setTilt(t) } }
         }
-        boost.update(timeNs, step.accepted)
+        // Now, not the frame's time: the glow is drawn at System.nanoTime, and a search can take
+        // most of a second, during which it kept rising; updating at the frame's time would set
+        // it back to where it was then (a visible drop on a fix).
+        boost.update(System.nanoTime(), step.accepted)
         adjustExposure(tr.lastSpots, img, lost = (System.nanoTime() - tr.lastFixNs) > 1_000_000_000L)
         writer?.let {
             it.addFrame(FlashlightRecording.Frame(timeNs, exposureUs, iso, rot, w, h, img.copyOf()))
@@ -495,7 +498,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private companion object {
         const val TAG = "FlashlightTracker"
         const val SENSOR_PERIOD_US = 10_000
-        const val ROT_DELAY_NS = 25_000_000L
+        const val ROT_DELAY_NS = -35_000_000L
         /** The time a frame should take on the localizer's thread, for the performance hint. */
         const val HINT_TARGET_NS = 30_000_000L
 

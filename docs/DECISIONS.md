@@ -857,3 +857,42 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - The Hough vote, though, is one independent accumulator per (azimuth, distance) cell, a good fit for a compute shader. Moving it to the GPU is the next step for searching every frame and over several tilts.
 - **Glow boost**: LEDs are linear, so a straight blend took a dim channel (red at 4) to 9 within the first 5% of the boost, which looks like a jump. Each channel now blends in gamma-encoded values (γ 2.2).
 - **Tools**: `PL_WIDE=1` makes replays search as with the GPU scorer. On the phone: `adb push` the debug APK and a recording to `/data/local/tmp`, then `CLASSPATH=/data/local/tmp/app-debug.apk app_process / com.x3dled.core.cli.FlashlightReplayMain /data/local/tmp/<rec> --out /data/local/tmp/o.csv` (prefix `taskset <mask>` to pin cores).
+
+### 6.42 Passive Localization: Hough Vote on the GPU, Spinning on GPU Fences, Rotation Timing, Glow Fixes (2026-12-12)
+
+- **Take** (49 s, GPU scorer): there was still drift, most of all from far away. Tracking was lost close up while walking from one side of the tree to the other. The glow was smoother but still stepped.
+  - In the app, searches took a median of 567 ms (p90 1.1 s), against 650 ms before 6.41. Tracking frames took 21 ms.
+- **Hough vote on the GPU** (`HoughVoter`, `HoughJob`, `HoughResult` in `Hough.kt`; `GlPoseScorer.vote`):
+  - The vote moved out of the localizer into a voter. `CpuHoughVoter` is the old code, unchanged. `PoseScorer.hough` gives a device's voter.
+  - The compute shader runs one work group per (azimuth, distance) cell, with the (height, heading) accumulator in shared memory as 16-bit counters. It handles up to 320 LEDs and falls back to the CPU otherwise.
+  - It tries every spot–LED pair, even with a heading window. Picking out each LED's spots first, as the CPU does (binary searches and a prefix sum per cell), made it slower: the pairs outside the window are cheap to drop.
+  - Votes per row are summed after voting, not counted with a second atomic per pair.
+  - Compared with the CPU on the take (`HoughBench --check`), scores differ by more than 1 in 0.5% of cells, and the best bin differs in 3.6%. The causes are floats and ties. Fixes are the same.
+  - Warm, on the phone: an open vote over 960 cells takes 18–20 ms (one CPU thread: 125 ms). A full search inside a heading window takes 5–9 ms (CPU: 17 ms). Small local votes (170 cells) take about 3 ms either way, which is the GPU's fixed cost.
+- **Blocking on the GPU slowed the CPU work several times over**:
+  - The GPU path's searches took 290 ms on the phone, against 144 ms for the CPU path. Code that does not touch the GPU ran 6–8 times slower in the GPU run: the median-seed hypotheses took 36 ms against 4.6 ms, and refinement 21 ms against 3.4 ms.
+  - The cause: a thread that sleeps in the driver waiting for the GPU looks idle, so the CPU governor clocks it down.
+  - `GlPoseScorer` now polls a fence (`glClientWaitSync` with zero timeout) instead of blocking. Searches on the phone dropped to 78–84 ms (median; p90 about 125 ms). The CPU path takes 144–200 ms. Mean time per frame went from 49 ms (CPU) to 20 ms.
+  - With polling, small batches pay off too: `HybridPoseScorer` sends batches of 300 poses or more to the GPU (was 2,000). Tracking frames on the phone took 8 ms, against 11 ms.
+- **Per-pose gates** (`PoseScorer.score(..., gates)`):
+  - Each label now also carries the cell's distance to its spot (`PoseScorer.label`, `distCode`).
+  - The polish scores all its seeds in one batch per round, each pose with its own seed's gate, on a label map built for the widest gate. A cell's nearest spot does not depend on the gate, so this matches separate maps up to rounding of the distance codes.
+  - Close up, where every seed had its own gate, the polish used to make one 375-pose call per seed.
+- **Median-seed hypotheses**: these used 1,080 sorts and 170,000 library `atan2`/`hypot` calls per search. They now use `fastAtan2`, `sqrt` and selection (`quantiles`, tested against sorting).
+- **Far-away drift was mostly the camera-to-sensor timing**:
+  - Beam logs (`PL_BEAMLOG`, now also showing the error across the view, distance, height and turn rate) show the beam agreeing with each fix to 0.3° while the phone is still.
+  - After each turn, though, the fixes' heading offset and tilt correction jumped by 2–5° and then eased back over about a second. That is the "shift, then drift".
+  - The offset tracks the turn rate, the sign of a timing error. `PL_ROTSHIFT=<ms>` replays with each frame's rotation moved in time, interpolated between frames.
+  - Moving it 60 ms earlier made consecutive fixes steadier on every take:
+    - Take 220607: heading steps p90 went from 1.58° to 0.84°, and tilt from 1.47° to 1.03°.
+    - Median beam error went from 1.64° to 1.14° (091135), 1.98° to 1.32° (194117), and 3.56° to 2.05° (091314).
+    - Fixes over the ten takes: 1405 against 1372.
+    - Take 220607 found the tree again 5 s sooner after walking round it.
+  - `ROT_DELAY_NS` goes from +25 ms to −35 ms. The 6.37 fit, made against the turn rate, likely had the sign the wrong way round.
+  - Lowering a fix's weight while the phone turns (tested: `1/(1 + (turn/30°/s)²)`) made the beam worse (p90 up 0.2–0.6°): it lags real moves. Not kept.
+- **Lost while walking round the tree**: in the take, only 8 frames were processed over the 6 s walk, because each search took up to 1.7 s. Neither tracking nor a near search can follow the phone across such gaps. The faster GPU path is the fix. Tracking already registers each frame against the LEDs from the last pose and the sensor's rotation, so it is the frame-to-frame camera motion. Carrying LED identities from frame to frame is the next step if the next take still loses track or jumps.
+- **Glow**:
+  - **Drop on a fix**: the boost was updated with the frame's time. A search can take most of a second, and the drawn glow kept rising meanwhile, so a fix set it back to the frame's level, which is a visible drop. It is now updated at `System.nanoTime()`.
+  - **Steps**: each LED now rounds at its own fixed threshold (`FlashlightAnimation.dither`, a golden-ratio sequence). As the glow rises, LEDs step up one by one, scattered over the tree, instead of all together. A dim channel's single step is large: 4 to 5 is a quarter brighter. No LED flickers.
+- **Replays**: with the CPU scorer and the recorded rotations, fixes over the ten takes were 1372 against 1382 (within run-to-run noise). None was a wrong truth frame. Core tests pass.
+- **Tools**: `HoughBench` (debug APK) replays on the phone with the GPU scorer and voter: `CLASSPATH=/data/local/tmp/app-debug.apk app_process / com.x3dled.app.bench.HoughBench <rec> [--check] [--min-big N]`. After the replay it times the last vote against the CPU. `PL_DEBUG` prints per-stage times, including the vote. Replays print the steps between consecutive raw fixes.

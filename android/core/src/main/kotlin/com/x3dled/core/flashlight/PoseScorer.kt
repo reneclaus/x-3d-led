@@ -9,16 +9,17 @@ import java.util.concurrent.Executors
  * [PassiveLocalizer]'s search: for each pose, how many of the frame's spots have a lit LED
  * projecting near them.
  *
- * The frame is given as a label map: each cell holds the index of the spot within the gate of it
- * (or -1), so scoring a pose is one projection and one lookup per LED, and a bit set per pose
- * counts each spot once. That makes it a good fit for a GPU (one work group per pose); this
+ * The frame is given as a label map: each cell holds the index of the nearest spot within the
+ * gate of it (or -1), so scoring a pose is one projection and one lookup per LED, and a bit set
+ * per pose counts each spot once. Each label also carries the cell's distance to its spot (see
+ * [label]), so poses can be scored with gates of their own, below the map's, in one batch. That makes it a good fit for a GPU (one work group per pose); this
  * interface lets the app swap in a GPU scorer while the CPU one serves tests and replays.
  */
 interface PoseScorer {
     /**
      * Sets the frame to score against.
      * @param leds lit LED positions, `3 * nLeds` values (tree frame, metres).
-     * @param labels `lw * lh` spot indices (-1 for none), row-major.
+     * @param labels `lw * lh` labels (-1 for none, else [label]), row-major.
      * @param nSpots spots in the frame; labels are below this, and at most [MAX_SPOTS].
      * @param intr fx, fy, cx, cy mapping normalised camera coordinates to label cells.
      */
@@ -26,9 +27,10 @@ interface PoseScorer {
 
     /**
      * Scores [nPoses] poses, 12 values each in [poses] (R row-major, then t; `x_cam = R X + t`),
-     * into [out].
+     * into [out]. With [gates], pose k counts only cells whose distance code (see [label]) is at
+     * most `gates[k]`; without, every labelled cell.
      */
-    fun score(poses: FloatArray, nPoses: Int, out: IntArray)
+    fun score(poses: FloatArray, nPoses: Int, out: IntArray, gates: IntArray? = null)
 
     fun close() = Unit
 
@@ -37,8 +39,22 @@ interface PoseScorer {
     /** Whether large batches are cheap (a GPU): the search then tries more. */
     val parallel: Boolean get() = false
 
+    /** A Hough voter on the same device (a GPU's), or null to vote on the CPU. */
+    val hough: HoughVoter? get() = null
+
     companion object {
         const val MAX_SPOTS = 1024
+        const val SPOT_BITS = 10
+        const val SPOT_MASK = (1 shl SPOT_BITS) - 1
+
+        /** A cell's distance (squared, in cells) as an integer code, comparable with [gateCode]. */
+        fun distCode(d2Cells: Double): Int = (d2Cells * 1024).toInt().coerceAtMost((1 shl (31 - SPOT_BITS)) - 1)
+
+        /** The code a pose's gate (radius in cells) compares against: cells with a code at most this are in. */
+        fun gateCode(gateCells: Double): Int = distCode(gateCells * gateCells)
+
+        /** A label: the spot and its distance code. */
+        fun label(spot: Int, distCode: Int): Int = spot or (distCode shl SPOT_BITS)
     }
 }
 
@@ -75,24 +91,26 @@ class CpuPoseScorer(private val threads: Int = Runtime.getRuntime().availablePro
         cy = intr[3]
     }
 
-    override fun score(poses: FloatArray, nPoses: Int, out: IntArray) {
+    override fun score(poses: FloatArray, nPoses: Int, out: IntArray, gates: IntArray?) {
         val p = pool
         if (p == null || nPoses < 64) {
-            scoreRange(poses, 0, nPoses, out)
+            scoreRange(poses, 0, nPoses, out, gates)
             return
         }
         val chunk = (nPoses + threads - 1) / threads
         val tasks =
             (0 until threads).map { k ->
-                Callable { scoreRange(poses, k * chunk, minOf(nPoses, (k + 1) * chunk), out) }
+                Callable { scoreRange(poses, k * chunk, minOf(nPoses, (k + 1) * chunk), out, gates) }
             }
         p.invokeAll(tasks).forEach { it.get() }
     }
 
-    private fun scoreRange(poses: FloatArray, from: Int, to: Int, out: IntArray) {
+    private fun scoreRange(poses: FloatArray, from: Int, to: Int, out: IntArray, gates: IntArray?) {
         val bits = LongArray(words)
         for (h in from until to) {
             bits.fill(0L)
+            // Without gates every label is in (codes are non-negative).
+            val gate = gates?.get(h) ?: Int.MAX_VALUE
             val o = 12 * h
             val r0 = poses[o]; val r1 = poses[o + 1]; val r2 = poses[o + 2]
             val r3 = poses[o + 3]; val r4 = poses[o + 4]; val r5 = poses[o + 5]
@@ -110,8 +128,10 @@ class CpuPoseScorer(private val threads: Int = Runtime.getRuntime().availablePro
                 val iu = u.toInt()
                 val iv = v.toInt()
                 if (iu >= lw || iv >= lh) continue
-                val l = labels[iv * lw + iu]
-                if (l >= 0) bits[l ushr 6] = bits[l ushr 6] or (1L shl (l and 63))
+                val lab = labels[iv * lw + iu]
+                if (lab < 0 || (lab ushr PoseScorer.SPOT_BITS) > gate) continue
+                val l = lab and PoseScorer.SPOT_MASK
+                bits[l ushr 6] = bits[l ushr 6] or (1L shl (l and 63))
             }
             var s = 0
             for (b in bits) s += java.lang.Long.bitCount(b)
@@ -128,9 +148,10 @@ class CpuPoseScorer(private val threads: Int = Runtime.getRuntime().availablePro
  * Sends large batches to [big] (a GPU scorer, which pays a fixed cost per call) and small ones
  * to [small]; the scene is handed to whichever needs it, when it needs it.
  */
-class HybridPoseScorer(private val big: PoseScorer, private val small: PoseScorer, private val minBig: Int = 2000) : PoseScorer {
+class HybridPoseScorer(private val big: PoseScorer, private val small: PoseScorer, private val minBig: Int = 300) : PoseScorer {
     override val name: String = "${big.name}+${small.name}"
     override val parallel: Boolean get() = big.parallel
+    override val hough: HoughVoter? get() = big.hough
     private var scene: (PoseScorer) -> Unit = {}
     private var bigFresh = false
     private var smallFresh = false
@@ -141,13 +162,13 @@ class HybridPoseScorer(private val big: PoseScorer, private val small: PoseScore
         smallFresh = false
     }
 
-    override fun score(poses: FloatArray, nPoses: Int, out: IntArray) {
+    override fun score(poses: FloatArray, nPoses: Int, out: IntArray, gates: IntArray?) {
         if (nPoses >= minBig) {
             if (!bigFresh) scene(big).also { bigFresh = true }
-            big.score(poses, nPoses, out)
+            big.score(poses, nPoses, out, gates)
         } else {
             if (!smallFresh) scene(small).also { smallFresh = true }
-            small.score(poses, nPoses, out)
+            small.score(poses, nPoses, out, gates)
         }
     }
 

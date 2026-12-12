@@ -252,8 +252,11 @@ class PassiveLocalizer(
         var scoreNs = 0L
         var nHyp = 0
 
-        /** Scores [hyps] against the spots with the given gate. */
-        fun score(hyps: List<Hyp>, gatePx: Double): IntArray {
+        /**
+         * Scores [hyps] against the spots with the given gate, or with [gatesPx] each its own
+         * (at most [gatePx], which the label map is built for).
+         */
+        fun score(hyps: List<Hyp>, gatePx: Double, gatesPx: DoubleArray? = null): IntArray {
             val ts = System.nanoTime()
             buildLabels(gatePx)
             val tl = System.nanoTime()
@@ -262,7 +265,8 @@ class PassiveLocalizer(
             for ((k, hy) in hyps.withIndex()) packPose(m, hy, packed, 12 * k)
             val tp = System.nanoTime()
             val out = IntArray(hyps.size)
-            scorer.score(packed, hyps.size, out)
+            val codes = gatesPx?.let { g -> IntArray(hyps.size) { PoseScorer.gateCode(g[it] / config.cellPx) } }
+            scorer.score(packed, hyps.size, out, codes)
             val te = System.nanoTime()
             scoreNs += te - ts
             if (DEBUG) println("    score ${hyps.size}: labels ${(tl - ts) / 1e6} scene+pack ${(tp - tl) / 1e6} score ${(te - tp) / 1e6}")
@@ -350,15 +354,10 @@ class PassiveLocalizer(
                     }
                 }
                 val per = grid.size / cur.size
-                // The gate scales with each seed's distance (up to a cap, and not below 1): seeds with the same gate share a batch.
-                val sc = IntArray(grid.size)
-                val groups = cur.indices.groupBy { scales[it] }
-                for ((_, idx) in groups) {
-                    val sub = ArrayList<Hyp>(idx.size * per)
-                    for (k in idx) for (j in 0 until per) sub.add(grid[k * per + j])
-                    val r = score(sub, gate0 * scales[idx[0]])
-                    for ((n, k) in idx.withIndex()) for (j in 0 until per) sc[k * per + j] = r[n * per + j]
-                }
+                // The gate scales with each seed's distance (up to a cap, and not below 1): one
+                // batch, each pose with its seed's gate, on a label map built for the widest.
+                val gates = DoubleArray(grid.size) { gate0 * scales[it / per] }
+                val sc = if (scales.all { it == scales[0] }) score(grid, gates[0]) else score(grid, gates.max(), gates)
                 val pick = cur.indices.map { k -> k * per + (0 until per).maxByOrNull { sc[k * per + it] }!! }
                 cur = pick.map { grid[it] }
                 best = IntArray(pick.size) { sc[pick[it]] }
@@ -492,6 +491,7 @@ class PassiveLocalizer(
             // Seeds that assume the whole tree is in view: quick to find when it is.
             val tM = System.nanoTime()
             val hyps = hypotheses(m).filter { yawHint == null || kotlin.math.abs(wrap(it.yaw - yawHint)) <= tolRad }
+            if (DEBUG) println("  hypotheses: ${ms(tM)} ms, ${hyps.size}")
             val scores = score(hyps, config.scoreGatePx)
             // The best few, at most one per azimuth neighbourhood.
             val order = hyps.indices.sortedByDescending { scores[it] }
@@ -700,6 +700,7 @@ class PassiveLocalizer(
         val nAz = (360.0 / config.azStepDeg).toInt()
         val out = ArrayList<Hyp>(nAz * config.distMults.size)
         val e = DoubleArray(n)
+        val q3 = DoubleArray(3)
         var d = 3.0
         var h = 1.2
         for (k in 0 until nAz) {
@@ -709,19 +710,23 @@ class PassiveLocalizer(
             repeat(if (k == 0) 4 else 2) {
                 val px = d * ca
                 val py = d * sa
-                for (j in 0 until n) e[j] = atan2(sample[j][2] - h, hypot(sample[j][0] - px, sample[j][1] - py))
-                e.sort()
-                val spread = (pct(e, 0.9) - pct(e, 0.1)).coerceAtLeast(1e-3)
-                val elev = pct(e, 0.5)
+                for (j in 0 until n) {
+                    val dx = sample[j][0] - px
+                    val dy = sample[j][1] - py
+                    e[j] = fastAtan2(sample[j][2] - h, sqrt(dx * dx + dy * dy))
+                }
+                quantiles(e, q3)
+                val spread = (q3[2] - q3[0]).coerceAtLeast(1e-3)
+                val elev = q3[1]
                 d = (d * spread / spotSpread).coerceIn(config.minDist, config.maxDist)
                 h = (h + (elev - spotElev) * d).coerceIn(-0.5, 3.0)
             }
             val px = d * ca
             val py = d * sa
             val axis = az + PI
-            for (j in 0 until n) e[j] = wrap(atan2(sample[j][1] - py, sample[j][0] - px) - axis)
-            e.sort()
-            val yaw = axis + pct(e, 0.5) - spotHeading
+            for (j in 0 until n) e[j] = wrap(fastAtan2(sample[j][1] - py, sample[j][0] - px) - axis)
+            quantiles(e, q3)
+            val yaw = axis + q3[1] - spotHeading
             for (mult in config.distMults) out.add(Hyp(az, d * mult, zMed - (zMed - h) * mult, yaw))
         }
         return out
@@ -748,6 +753,8 @@ class PassiveLocalizer(
         }
     }
     private val houghPool: java.util.concurrent.ExecutorService? by houghPoolLazy
+    private val cpuVoter by lazy { CpuHoughVoter(houghPool, config.houghThreads * 2) }
+    private val houghResult = HoughResult(0)
 
     /** Stops the Hough search's threads (if [Config.houghThreads] started any). */
     fun close() {
@@ -770,6 +777,7 @@ class PassiveLocalizer(
         dMax: Double = config.houghDistMax,
         topK: Int = config.topK
     ): List<Pair<Hyp, Int>> {
+        val tSetup = System.nanoTime()
         val c = config
         val ns = minOf(nSpots, c.houghSpots)
         val yawStep = c.houghYawDeg * PI / 180
@@ -847,148 +855,49 @@ class PassiveLocalizer(
             (0 until nRows).firstOrNull { r -> dists[di] >= minDistAt(c.houghHMin + (r + 0.5) * c.houghHStep) } ?: nRows
         }
 
-        /** The best (h, yaw) cell of each (az, d) for azimuth steps [k0] until [k1]. */
-        fun scan(k0: Int, k1: Int): List<Peak> {
-            val nl = leds.size
-            val nH = ((c.houghHMax - c.houghHMin) / c.houghHStep).toInt() + 1
-            val acc = IntArray(nY * nH)
-            val rows = IntArray(nH)
-            val rho = DoubleArray(nl)
-            val bl = DoubleArray(nl)
-            val invH = 1.0 / c.houghHStep
-            val prefix = IntArray(nY + 1)
-            val nbr = c.houghNeighbourBins
-            val out = ArrayList<Peak>((k1 - k0) * dists.size)
-            val seg = IntArray(12)
-            val side = BooleanArray(nl)
-            for (k in k0 until k1) {
-                val az = k * c.houghAzDeg * PI / 180
-                val ca = cos(az)
-                val sa = sin(az)
-                for (j in 0 until nl) side[j] = leds[j][0] * ca + leds[j][1] * sa >= -c.houghBackM
-                for ((di, d) in dists.withIndex()) {
-                    val r0 = firstRow[di]
-                    val ex = d * cos(az)
-                    val ey = d * sin(az)
-                    for (j in 0 until nl) {
-                        val dx = leds[j][0] - ex
-                        val dy = leds[j][1] - ey
-                        rho[j] = sqrt(dx * dx + dy * dy)
-                        bl[j] = fastAtan2(dy, dx) / yawStep
-                    }
-                    java.util.Arrays.fill(acc, 0)
-                    java.util.Arrays.fill(rows, 0)
-                    for (j in 0 until nl) {
-                        if (!side[j]) continue
-                        val zj = (leds[j][2] - c.houghHMin) * invH
-                        val rj = rho[j] * invH
-                        val bj = bl[j] + nY // keep the difference positive
-                        // The spots that can pair with this LED: all, or with a heading hint
-                        // only those whose bearing puts the pair inside the window.
-                        var nSeg = 0
-                        if (hintBin < 0) {
-                            seg[0] = 0
-                            seg[1] = ns
-                            nSeg = 1
-                        } else {
-                            val cen = bl[j] - hintBin
-                            for (off in -2..2) {
-                                val lo = cen - tolBins - 1 + off * nY
-                                val hi = cen + tolBins + 1 + off * nY
-                                if (hi < -nY || lo > nY) continue
-                                val a = lowerBound(bs, ns, lo)
-                                val b = lowerBound(bs, ns, hi)
-                                if (b > a) {
-                                    seg[2 * nSeg] = a
-                                    seg[2 * nSeg + 1] = b
-                                    nSeg++
-                                }
-                            }
-                        }
-                        for (sg in 0 until nSeg) for (i in seg[2 * sg] until seg[2 * sg + 1]) {
-                            val hf = zj - rj * te[i]
-                            if (hf < r0 || hf >= nH) continue
-                            var yb = (bj - bs[i]).toInt()
-                            if (yb >= nY) yb -= nY
-                            if (yb >= nY) yb -= nY
-                            if (yb < 0) yb += nY
-                            if (hintBin >= 0) {
-                                var dd = yb - hintBin
-                                if (dd < 0) dd = -dd
-                                if (dd > nY - dd) dd = nY - dd
-                                if (dd > tolBins) continue
-                            }
-                            val hb = hf.toInt()
-                            acc[hb * nY + yb]++
-                            rows[hb]++
-                        }
-                    }
-                    // Wrong pairs pile up broadly (the camera points at the tree, so most pairs
-                    // agree roughly on the heading); right pairs pile up in one cell. Score a cell
-                    // by how far it stands above its neighbours in heading.
-                    var best = 0.0
-                    var bestCell = 0
-                    var bestVotes = 0
-                    val start = if (hintBin >= 0) hintBin - tolBins + nY else 0
-                    val len = openBins
-                    val circular = hintBin < 0 || openBins == nY
-                    for (r in 0 until nH) {
-                        if (rows[r] == 0) continue
-                        val base = r * nY
-                        prefix[0] = 0
-                        for (q in 0 until len) prefix[q + 1] = prefix[q] + acc[base + (start + q) % nY]
-                        val minV = rows[r].toDouble() / len + 3
-                        for (q in 0 until len) {
-                            val v = acc[base + (start + q) % nY]
-                            if (v < minV) continue
-                            // Sum over q-W..q+W without q-1..q+1.
-                            var sum: Int
-                            var cnt: Int
-                            if (circular) {
-                                sum = ringSum(prefix, len, q - nbr, q + nbr) - ringSum(prefix, len, q - 1, q + 1)
-                                cnt = 2 * nbr - 2
-                            } else {
-                                val lo = maxOf(0, q - nbr)
-                                val hi = minOf(len - 1, q + nbr)
-                                val lo1 = maxOf(0, q - 1)
-                                val hi1 = minOf(len - 1, q + 1)
-                                sum = prefix[hi + 1] - prefix[lo] - (prefix[hi1 + 1] - prefix[lo1])
-                                cnt = (hi - lo + 1) - (hi1 - lo1 + 1)
-                            }
-                            val mu = if (cnt > 0) sum.toDouble() / cnt else 0.0
-                            val ex = v - mu - 2 * kotlin.math.sqrt(mu) - 1
-                            if (ex > best) {
-                                best = ex
-                                bestCell = base + (start + q) % nY
-                                bestVotes = v
-                            }
-                        }
-                    }
-                    val hb = bestCell / nY
-                    val yb = bestCell % nY
-                    if (DEBUG && truth != null && kotlin.math.abs(wrap(az - truth[0] * PI / 180)) < c.houghAzDeg * PI / 360 &&
-                        kotlin.math.abs(kotlin.math.ln(d / truth[1])) < kotlin.math.ln(c.houghDistRatio) / 2
-                    ) {
-                        println(
-                            "    truth az=${"%.0f".format(az * 180 / PI)} d=${"%.2f".format(d)}: best ${best.toInt()} ($bestVotes votes) " +
-                                "at h=${"%.2f".format(c.houghHMin + (hb + 0.5) * c.houghHStep)} yaw=${"%.1f".format((yb + 0.5) * c.houghYawDeg)}"
-                        )
-                    }
-                    out.add(Peak(az, d, c.houghHMin + (hb + 0.5) * c.houghHStep, (yb + 0.5) * yawStep, best.toInt()))
-                }
+        val job = HoughJob(
+            ns, te, bs, leds.size, DoubleArray(3 * leds.size) { leds[it / 3][it % 3] },
+            DoubleArray(nAz) { (k0Az + it) * azStep }, dists.toDoubleArray(), firstRow,
+            nRows, c.houghHMin, c.houghHStep, nY, yawStep, hintBin, if (yawHint == null) nY else tolBins,
+            c.houghNeighbourBins, c.houghBackM
+        )
+        val res = houghResult.also { it.ensure(job.cells) }
+        val gpu = scorer.hough
+        HoughCheck.lastJob = job
+        val tv = System.nanoTime()
+        (gpu ?: cpuVoter).vote(job, res)
+        if (DEBUG) println("    vote ${job.cells} cells x ${job.len} bins, ${job.nSpots} spots x ${job.nLeds} leds: ${ms(tv)} ms (setup ${(tv - tSetup) / 1e6})")
+        if (gpu != null && HoughCheck.enabled) {
+            // Debug: the GPU's cells against the CPU's.
+            val ref = HoughResult(job.cells)
+            cpuVoter.vote(job, ref)
+            var diff = 0
+            var cellDiff = 0
+            for (k in 0 until job.cells) {
+                if (kotlin.math.abs(ref.best[k] - res.best[k]) > 1) diff++
+                if (ref.cell[k] != res.cell[k]) cellDiff++
             }
-            return out
+            HoughCheck.stats[0] += job.cells
+            HoughCheck.stats[1] += diff
+            HoughCheck.stats[2] += cellDiff
         }
-
-        val pool = houghPool
-        val peaks =
-            if (pool == null) {
-                ArrayList(scan(k0Az, k0Az + nAz))
-            } else {
-                val parts = c.houghThreads * 2
-                val futures = (0 until parts).map { p -> pool.submit<List<Peak>> { scan(k0Az + p * nAz / parts, k0Az + (p + 1) * nAz / parts) } }
-                futures.flatMapTo(ArrayList()) { it.get() }
+        val peaks = ArrayList<Peak>(job.cells)
+        for (a in 0 until job.nAz) for (di in 0 until job.nDist) {
+            val k = a * job.nDist + di
+            val hb = res.cell[k] / nY
+            val yb = res.cell[k] % nY
+            val az = job.azs[a]
+            val d = job.dists[di]
+            if (DEBUG && truth != null && kotlin.math.abs(wrap(az - truth[0] * PI / 180)) < c.houghAzDeg * PI / 360 &&
+                kotlin.math.abs(kotlin.math.ln(d / truth[1])) < kotlin.math.ln(c.houghDistRatio) / 2
+            ) {
+                println(
+                    "    truth az=${"%.0f".format(az * 180 / PI)} d=${"%.2f".format(d)}: best ${res.best[k]} (${res.votes[k]} votes) " +
+                        "at h=${"%.2f".format(c.houghHMin + (hb + 0.5) * c.houghHStep)} yaw=${"%.1f".format((yb + 0.5) * c.houghYawDeg)}"
+                )
             }
+            peaks.add(Peak(az, d, c.houghHMin + (hb + 0.5) * c.houghHStep, (yb + 0.5) * yawStep, res.best[k]))
+        }
         peaks.sortByDescending { it.votes }
         val out = ArrayList<Pair<Hyp, Int>>()
         for (p in peaks) {
@@ -999,44 +908,6 @@ class PassiveLocalizer(
             if (!near) out.add(Hyp(p.az, p.d, p.h, p.yaw) to p.votes)
         }
         return out
-    }
-
-    /** First index of sorted [v] (first [n]) whose value is >= [x]. */
-    private fun lowerBound(v: DoubleArray, n: Int, x: Double): Int {
-        var lo = 0
-        var hi = n
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (v[mid] < x) lo = mid + 1 else hi = mid
-        }
-        return lo
-    }
-
-    /** atan2 to about 1e-5 rad, several times faster than the library's (Hough voting only). */
-    private fun fastAtan2(y: Double, x: Double): Double {
-        val ax = kotlin.math.abs(x)
-        val ay = kotlin.math.abs(y)
-        val mx = maxOf(ax, ay)
-        if (mx == 0.0) return 0.0
-        val a = minOf(ax, ay) / mx
-        val s = a * a
-        var r = ((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * a + a
-        if (ay > ax) r = PI / 2 - r
-        if (x < 0) r = PI - r
-        return if (y < 0) -r else r
-    }
-
-    /** Sum of a circular row's cells [lo]..[hi] (may wrap) from its prefix sums. */
-    private fun ringSum(prefix: IntArray, len: Int, lo: Int, hi: Int): Int {
-        var s = 0
-        var a = lo
-        while (a <= hi) {
-            val i = ((a % len) + len) % len
-            val run = minOf(hi - a, len - 1 - i)
-            s += prefix[i + run + 1] - prefix[i]
-            a += run + 1
-        }
-        return s
     }
 
     private fun heading(m: DoubleArray, ax: Double, ay: Double): Double =
@@ -1074,7 +945,7 @@ class PassiveLocalizer(
                     }
                     if (d2 < labelDist[c]) {
                         labelDist[c] = d2
-                        labels[c] = i
+                        labels[c] = PoseScorer.label(i, PoseScorer.distCode(d2.toDouble()))
                     }
                 }
             }
@@ -1242,6 +1113,65 @@ class PassiveLocalizer(
         const val MAX_SAMPLE = 160
 
         fun median(v: DoubleArray): Double = pct(v.copyOf().also { it.sort() }, 0.5)
+
+        /**
+         * The 10th, 50th and 90th percentiles of [v] (as [pct] of it sorted) into [out], by
+         * selection rather than sorting; reorders [v].
+         */
+        fun quantiles(v: DoubleArray, out: DoubleArray) {
+            val n = v.size
+            if (n == 0) {
+                out.fill(0.0)
+                return
+            }
+            var hi = n
+            var next = 0.0
+            for ((k, p) in doubleArrayOf(0.9, 0.5, 0.1).withIndex()) {
+                val x = p * (n - 1)
+                val i = x.toInt().coerceIn(0, n - 1)
+                if (i < hi) {
+                    select(v, 0, hi, i)
+                    // The next value up: the least of those above i (up to the last selection's, which bounds them).
+                    val end = minOf(n, hi + 1)
+                    next = if (i + 1 < end) Double.MAX_VALUE else v[i]
+                    for (q in i + 1 until end) if (v[q] < next) next = v[q]
+                } // else the same index as the last: same value, same next
+                out[2 - k] = v[i] + (next - v[i]) * (x - i)
+                hi = i
+            }
+        }
+
+        /** Reorders [a] within [lo]..[hi] (exclusive) so that a[k] is what sorting would put there, smaller before, larger after. */
+        private fun select(a: DoubleArray, lo0: Int, hi0: Int, k: Int) {
+            var lo = lo0
+            var hi = hi0 - 1
+            while (hi > lo) {
+                val mid = (lo + hi) ushr 1
+                // Median of three as the pivot.
+                if (a[mid] < a[lo]) swap(a, mid, lo)
+                if (a[hi] < a[lo]) swap(a, hi, lo)
+                if (a[hi] < a[mid]) swap(a, hi, mid)
+                val pivot = a[mid]
+                var i = lo
+                var j = hi
+                while (i <= j) {
+                    while (a[i] < pivot) i++
+                    while (a[j] > pivot) j--
+                    if (i <= j) {
+                        swap(a, i, j)
+                        i++
+                        j--
+                    }
+                }
+                if (k <= j) hi = j else if (k >= i) lo = i else return
+            }
+        }
+
+        private fun swap(a: DoubleArray, i: Int, j: Int) {
+            val t = a[i]
+            a[i] = a[j]
+            a[j] = t
+        }
 
         /** [p]-quantile of sorted [v]. */
         fun pct(v: DoubleArray, p: Double): Double {

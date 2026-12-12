@@ -13,7 +13,10 @@ import java.io.File
  */
 object FlashlightReplayMain {
     @JvmStatic
-    fun main(args: Array<String>) {
+    fun main(args: Array<String>) = run(args, null)
+
+    /** The replay, with [scorer] (else the CPU one) for the searches: the app's GPU bench passes its own. */
+    fun run(args: Array<String>, scorer: com.x3dled.core.flashlight.PoseScorer?) {
         var dir: File? = null
         var every = 1
         var out: File? = null
@@ -74,7 +77,7 @@ object FlashlightReplayMain {
         val tracker =
             PassiveTracker(
                 cloud, meta.camera, meta.fullWidth, meta.fullHeight, meta.step,
-                CpuPoseScorer(threads).let { c ->
+                scorer ?: CpuPoseScorer(threads).let { c ->
                     // PL_WIDE=1: search as with the GPU scorer (wider tilt retries).
                     if (System.getenv("PL_WIDE") == null) c else object : com.x3dled.core.flashlight.PoseScorer by c {
                         override val parallel = true
@@ -93,11 +96,33 @@ object FlashlightReplayMain {
         val beamErrs = ArrayList<Double>()
         val beamMoves = ArrayList<Double>()
         val stillErrs = ArrayList<Double>()
+        val yawSteps = ArrayList<Double>()
+        val tiltSteps = ArrayList<Double>()
+        var lastRaw: Pair<Double, DoubleArray>? = null
         var prevRot: DoubleArray? = null
         var prevT = 0L
         var turnDegPerSec = 0.0
         var t0 = 0L
-        FlashlightRecording.forEachFrame(d) { f ->
+        // PL_ROTSHIFT=ms: each frame's rotation moved this far in time (interpolated between frames),
+        // to try other camera-to-sensor timings.
+        val rotShiftNs = System.getenv("PL_ROTSHIFT")?.toDouble()?.let { (it * 1e6).toLong() }
+        val allRot = ArrayList<Pair<Long, DoubleArray?>>()
+        if (rotShiftNs != null) FlashlightRecording.forEachFrame(d) { f -> allRot.add(f.timeNs to f.rot) }
+        var idx = -1
+        FlashlightRecording.forEachFrame(d) { f0 ->
+            idx++
+            val f = if (rotShiftNs == null || f0.rot == null) f0 else {
+                val k = idx
+                val (a, b) = if (rotShiftNs >= 0) k to minOf(k + 1, allRot.size - 1) else maxOf(k - 1, 0) to k
+                val ra = allRot[a].second
+                val rb = allRot[b].second
+                val r = if (a == b || ra == null || rb == null) f0.rot else {
+                    val s0 = (allRot[k].first + rotShiftNs - allRot[a].first).toDouble() / (allRot[b].first - allRot[a].first)
+                    val w = rotLog(mul(rb, transpose(ra)))
+                    mul(com.x3dled.core.colorscan.CsMath.rodrigues(DoubleArray(3) { w[it] * s0 }), ra)
+                }
+                FlashlightRecording.Frame(f0.timeNs, f0.exposureUs, f0.iso, r, f0.width, f0.height, f0.image)
+            }
             if (t0 == 0L) t0 = f.timeNs
             if (n++ % every != 0 || n - 1 < first || n - 1 > last) return@forEachFrame
             val rot = f.rot?.let { r0 ->
@@ -135,7 +160,19 @@ object FlashlightReplayMain {
                 if (turnDegPerSec < 5) stillErrs.add(errDeg)
                 if (System.getenv("PL_BEAMLOG") != null) {
                     val t = tracker.tiltAt(f.timeNs)
-                    println("beamlog %.2f err=%.2f up=%+.2f tilt=%+.2f,%+.2f".format((f.timeNs - t0) / 1e9, errDeg, Math.toDegrees((beamBefore[2] - seen[2]) / dist), Math.toDegrees(t[0]), Math.toDegrees(t[1])))
+                    // Sideways: horizontal error across the line of sight (positive to the left as seen from the eye).
+                    val hx = seen[0] - e[0]
+                    val hy = seen[1] - e[1]
+                    val hn = kotlin.math.hypot(hx, hy).coerceAtLeast(1e-6)
+                    val side = ((beamBefore[0] - seen[0]) * -hy + (beamBefore[1] - seen[1]) * hx) / hn
+                    val c = step.outcome.fix!!.pose.centre()
+                    println(
+                        "beamlog %.2f err=%.2f up=%+.2f side=%+.2f tilt=%+.2f,%+.2f d=%.2f h=%.2f yaw=%.2f turn=%.1f camh=%.2f camd=%.2f".format(
+                            (f.timeNs - t0) / 1e9, errDeg, Math.toDegrees((beamBefore[2] - seen[2]) / dist), Math.toDegrees(side / dist),
+                            Math.toDegrees(t[0]), Math.toDegrees(t[1]), kotlin.math.hypot(e[0], e[1]), e[2], Math.toDegrees(tracker.yawRad), turnDegPerSec,
+                            c[2], kotlin.math.hypot(c[0], c[1])
+                        )
+                    )
                 }
             }
             com.x3dled.core.flashlight.PassiveLocalizer.debugRanks?.let { r ->
@@ -145,6 +182,13 @@ object FlashlightReplayMain {
                 }
             }
             if (TILT_SCAN && !step.accepted) tiltScan(diag, tracker.lastSpots, rot, lit(f.timeNs - 500_000_000L, f.timeNs - 30_000_000L))
+            step.outcome.fix?.takeIf { it.inliers >= 40 }?.let { fx ->
+                lastRaw?.let { (ly, lt) ->
+                    yawSteps.add(Math.toDegrees(kotlin.math.abs(Math.IEEEremainder(fx.yawRad - ly, 2 * Math.PI))))
+                    tiltSteps.add(Math.toDegrees(kotlin.math.hypot(fx.tilt[0] - lt[0], fx.tilt[1] - lt[1])))
+                }
+                lastRaw = fx.yawRad to fx.tilt
+            } ?: run { lastRaw = null }
             dump?.let { dumpFrame(it, n - 1, f, tracker, step, cloud, meta, ::lit) }
             val line = tracker.csv(step, f.exposureUs)
             csv?.println("${f.timeNs},$line")
@@ -163,6 +207,11 @@ object FlashlightReplayMain {
             if (sb.isNotEmpty()) println("beam error while still (<5 deg/s): n=${sb.size} median=${"%.2f".format(sb[sb.size / 2])} p90=${"%.2f".format(sb[(sb.size * 9) / 10])} mean=${"%.2f".format(sb.average())}")
             val mv = beamMoves.sorted()
             println("beam moves per fix (deg): median=${"%.2f".format(mv[mv.size / 2])} p90=${"%.2f".format(mv[(mv.size * 9) / 10])} total=${"%.0f".format(mv.sum())}")
+        }
+        if (yawSteps.isNotEmpty()) {
+            val y = yawSteps.sorted()
+            val t = tiltSteps.sorted()
+            println("raw fix steps (deg, consecutive fixes): heading median=${"%.2f".format(y[y.size / 2])} p90=${"%.2f".format(y[(y.size * 9) / 10])} mean=${"%.2f".format(y.average())}; tilt median=${"%.2f".format(t[t.size / 2])} p90=${"%.2f".format(t[(t.size * 9) / 10])} mean=${"%.2f".format(t.average())}")
         }
         if (truth.isNotEmpty()) println("missed truth frames: seed rank $seedRanks, polished rank $polRanks")
         tracker.scorer.close()
@@ -251,6 +300,16 @@ object FlashlightReplayMain {
             res.append(" (%+.0f,%+.0f)%d/%d%s".format(ax, ay, o.inliers, o.inTree, o.fix?.let { "*" + it.eye.joinToString(",", "[", "]") { v -> "%.2f".format(v) } + "%.1f".format(Math.toDegrees(it.yawRad)) } ?: ""))
         }
         println(res)
+    }
+
+    private fun transpose(a: DoubleArray) = DoubleArray(9) { a[3 * (it % 3) + it / 3] }
+
+    /** Rotation vector of a rotation matrix. */
+    private fun rotLog(r: DoubleArray): DoubleArray {
+        val c = ((r[0] + r[4] + r[8] - 1) / 2).coerceIn(-1.0, 1.0)
+        val th = kotlin.math.acos(c)
+        val k = if (th < 1e-9) 0.5 else th / (2 * kotlin.math.sin(th))
+        return doubleArrayOf((r[7] - r[5]) * k, (r[2] - r[6]) * k, (r[3] - r[1]) * k)
     }
 
     private fun mul(a: DoubleArray, b: DoubleArray) = DoubleArray(9) { k -> (0 until 3).sumOf { a[3 * (k / 3) + it] * b[3 * it + k % 3] } }

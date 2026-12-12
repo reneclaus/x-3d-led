@@ -127,11 +127,15 @@ object FlashlightAnimation : LedAnimation {
             val r = glowR + beamR * beam
             val g = glowG + beamG * beam
             val b = glowB + beamB * beam
+            // Each LED rounds at its own fixed threshold: as the glow rises, the LEDs step up one
+            // by one, scattered over the tree, rather than all at once (a dim channel's steps are
+            // large: 4 to 5 is a quarter brighter). No LED flickers; the tree brightens smoothly.
+            val th = dither(i)
             outBuffer.setLed(
                 i,
-                (r * bri).toInt().coerceIn(0, 255),
-                (g * bri).toInt().coerceIn(0, 255),
-                (b * bri).toInt().coerceIn(0, 255)
+                (r * bri + th).toInt().coerceIn(0, 255),
+                (g * bri + th).toInt().coerceIn(0, 255),
+                (b * bri + th).toInt().coerceIn(0, 255)
             )
         }
     }
@@ -149,6 +153,12 @@ object FlashlightAnimation : LedAnimation {
     }
 
     private const val GLOW_GAMMA = 2.2
+
+    /** LED [i]'s rounding threshold in [0, 1), evenly spread and scattered (golden-ratio sequence). */
+    internal fun dither(i: Int): Double {
+        val x = i * 0.6180339887498949
+        return x - kotlin.math.floor(x)
+    }
 
     /** A beam that wanders over the tree from a spot 2.2 m in front of it. */
     private fun demoAim(bounds: TreeBounds, t: Double): FlashlightAim {
