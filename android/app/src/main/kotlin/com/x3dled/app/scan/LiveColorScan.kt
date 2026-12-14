@@ -22,18 +22,18 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
- * Live colour scan for one take (DECISIONS.md 6.22-6.25): LED steps from [ScanLedDriver] and GPU
+ * Live colour scan for one take (ALGORITHM_SCAN.md): LED steps from [ScanLedDriver] and GPU
  * blobs from [ScanGlPipeline] go, in arrival order, to one worker thread that runs the
  * [ColorScanSession] (tracker, colour model, code decoder, keyframes). Steps are posted as they
  * are sent and a frame only reaches the worker ~2 frames after exposure, so every step a frame
  * can show is already known.
  *
  * Keyframes go, about a second after capture (once their labels have settled), to a
- * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md 6.28);
- * LEDs it has localised are turned off except tracking anchors ([ledStates], 6.29). Once a
+ * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md S8);
+ * LEDs it has localised are turned off except tracking anchors ([ledStates], DECISIONS.md S9). Once a
  * keyframe has a pose, the map lists for each of its unidentified blobs the few LEDs that can be
  * there, and the worker decodes the blob's track against just those (geometry-gated decoding,
- * 6.32). [solve] runs the final SfM once the take has stopped, starting from the live map.
+ * DECISIONS.md S6). [solve] runs the final SfM once the take has stopped, starting from the live map.
  */
 class LiveColorScan(
     ledCount: Int,
@@ -100,7 +100,7 @@ class LiveColorScan(
     @Volatile private var mapFailed = false
     private val mapQueue = ConcurrentLinkedQueue<LiveMapper.Keyframe>()
 
-    // Geometry-gated decoding (DECISIONS.md 6.32): the map thread lists the LEDs that can be at
+    // Geometry-gated decoding (DECISIONS.md S6): the map thread lists the LEDs that can be at
     // each unidentified blob of a registered keyframe, the worker decodes the blob's track
     // against them, and identified blobs go back into the map.
     private val gateQueue = ConcurrentLinkedQueue<LiveMapper.GateRequest>()
@@ -460,7 +460,7 @@ class LiveColorScan(
                 ?: ScanKeyframes.firstTake(session.ledCount, sensorOrientation, take, gravity, fx)
         // Start from the live map (its poses and well-supported points; for a rescan it started
         // from the tree's map): seconds instead of minutes, and registration from scratch is
-        // unreliable once LEDs have gone dark (DECISIONS 6.31).
+        // unreliable once LEDs have gone dark (HISTORY.md 6.31).
         val m = mapper?.takeIf { !mapFailed }
         return TreeSolve.solve(kfs, neighbourSpacingM, seed = m?.seedOrNull(), seedMinPoints = m?.expectedPoints ?: 0)
     }

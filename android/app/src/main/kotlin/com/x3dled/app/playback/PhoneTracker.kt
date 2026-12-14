@@ -334,8 +334,8 @@ class PhoneTracker(private val context: Context) : AimSource {
         val startNs = if (realtimeClock) c.timestampNs - (SystemClock.elapsedRealtimeNanos() - System.nanoTime()) else c.timestampNs
         val midNs = startNs + expNs / 2 + skewNs / 2
         // The rotation at the first row's mid-exposure, shifted by ROT_DELAY_NS. Flashlight reads
-        // it 35 ms earlier (6.42, its own camera); with this camera (the scan's) the scan take
-        // replayed best unshifted (DECISIONS 6.43).
+        // it 35 ms earlier (HISTORY.md 6.42, its own camera); with this camera (the scan's) the scan
+        // take replayed best unshifted (DECISIONS.md P8, HISTORY.md 6.43).
         val rot = rotationAt(startNs + expNs / 2 + ROT_DELAY_NS)
         val raw = SpotGlPipeline.toSpots(c)
         val f = SpotFrame.of(midNs, expNs, skewNs, rot, raw, k, streamW, streamH)

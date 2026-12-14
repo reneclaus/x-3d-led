@@ -631,7 +631,7 @@ void main() {
   data[b + 8] = area;
   data[b + 9] = sat;
   // Halo colour: mean of the unsaturated above-half-level pixels (0 when all are saturated);
-  // its chromaticity classifies the LED colour (DECISIONS.md 6.22).
+  // its chromaticity classifies the LED colour (DECISIONS.md S4).
   data[b + 10] = hc.r * 255.0;
   data[b + 11] = hc.g * 255.0;
   data[b + 12] = hc.b * 255.0;

@@ -1,0 +1,382 @@
+# Design Decisions — `x-3d-led`
+
+The decisions that shape the project as it is now, and should be carried forward until they are
+deliberately changed. Each entry says what was decided, why, and what was tried and rejected. The
+measurements and the story behind each one are in [HISTORY.md](HISTORY.md), cited as
+"HISTORY 6.xx".
+
+How the algorithms work in detail: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md),
+[ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md),
+[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
+
+**Keeping this file current**
+
+- When a decision changes, edit its entry in place so it describes the new state. Add the dated
+  story (what was measured, what was tried) to HISTORY.md as a new entry and cite it here.
+- Entries have stable IDs (G3, S5, ...). Code comments cite them as "DECISIONS.md S5". A
+  decision that no longer applies is deleted, and its ID is not reused.
+- Results that only describe one experiment belong in HISTORY.md, not here.
+
+Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w-wled-playback-and-profiles)
+· [S. Scan](#s-scan) · [P. Phone pose](#p-phone-pose) · [A. Animations and the Play page](#a-animations-and-the-play-page)
+
+---
+
+## G. Project-wide
+
+### G1. Shared pure-JVM core
+- **Decision**: Scanning, phone tracking, WLED and animation code lives in `android/core`, a pure
+  Kotlin/JVM module with no Android or `java.awt` dependencies. The phone, the desktop replay and
+  simulator CLIs, and the unit tests all run the same code. `:app` only adds the camera, GPU
+  pipelines, sensors, UI and services.
+- **Why**: Real takes replay on the desktop through the code the phone runs (a desktop replay of
+  a phone scan matched the phone's own solve), and algorithm changes are tested in seconds
+  without a phone. (HISTORY 2.4, 6.23, 6.26)
+
+### G2. Tune on real data, replayed; judge with paired comparisons
+- **Decision**: Algorithm changes are made against recordings of the real tree (scan takes,
+  flashlight and tracking recordings) replayed through the desktop CLIs, checked against a
+  reference (the merged colour-scan map; pseudo-truth from agreeing fixes; the scan's own
+  keyframes), plus simulators for what recordings cannot show. A change is judged by paired
+  before/after runs over several takes or seeds, not a single run.
+- **Why**: Single runs are noisy (±1–2 LEDs per session in the old simulator, HISTORY 6.17), and
+  simulator-only tuning chose gates that failed on real scans (HISTORY 6.20).
+- **Practical**: large data lives under `/wsl_storage/one-wire-hub/captures/`, not in the repo
+  or `/tmp` ([DEV_SETUP.md](DEV_SETUP.md)).
+
+### G3. Linear algebra through EJML
+- **Decision**: Decompositions (SVD, Cholesky, null spaces) use EJML (`org.ejml:ejml-ddense`),
+  not hand-written code. Small fixed-size helpers (3x3 rotations) stay in `CsMath`.
+- **Why**: Library linear algebra is tested and maintained; hand-rolled numerics are a liability.
+  The user asked for this when the SfM was first written. (HISTORY 6.23)
+
+### G4. Manual dependency injection
+- **Decision**: A hand-written `AppContainer`, no Hilt/Dagger/Koin.
+- **Why**: No annotation processing, trivial test substitution, a small app. (HISTORY 2.1)
+
+### G5. Tree frame
+- **Decision**: Tree maps and every pose are in one frame: metres, right-handed, z up (gravity),
+  the trunk on x = y = 0, z = 0 near the lowest LEDs (`TreeNormalizer`). Animations also get
+  cylindrical coordinates (`r`, `theta`, `zNorm`).
+- **Why**: Animations work in the tree's own geometry (heights, angles around the trunk), and the
+  phone's pose can be compared with the map directly. (HISTORY 2.2)
+
+### G6. GPU work never blocks a CPU thread
+- **Decision**: GPU results are read back once a fence has signalled, by polling
+  (`glClientWaitSync` with a zero timeout) or a few frames later, never with a blocking wait.
+  Applies to the scan's blob pipeline, the phone tracker's spot pipeline and the GPU pose scorer.
+- **Why**: A thread blocked in the driver looks idle, and the phone then clocks the CPU down: on the
+  Pixel 8a, code that never touched the GPU ran 6–8 times slower. Polling cut flashlight searches
+  from 290 ms to about 80 ms. (HISTORY 6.42)
+
+### G7. Latency-bound worker threads ask for the fast cores
+- **Decision**: Threads whose per-frame time matters (the flashlight's localizer, the phone
+  tracker and its search, the phone tracker's GL thread) run at display priority and, on Android
+  12+, report
+  their work to a performance hint session.
+- **Why**: Bursty threads were scheduled on the small cores: the flashlight search took 650 ms in
+  the app against 136 ms for the same work in `app_process` (about 600 ms when pinned to the
+  small cores). (HISTORY 6.41)
+
+### G8. Test layers
+- **Decision**: `:core` unit tests on the JVM (JUnit 5 with the vintage engine, so JUnit 4 tests
+  run too); app tests with Robolectric and Compose UI tests, no emulator; camera, GPU and timing
+  checked with real takes on the phone. Instrumented tests never run on a phone with saved trees:
+  `connectedAndroidTest` uninstalls the app and deletes the profiles.
+- **Why**: Without the vintage engine two JUnit 4 suites had silently never run (HISTORY 6.18).
+  `/dev/kvm` is not usable in the devcontainer. (HISTORY 6.10;
+  [TESTING_AND_SIMULATION.md](TESTING_AND_SIMULATION.md))
+
+---
+
+## W. WLED, playback and profiles
+
+### W1. Frames go over DDP
+- **Decision**: LED frames (animations and the scan's code) are sent as UDP DDP to port 4048, split
+  into 480-LED packets with the push flag on the last; HTTP JSON is only for info and state.
+- **Why**: DDP handles any LED count; WLED's DRGB protocol tops out at 490 LEDs per packet.
+  ([ARCHITECTURE.md](ARCHITECTURE.md))
+
+### W2. Live mode with `lor = 0`
+- **Decision**: Streaming starts with `{"on":true,"lor":0}` and ends with `{"live":false,"lor":0}`.
+- **Why**: In WLED's JSON API `lor = 1` means "ignore incoming realtime data"; `lor = 0` accepts DDP.
+  (HISTORY 6.1)
+
+### W3. At most 30 frames per second to the controller
+- **Decision**: `WledClient` rate-limits frames to 30 per second and drops the rest. The scan's code
+  steps at 30 Hz for the same reason.
+- **Why**: The controller shows at most about 42 frames per second (`hw.led.fps`); at 60 Hz 27% of
+  steps were lost, and 3–4% are late or lost even at 15–50 Hz over Wi-Fi. (HISTORY 6.22)
+
+### W4. LEDs are driven linearly
+- **Decision**: Streamed values are linear light: WLED applies no gamma correction to realtime
+  data. Code that blends or fades colours for the eye (the find glow) blends gamma-encoded values;
+  code that models what the camera sees (the colour gate) treats sent values as linear.
+- **Why**: A straight blend of a dim channel jumps visibly (red 4 → 9 in the first 5% of a fade),
+  and a colour model that assumed gamma 2.2 rejected nearly every pairing for mixed hues.
+  (HISTORY 6.29, 6.41, 6.44)
+
+### W5. Playback owns the render loop; a foreground service only while streaming
+- **Decision**: `PlaybackController` owns the render loop and its state. The loop runs while the
+  Play page is on screen (for the 3D view) or while playing. Frames go to WLED only while playing,
+  and Play needs a connected controller. While streaming, `AnimationPlaybackService`
+  (`foregroundServiceType="specialUse"`) keeps the process alive with a Play/Pause/Stop
+  notification and releases live mode on Stop. Calls from the service back into the controller
+  pass `notifyService = false`. Playback pauses when the scan page opens.
+- **Why**: The preview needs no service or notification; streaming survives the screen locking;
+  without the flag, pause and the service called each other in a loop. `specialUse` avoids the
+  Bluetooth/USB permissions of `connectedDevice`. (HISTORY 1.1, 5.2, 6.6, 6.37)
+
+### W6. Tree profiles are JSON files
+- **Decision**: Each tree is an `LedCloud` JSON file in `filesDir/trees/`, plus a built-in demo
+  tree used by Play until a tree is scanned. A scanned tree also keeps its scans' keyframes in
+  `<id>.kfs` (see S11). Unknown JSON keys are ignored, so older profiles keep loading.
+- **Why**: Human-readable, easy to export and debug, no database. (HISTORY 1.2, 4.3, 6.26, 6.27)
+
+---
+
+## S. Scan
+
+How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
+
+### S1. Camera2 at 1080p60 with a 1 ms manual exposure; no ARCore
+- **Decision**: A normal Camera2 session, 1920x1080 at 60 fps, manual exposure 1 ms at ISO 400,
+  daylight white balance, OIS off, continuous autofocus (`ColorScanSettings`, `ScanCamera`). Camera poses come from our own
+  structure from motion on the identified LEDs (S7); ARCore is not used.
+- **Why**: ARCore's 30 fps auto-exposure made LEDs saturate and bloom, needed ~95 ms code slots,
+  and offered no exposure control. A short exposure keeps LEDs small and their colour readable
+  (code errors 0.6–2.3% at 1 ms, 5.5–12% at 8 ms). (HISTORY 6.19–6.22, 6.26)
+- **Rejected**: High-speed 120/240 fps sessions ignore the exposure request and deliver only
+  30 fps to live processing. IMU-only poses drift 5–10 times too much. (HISTORY 6.19, 6.22)
+
+### S2. Every LED always lit, on an RGB code at 30 Hz
+- **Decision**: Each step, every LED shows red, green or blue. Levels 110, green at 0.55 gain.
+- **Why**: Always-lit LEDs can be tracked from frame to frame without poses, so decoding needs no
+  camera pose. (HISTORY 6.22)
+- **Rejected**: Binary on/off codes: off steps break tracks (81 LEDs identified in 17 s against
+  424 in 10 s with colour). (HISTORY 6.22)
+
+### S3. Error-correcting LED code
+- **Decision**: Each LED shows its own word of the cyclic ternary Golay code [11,6,5], with all
+  LEDs' symbols passed through one colour permutation drawn per step. Once at most 240 LEDs are
+  lit, the lit ones move to the dual subcode [11,5,6]. Strings over 729 LEDs and old takes use
+  the random code. Each take records its code.
+- **Why**: Any 11 consecutive steps identify an LED; short tracks are identified far more often
+  (12-step tracks 40% → 78%). The permutation stops a one-step latency error from decoding as
+  another LED's (shifted) word, and keeps codes from tripping the steady-light filter.
+  (HISTORY 6.31, 6.32)
+- **Rejected**: Two-colour codes for the end of a scan (half the identification rate), and white
+  as a symbol (no calibration at 1 ms; sun glints are near white). (HISTORY 6.31)
+
+### S4. A blob's colour is its halo
+- **Decision**: Colour is classified from the mean of the unsaturated above-half-level pixels of a
+  blob, not its intensity-weighted mean. The GPU writes it per blob.
+- **Why**: Saturated cores read white whatever the LED's colour; the weighted mean was about twice
+  as error-prone. (HISTORY 6.22, 6.23)
+
+### S5. Pose-free decoding with a self-calibrated latency
+- **Decision**: Blobs are tracked frame to frame by a global image shift, and each track's colour
+  sequence is scored against every LED. An LED is accepted at a 10-nat lead over the runner-up.
+  The display latency is calibrated from the data (candidates 15–43 ms). Windows where one colour
+  dominates (10 of 11 steps) are skipped.
+- **Why**: No pose is needed to identify LEDs, so identifications can feed the SfM. Wrong labels
+  were 0.00–0.09% of windows at this margin. The latency differs between sessions (23–35 ms).
+  Sunlight glints held one colour for seconds and matched codes by chance. (HISTORY 6.22, 6.24,
+  6.31)
+
+### S6. Geometry-gated decoding for short tracks
+- **Decision**: Once the live map knows a keyframe's pose, unidentified blobs are decoded against
+  the few LEDs that can be there (at most 6), but accepted only if the best LED overall is on the
+  list and leads it by 4 nats and every other LED by 1 nat.
+- **Why**: Telling a handful of LEDs apart takes far fewer steps: 8-step tracks identified 74–94%
+  of the time instead of 0–46%. (HISTORY 6.32)
+- **Rejected**: Trusting the candidate list alone pinned 25–75% of reflections and stray lights on
+  a candidate. (HISTORY 6.32)
+
+### S7. Our own SfM on identified LEDs, robust to wrong labels
+- **Decision**: `ColorScanSfm`: essential-matrix start, PnP registration, RANSAC triangulation that
+  keeps an LED when at least half its views agree, Huber bundle adjustment. When only some
+  keyframes are free in an adjustment, the others' observations stay in as fixed constraints.
+  Afterwards, strand-assisted placement for narrow-view or split LEDs, and LEDs far from all
+  placed strand neighbours are dropped as mislabelled.
+- **Why**: A few wrong observations used to veto well-seen LEDs; leaving fixed keyframes'
+  observations out diverged once most LEDs went dark; strand geometry (≤ 1.1 spacings between
+  neighbours) fixes LEDs that views alone cannot. (HISTORY 6.24, 6.25, 6.30)
+
+### S8. A live map on the CPU while the user walks
+- **Decision**: The SfM runs incrementally on a background CPU thread (`LiveMapper`), and the final
+  solve starts from it when at least half the keyframes registered live, falling back to a solve
+  from scratch when the seeded one places too few LEDs.
+- **Why**: A few percent of one core keeps up; the problem is small and irregular and GLES compute
+  is fp32 only, so the GPU has nothing to win. Seeding makes the final solve several times faster
+  (about 2 s against 6–9 s on the desktop) and more complete when LEDs have gone dark. (HISTORY 6.28, 6.30, 6.31)
+
+### S9. Localised LEDs go dark; every 4th stays lit at full level
+- **Decision**: Once the live map has localised an LED it goes dark, except every 4th along the
+  strand, which stays lit on its code as a tracking anchor.
+- **Why**: The LEDs still to find stand out, and a third of the clutter disappears. Stride 2–6
+  localised the same; stride 8 broke registration. (HISTORY 6.29)
+- **Rejected**: Dimming the anchors: a dimmed blob kept 93% of its signal because blobs saturate,
+  and the user saw no difference. (HISTORY 6.31) Retiring LEDs for density before they are
+  localised (Phase 2 scheduling) is deferred: it would remove the features that register poses.
+  (HISTORY 6.23)
+
+### S10. Coverage feedback
+- **Decision**: An LED counts as captured once the live map localises it; before the map runs, at
+  least 5 keyframes with views spread over 12° or more. Yellow rings mark the rest. The slow-down
+  warning starts at 600 px/s of image motion.
+- **Why**: Ray spread predicts placement quality (under 3° not placed); at 1 ms exposure decode
+  yield only drops from 0.44 to 0.38 up to 700 px/s, so a 300 px/s warning was too strict.
+  (HISTORY 6.24, 6.25, 6.28)
+
+### S11. Rescan is a joint solve with stored keyframes
+- **Decision**: A scanned tree keeps its keyframes (`ScanKeyframes`, at most 2400, earlier scans
+  thinned). A rescan's live map starts from the tree's map, LEDs already placed start dark (except
+  anchors), and the final solve runs on old and new keyframes together, seeded from the live map
+  with a from-scratch fallback. A different LED count refuses the rescan.
+- **Why**: Two walks register into one SfM frame without alignment (598–599/600 LEDs); the old
+  point-cloud merge needed gates against drift and branch shifts. (HISTORY 6.27, 6.30, 6.31)
+
+### S12. The solve runs under a foreground service
+- **Decision**: `ScanSolveService` (`specialUse`, partial wake lock) is held from Stop until the
+  solve ends.
+- **Why**: A solve that took 11.5 s took 226 s when the user switched apps. (HISTORY 6.32)
+
+### S13. Raw recordings on by default
+- **Decision**: "Keep raw recording" (on by default) writes each scan as a take
+  (`x3dled-take-v1`: blobs, LED frames, capture results, IMU) that replays with
+  `:core:runColorScan` and `sim.colorscan`.
+- **Why**: Every real scan can become a test case (G2). (HISTORY 6.26)
+
+---
+
+## P. Phone pose
+
+How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original Flashlight) and
+[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md) (everything else that follows the phone).
+
+### P1. Find the phone from whatever the tree shows
+- **Decision**: The phone's position comes from ordinary camera frames of the animation that is
+  playing: the app knows which LEDs it lit and the map knows where they are. The radar-sweep lock
+  is kept only as the projected GIF's "Lock view", and a lock pins the tracker.
+- **Why**: The sweep was slow and broke the mood; random LED positions make a wrong pose very
+  unlikely to line up by chance. (HISTORY 6.33, 6.34)
+
+### P2. The rotation sensor gives the orientation; the camera corrects it
+- **Decision**: The game rotation vector gives the orientation at sensor rate (100 Hz). Camera
+  fixes give the position and a correction from the sensor's world to the tree (its heading
+  offset, plus its tilt error). Each camera frame is paired with the rotation at its exposure,
+  from a short history. The pose shown is led by the tree's latency using the gyro.
+- **Why**: The camera's fixes come at a few to 60 per second, and late; the sensor is fast but its heading
+  is arbitrary per session (26° → 101° between starts) and walking throws its tilt 2–4° off.
+  Pairing frames with the arrival-time rotation was several degrees off for a waved phone.
+  (HISTORY 6.35, 6.36, 6.38a, 6.43)
+
+### P3. Never a confident wrong fix
+- **Decision**: A fix must match well over what a wrong pose matches by chance (from the projected
+  LED density), explain a fair share of the spots inside the tree's outline, and fit the tree's
+  shape (eye outside the tree's cone). The Flashlight also needs a distinct runner-up to score
+  clearly worse, a second agreeing fix for a jump, and stricter shares for retries.
+- **Why**: A missed frame costs a few tens of milliseconds; a wrong fix throws the beam across the
+  room. In replays since HISTORY 6.38b no take has had a wrong accepted fix. (HISTORY 6.34, 6.35,
+  6.38a, 6.38b)
+
+### P4. Little smoothing
+- **Decision**: New fixes are taken in quickly (Flashlight: 0.7 of the position, 0.5 of the
+  heading, eased over 0.1 s; phone tracker: eased with a 0.06 s time constant, snapping beyond
+  0.6 m).
+- **Why**: The state lagging real moves costs more than the fixes' noise: slow blending caused the
+  beam to shift, then drift for 1–2 s. (HISTORY 6.38b)
+- **Rejected**: More smoothing, turn-rate-gated blending and down-weighting fixes while turning all
+  made the beam worse. (HISTORY 6.38b, 6.42)
+
+### P5. Two trackers side by side until the new one is proven
+- **Decision**: The original Flashlight keeps its own search-every-frame tracker
+  (`FlashlightTracker`, `PassiveTracker`). Every other animation that follows the phone
+  (`LedAnimation.usesPhonePose`: Flashlight 2, Projected GIF, Depth Slice, Target Practice, Hide
+  and Seek) shares one `PhoneTracker`, which tracks LED identities every frame and falls back to
+  the Flashlight's search when lost. Once the phone tracker holds up on the phone, Flashlight 2
+  replaces Flashlight.
+- **Why**: Per-frame tracking gives about twice the fixes per second and a third of the eye error
+  in simulation and on a real scan take, but its phone side has not run yet. Keeping both allows
+  an A/B in the app. (HISTORY 6.43, 6.44)
+
+### P6. Spots are round, isolated dots
+- **Decision**: Spot detection uses the Hessian of a lightly blurred brightness image: both
+  eigenvalues strongly negative and similar (roundness ≥ 0.4), and isolated from a ring around
+  it. The phone tracker runs it on max(R, G, B) on the GPU, with each spot's halo colour.
+- **Why**: In a lit room a plain local-maximum detector filled its 1,000-spot cap with edges,
+  bars, needles and garland. max(R, G, B) makes the blue glow about twice as bright as luma.
+  (HISTORY 6.35, 6.43)
+
+### P7. Search on the GPU when available, CPU by default
+- **Decision**: The search's inner loops (Hough vote, pose scoring) have GPU compute versions
+  (`GlPoseScorer`); `HybridPoseScorer` sends batches of 300+ poses to the GPU.
+  Both trackers score on the CPU unless the debug "GPU" chip is on; with a GPU scorer the search
+  also tries more tilts.
+- **Why**: With fence polling (G6) the GPU path made searches about twice as fast (78–84 ms against
+  144–200 ms on the Pixel 8a). (HISTORY 6.41, 6.42)
+- **Rejected**: A brute-force search over every pose (about 10^13 poses). (HISTORY 6.41)
+
+### P8. Rotation timing per camera
+- **Decision**: The Flashlight reads the rotation 35 ms before mid-exposure (`ROT_DELAY_NS`); the
+  phone tracker, on the scan's camera, reads it at the first row's mid-exposure with no shift.
+- **Why**: These shifts made consecutive fixes most consistent in replays of each camera's takes.
+  (HISTORY 6.42, 6.43)
+
+### P9. Each animation keeps the tree visible its own way
+- **Decision**: The tracker needs a dozen or more lit LEDs in view. Each animation that follows the
+  phone owns a `TrackingVisibility` policy: a faint floor on some LEDs when its picture lights too
+  few, and a find glow that rises while the tracker cannot find the tree (`GlowBoost` ramp: to full
+  before the first fix; after a loss, only after 3 s and to half). Glows rise gamma-evenly (W4) and
+  each LED rounds at its own dither threshold. Nothing changes while no tracker runs.
+- **Why**: A dark GIF frame or a thin slice leaves too few LEDs; a dim glow is invisible in a bright
+  room; a bright glow drowns the beam, so it must go soon after a fix. (HISTORY 6.36, 6.38a,
+  6.38b, 6.40, 6.42, 6.44)
+
+### P10. Manual exposure aimed at the typical spot
+- **Decision**: Auto exposure off; the median spot is kept between 70 and 200 (120 while lost),
+  exposure capped at 8 ms, then ISO up to 3200.
+- **Why**: The many dim glow LEDs place the phone, so the beam's few LEDs may saturate; longer
+  exposures smear while the phone is waved. (HISTORY 6.35, 6.36, 6.38b)
+- **Rejected**: More gain or alternating exposures: failed frames had plenty of spots. (HISTORY
+  6.40)
+
+---
+
+## A. Animations and the Play page
+
+### A1. Animations render per LED in the tree frame
+- **Decision**: `LedAnimation.render(cloud, timeSec, params, out)` computes every LED's colour from
+  its position and the time, into a preallocated buffer. Most animations are stateless; stateful
+  ones (Snowdrift, the beam games, and those holding a tracking glow) are cleared by `reset()`;
+  the beam games advance on a fixed-step clock, so they play the same however often they are
+  drawn.
+- **Why**: Determinism makes tests and scrubbing reproducible; no allocation per frame.
+  (HISTORY 5.1, 6.45)
+
+### A2. Each animation declares its parameters and keeps its own settings
+- **Decision**: Every animation lists the parameters it uses and its defaults. The Play page shows
+  only those, keeps settings per animation and saves them to `files/animation_settings.json`.
+  `AnimationParametersTest` fails if a listed parameter changes nothing or an unlisted one
+  changes something.
+- **Why**: Changing one animation's speed changed all of them; the panel showed settings that did
+  nothing. (HISTORY 6.37, 6.39)
+
+### A3. The 3D view is rendered for the screen, the tree for the room
+- **Decision**: The Play page's view uses `renderPreview` at full brightness with `PreviewBoost`
+  (hue kept, brightest channel lifted by a 0.45 power), drawn in a Compose `Canvas` diorama. The
+  tree's frame is rendered with the settings exactly as set. A viewpoint-dependent animation
+  (the projected GIF) renders the preview for the view's camera.
+- **Why**: Faint effects were invisible on screen; a Compose `Canvas` needs no GL context and runs
+  under Robolectric. (HISTORY 2.5, 6.39)
+
+### A4. Interactive animations use touches on the tree view
+- **Decision**: `TouchAnimation` gets press/release (a swipe counts as release) and taps (a touch
+  that lifts within the long-press time without moving).
+- **Why**: Depth Slice is pushed by holding; Hide and Seek fires on a tap. (HISTORY 6.44, 6.45)
+
+### A5. GIFs are decoded by our own code
+- **Decision**: `GifDecoder` (LZW, interlace, local palettes, transparency, disposal) in `:core`;
+  picked GIFs are kept in `files/gifs` with the recent list and the choice.
+- **Why**: It runs the same on the phone and in tests (G1). (HISTORY 6.33, 6.39)

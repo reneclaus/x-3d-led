@@ -75,7 +75,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         /** The original's camera model: its focal length this far off (it has no calibration). */
         val oldFocalErr: Double = 0.02,
         /**
-         * The original's time per frame on the phone (DECISIONS 6.42: tracking 8 ms, searches
+         * The original's time per frame on the phone (HISTORY.md 6.42: tracking 8 ms, searches
          * about 80 ms with the GPU), and its camera's rate (LumaCamera, 30 fps); null measures
          * this machine's time instead.
          */

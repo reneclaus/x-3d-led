@@ -10,7 +10,7 @@ import java.util.zip.GZIPOutputStream
 
 /**
  * The decoded keyframes of all scans of one tree, kept next to its profile so that a rescan is
- * solved jointly with the earlier views rather than merged as point clouds (DECISIONS.md 6.27).
+ * solved jointly with the earlier views rather than merged as point clouds (DECISIONS.md S11).
  *
  * Keyframe ids are `take * TAKE_ID_STRIDE + id within the take`. Observations are undistorted
  * normalised camera coordinates, as [ColorScanSession.keyframes] gives them, so takes with

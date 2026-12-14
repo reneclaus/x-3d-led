@@ -295,7 +295,7 @@ private class LiveStats {
         gate(mapper, session)
     }
 
-    /** Geometry-gated decoding of the newly registered keyframes' unidentified blobs (6.32). */
+    /** Geometry-gated decoding of the newly registered keyframes' unidentified blobs (DECISIONS.md S6). */
     private fun gate(mapper: LiveMapper, session: ColorScanSession) {
         val res = mapper.gateRequests().mapNotNull { q ->
             session.gate(q.trackId, q.candidates).takeIf { it >= 0 }?.let { LiveMapper.GateResult(q.keyframeId, it, q.x, q.y) }

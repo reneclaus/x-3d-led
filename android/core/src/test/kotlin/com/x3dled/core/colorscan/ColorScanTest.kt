@@ -64,7 +64,7 @@ class ColorScanTest {
         val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config(rowSkewFraction = 0.0))
         val stepNs = 33_333_333L
         val latency = 23_000_000L
-        // WLED shows each step 23 ms after its send with a few ms of jitter (DECISIONS.md 6.22)
+        // WLED shows each step 23 ms after its send with a few ms of jitter (HISTORY.md 6.22)
         val shownAt = ArrayList<Long>()
         val fps = 59.94
         val tracked = IntArray(40) { it * 7 } // LED of track i
@@ -143,7 +143,7 @@ class ColorScanTest {
     @Test
     fun decoderSkipsSteadyLights() {
         // A sun glint holds one colour; LED 9's code is red throughout, so without the steady
-        // filter the glint would be taken for LED 9 (DECISIONS.md 6.31).
+        // filter the glint would be taken for LED 9 (HISTORY.md 6.31).
         val leds = 300
         val rnd = Random(3)
         val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config(rowSkewFraction = 0.0))

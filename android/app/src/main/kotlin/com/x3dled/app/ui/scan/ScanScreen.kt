@@ -443,8 +443,8 @@ private fun ScanBanner(s: LiveColorScan.Snapshot, modifier: Modifier) {
 }
 
 /**
- * Image speed warning. At 2 ms exposure the decode yield collapsed above ~300 px/s (6.22); at
- * the scan's 1 ms it held from 0.44 (100-200 px/s) to 0.38 (450-700 px/s) on 2026-12-10 (6.24).
+ * Image speed warning. At 2 ms exposure the decode yield collapsed above ~300 px/s (HISTORY.md 6.22); at
+ * the scan's 1 ms it held from 0.44 (100-200 px/s) to 0.38 (450-700 px/s) on 2026-12-10 (HISTORY.md 6.24; DECISIONS.md S10).
  */
 private const val SPEED_LIMIT_PX_S = 600.0
 

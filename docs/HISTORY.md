@@ -1,6 +1,31 @@
-# Design Decisions Log — `x-3d-led`
+# Project History — `x-3d-led`
 
-This document records architectural and minor design decisions made during implementation, including options considered, the option selected, and the rationale.
+The chronological record of the project: what was tried, what was measured on the real tree and
+in simulation, and what changed as a result, in the order it happened. Entries are not edited
+after the fact, so they describe the code as it was then; names, parameters and whole subsystems
+in older entries may no longer exist.
+
+- The decisions that apply now are in [DECISIONS.md](DECISIONS.md), which links back here for the
+  measurements behind them.
+- How the current algorithms work: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md),
+  [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
+  [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
+
+This file was `DECISIONS.md` until 2026-12-14. Entry numbers are unchanged, so "DECISIONS 6.xx" in
+older commit messages and comments means entry 6.xx here. New entries go at the end with the next
+number (6.46, 6.47, ...) and a date; commit messages cite them as "HISTORY 6.xx".
+
+**Timeline**
+
+| Entries | Period | What |
+|---|---|---|
+| 1–6.20 | until 2026-12-09 | The ARCore scan (binary codes, ARCore poses, bundle adjustment, `CloudMerger`), the first animations, playback service and WLED fixes. The ARCore scan was removed in 6.26; of these entries only 1.1, 1.2, 2.1, 2.5, 4.3 (profile storage), 5.1, 5.2, 6.1, 6.5, 6.6 and 6.18 (item 4) still describe current code, in part. |
+| 6.21–6.32 | 2026-12-09 – 12-10 | The colour scan: capture lab, Phase 0 measurements, reference pipeline and Kotlin port, live scans, rescans, live map, LEDs going dark, Golay code, geometry-gated decoding. |
+| 6.33–6.42 | 2026-12-11 – 12-12 | Finding the phone: projected GIF and lock sweep, then passive localization for the Flashlight, tuned on phone takes. Play page changes (6.37, 6.39). |
+| 6.43–6.45 | 2026-12-14 | Flashlight 2 per-frame tracking, the shared phone tracker, Depth Slice, beam games. |
+
+Two entries were numbered 6.38; they are 6.38a (walking around the tree) and 6.38b (beam drift)
+below. Both were committed as "DECISIONS 6.38".
 
 ---
 
@@ -413,7 +438,7 @@ This document records architectural and minor design decisions made during imple
   - `ColorScanSfm.update()` registers new keyframes against the current map (PnP seeded from the neighbouring keyframe) and triangulates new LEDs.
   - It re-triangulates an LED from all its views whenever its view count doubles.
   - Bundle adjustment: a local window (15 free keyframes plus 30 fixed) every 5 registrations, and a global pass (60 keyframes, 5 iterations) every 150.
-  - `LiveMapper` feeds it keyframes 1 s after capture, once their labels have settled, and decides which LEDs are localised (ALGORITHMS.md 7). The final solve starts from the live poses and the well-supported points (`ColorScanSolve.Seed`).
+  - `LiveMapper` feeds it keyframes 1 s after capture, once their labels have settled, and decides which LEDs are localised (ALGORITHM_SCAN.md 7). The final solve starts from the live poses and the well-supported points (`ColorScanSolve.Seed`).
   - The problem is small (at most a few hundred cameras and 600 points per adjustment) and irregular, and GLES compute is fp32 only. At a few percent of one desktop core there is nothing for the GPU to win.
 - **Replay** (`runColorScan --live`, three 2026-12-10 takes):
 
@@ -732,7 +757,7 @@ Two more phone takes. In the first (glow 16/255, daylight) the camera never foun
 - **The strip wraps around.** The pager holds 2,000 copies of the list and starts in the middle. The dots are bigger (8 dp, 11 dp for the current one, in 22 × 28 dp touch targets). Tapping a dot swings straight to that animation: the neighbouring page shows the target while it slides in, then the pager jumps, without a visible change, to the target's own page. The animations in between are never selected, so the tree does not flash through them.
 - **Tests**: under Robolectric the always-running preview keeps the main looper busy, so the Compose tests idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.
 
-### 6.38 Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
+### 6.38a Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
 
 The third phone test (two takes, CPU and GPU scorer) found the viewer's position well, and the gyro-led beam felt right. Two problems remained. The glow boost made the whole tree bright and hid the beam: it rose before the first fix, and again whenever tracking was lost, and once found it stayed at half that level. And tracking was lost soon after the viewer walked up to or around the tree.
 
@@ -769,7 +794,7 @@ The third phone test (two takes, CPU and GPU scorer) found the viewer's position
 - **Per-animation defaults.** `LedAnimation.defaults` gives the settings an animation starts with. Volumetric Plasma now starts at speed 2.0 and scale 0.7, as tuned on the phone (2026-12-11).
 - **GIF picker in the parameters.** The projection's first parameter (`ParamKind.GIF`) shows the built-in Santa, up to 8 recently picked GIFs (newest first) and a + that opens the phone's file picker. `GifLibrary` keeps them in `files/gifs` (`<sha1>.gif` and `index.json` with the order and the choice), so the choice survives restarts; picking one again moves it to the front. The "Choose GIF" button on the page is gone; Lock view stays there.
 
-### 6.38 Passive Localization: Beam Drift After Pointing, and Losing the Tree Close Up (2026-12-12)
+### 6.38b Passive Localization: Beam Drift After Pointing, and Losing the Tree Close Up (2026-12-12)
 
 The fourth phone test (narrow beam) found the tree quickly with no visible glow boost. Two problems remained. After the phone was pointed somewhere, the beam would shift, then drift to a new place over the next second or two. And close to the tree, especially while walking, tracking was lost and did not come back until the viewer stepped back.
 
@@ -888,7 +913,7 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
     - Median beam error went from 1.64° to 1.14° (091135), 1.98° to 1.32° (194117), and 3.56° to 2.05° (091314).
     - Fixes over the ten takes: 1405 against 1372.
     - Take 220607 found the tree again 5 s sooner after walking round it.
-  - `ROT_DELAY_NS` goes from +25 ms to −35 ms. The 6.37 fit, made against the turn rate, likely had the sign the wrong way round.
+  - `ROT_DELAY_NS` goes from +25 ms to −35 ms. The 6.38a fit, made against the turn rate, likely had the sign the wrong way round.
   - Lowering a fix's weight while the phone turns (tested: `1/(1 + (turn/30°/s)²)`) made the beam worse (p90 up 0.2–0.6°): it lags real moves. Not kept.
 - **Lost while walking round the tree**: in the take, only 8 frames were processed over the 6 s walk, because each search took up to 1.7 s. Neither tracking nor a near search can follow the phone across such gaps. The faster GPU path is the fix. Tracking already registers each frame against the LEDs from the last pose and the sensor's rotation, so it is the frame-to-frame camera motion. Carrying LED identities from frame to frame is the next step if the next take still loses track or jumps.
 - **Glow**:

@@ -4,7 +4,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 
 /**
- * Per-colour Gaussian on blob chromaticity `(r, g) / (r + g + b)` (DECISIONS.md 6.22).
+ * Per-colour Gaussian on blob chromaticity `(r, g) / (r + g + b)` (DECISIONS.md S4).
  * Symbols: 1 = red, 2 = green, 3 = blue (0 = off is not observable as a blob).
  *
  * The colour should come from the blob's unsaturated above-half-level pixels ("halo"): a clipped

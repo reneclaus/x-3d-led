@@ -123,14 +123,14 @@ data class ScanUiState(
 )
 
 /**
- * Runs the colour scan (DECISIONS.md 6.22-6.26): Camera2 -> [ScanGlPipeline] (blobs, preview),
+ * Runs the colour scan (ALGORITHM_SCAN.md; DECISIONS.md S1-S13): Camera2 -> [ScanGlPipeline] (blobs, preview),
  * the WLED colour code from [ScanLedDriver], the game rotation vector from [ScanImuRecorder],
  * all fed to a [LiveColorScan] that decodes while the user walks and solves 3D on stop. With
  * [ScanUiState.keepRawRecording] the take's raw streams are also written under `files/scans`
  * (blobs.bin, wled.bin, capture.csv, imu.csv, events.csv, meta.json) for desktop replay with
  * `ColorScanMain`.
  *
- * A rescan ([TreeProfileStore.rescanTarget], DECISIONS.md 6.27) loads the tree's stored
+ * A rescan ([TreeProfileStore.rescanTarget], DECISIONS.md S11) loads the tree's stored
  * [ScanKeyframes]: LEDs it already has views of count as captured from the start, and the solve
  * runs on the old and new keyframes together.
  */

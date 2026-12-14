@@ -3,7 +3,7 @@ package com.x3dled.core.colorscan
 import kotlinx.serialization.Serializable
 
 /**
- * Camera and LED parameters of a colour scan (DECISIONS.md 6.22-6.24): 1080p60 with manual
+ * Camera and LED parameters of a colour scan (DECISIONS.md S1, S2): 1080p60 with manual
  * 1 ms exposure at ISO 400 and continuous autofocus; every LED on the RGB code at 30 Hz until
  * the live map has localised it.
  * Recorded in each take's meta.json.
@@ -23,7 +23,7 @@ data class ColorScanSettings(
     val blobThreshold: Int = 40,
     /**
      * LEDs localised by the live map go dark except every n-th along the strand, which stay lit
-     * as tracking anchors (DECISIONS.md 6.29); 0 keeps every LED lit.
+     * as tracking anchors (DECISIONS.md S9); 0 keeps every LED lit.
      */
     val anchorStride: Int = 4,
     /**

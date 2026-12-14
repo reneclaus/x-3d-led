@@ -35,18 +35,18 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val lockAfterWindows: Int = 300,
         /** The leader must beat the runner-up's summed margin by this factor to lock. */
         val lockLeadFactor: Double = 1.15,
-        /** Preferred latency when candidates tie (measured 23 ms at 60 fps, DECISIONS.md 6.22). */
+        /** Preferred latency when candidates tie (measured 23 ms at 60 fps, HISTORY.md 6.22). */
         val defaultLatencyMs: Double = 23.0,
         val maxTrackIdleNs: Long = 1_000_000_000L,
         /**
          * A window whose steps are this many times the same colour class is not scored: a steady
          * light (sun glints on the tree, 2026-12-10 afternoon) otherwise matches whichever LED's
          * code had the most of that colour, with a margin right at [minMargin]. A code shows it
-         * in ~1/50,000 windows (two-symbol codes, 6.31: ~1/230).
+         * in ~1/50,000 windows (two-symbol codes, HISTORY.md 6.31: ~1/230).
          */
         val maxSameClass: Int = 14,
         /**
-         * Geometry-gated decoding ([decodeGated], DECISIONS.md 6.32): steps kept per track, the
+         * Geometry-gated decoding ([decodeGated], DECISIONS.md S6): steps kept per track, the
          * fewest and most steps scored, the margin over the other candidates and over every
          * other LED, and the most steps whose colour may disagree with the winner's code.
          */
@@ -65,7 +65,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         companion object {
             /**
              * The decoder for a take's LED code: 11-step windows for the Golay code (any 11
-             * consecutive steps tell its words apart, DECISIONS.md 6.32), 16 for the random code.
+             * consecutive steps tell its words apart, DECISIONS.md S3), 16 for the random code.
              */
             fun forCode(code: String): Config =
                 if (code == ColorCodePattern.CODE_GOLAY) Config(window = 11, maxSameClass = 10) else Config()
@@ -279,7 +279,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
 
     /**
      * Decodes a track against a short list of LEDs that geometry allows at its place
-     * (DECISIONS.md 6.32): the live map knows the camera pose of a keyframe the track is in,
+     * (DECISIONS.md S6): the live map knows the camera pose of a keyframe the track is in,
      * where the lit localised LEDs are and roughly where each unlocalised LED must be (within
      * wire reach of its placed strand neighbours). With a handful of candidates instead of every
      * LED, fewer steps tell them apart.

@@ -24,7 +24,7 @@ class TakeReplay(private val dir: File) {
     val height = camera["streamHeight"]?.jsonPrimitive?.int ?: 1080
     val sensorOrientation = camera["sensorOrientation"]?.jsonPrimitive?.int ?: 90
 
-    /** The take's LED code ([ColorCodePattern.CODE_RANDOM] for takes recorded before 6.32). */
+    /** The take's LED code ([ColorCodePattern.CODE_RANDOM] for takes recorded before HISTORY.md 6.32). */
     val code: String = meta["code"]?.jsonPrimitive?.content ?: ColorCodePattern.CODE_RANDOM
 
     private class Capture(

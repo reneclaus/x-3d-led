@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 import com.x3dled.app.MainActivity
 
 /**
- * Foreground service held while a scan's 3D solve runs (DECISIONS.md 6.32). Without it, switching
+ * Foreground service held while a scan's 3D solve runs (DECISIONS.md S12). Without it, switching
  * to another app during the solve moves the process to the background, where Android runs it on
  * the slow cores and soon freezes it: a solve of about 12 s took 226 s on 2026-12-10. The service
  * only shows a notification and holds a partial wake lock; the solve itself runs in

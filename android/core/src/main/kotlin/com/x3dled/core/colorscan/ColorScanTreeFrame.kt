@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  *   vertical; the phone's own "up" (portrait top) averaged over the keyframes gives its sign,
  *   and is the fallback when the walk is too short to span a plane.
  * - **Scale**: the median distance between neighbouring LEDs on the strand, which the user's
- *   string fixes (Tree6: 9.3 cm, DECISIONS.md 6.23).
+ *   string fixes (Tree6: 9.3 cm, HISTORY.md 6.23).
  */
 object ColorScanTreeFrame {
     /** Median distance between consecutive LEDs on the Tree6 string (Tree6 truth, 545 pairs). */

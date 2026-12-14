@@ -28,6 +28,8 @@ import kotlin.math.sqrt
  *
  * With a [Prior] (the last fix) it first tries tracking: the sensor's new orientation with the
  * old position and heading, refined; the search only runs when that fails.
+ *
+ * The whole algorithm, with its parameters: docs/ALGORITHM_FLASHLIGHT.md.
  */
 class PassiveLocalizer(
     cloud: LedCloud,

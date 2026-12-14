@@ -1,7 +1,7 @@
 package com.x3dled.core.colorscan
 
 /**
- * Real-time 3D localisation during a scan (DECISIONS.md 6.28): keyframes from a
+ * Real-time 3D localisation during a scan (DECISIONS.md S8, ALGORITHM_SCAN.md 7): keyframes from a
  * [ColorScanSession] go, once their LED labels have settled, into an incremental [ColorScanSfm]
  * that registers them as they come. Each LED is *localised* once its point is well supported:
  * enough agreeing views over a wide enough angle and a small 3D uncertainty.
@@ -39,7 +39,7 @@ class LiveMapper(
         val anchorStride: Int = 4,
         val neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M,
         val sfm: ColorScanSfm.Config = ColorScanSfm.Config(),
-        /** Geometry-gated decoding ([gateRequests], DECISIONS.md 6.32). */
+        /** Geometry-gated decoding ([gateRequests], DECISIONS.md S6). */
         val gate: Boolean = true,
         /** A blob gets a candidate list only when at most this many LEDs can be there. */
         val gateMaxCandidates: Int = 6,
@@ -144,7 +144,7 @@ class LiveMapper(
         }
     }
 
-    // ------------------------------------------------------------ geometry-gated decoding (6.32)
+    // ------------------------------------------------------------ geometry-gated decoding (DECISIONS.md S6)
 
     /** Keyframes with unidentified blobs, waiting for their pose. */
     private val gatePending = ArrayDeque<Keyframe>()

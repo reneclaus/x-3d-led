@@ -50,7 +50,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 |---|---|
 | `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `Vec3`, `RgbBuffer`, WLED models. |
 | `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode), `DdpPacketizer`, `WledTransport` for tests. |
-| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code: ternary Golay words, `TernaryGolay`), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark, candidate LEDs for gated decoding), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHMS.md](ALGORITHMS.md). |
+| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code: ternary Golay words, `TernaryGolay`), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark, candidate LEDs for gated decoding), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md). |
 | `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, palettes, 3D noise and the built-in animations. |
 | `com.x3dled.core.cli` | `ColorScanMain` (replay recorded takes: `./gradlew :core:runColorScan`), WLED and animation smoke tests. |
 

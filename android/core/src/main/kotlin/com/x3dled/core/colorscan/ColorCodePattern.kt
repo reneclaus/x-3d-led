@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
  * LED frames for the colour scan: every LED shows a red, green or blue symbol each step, or
  * steady white for aiming. Symbols: 0 = off, 1 = red, 2 = green, 3 = blue, 4 = white.
  *
- * Codes ([scheme], DECISIONS.md 6.32):
+ * Codes ([scheme], DECISIONS.md S3):
  * - [CODE_GOLAY] (default, up to 729 LEDs): each LED has its own word of the cyclic ternary
  *   Golay code [11,6,5] and shows symbol `word[step mod 11]`. Any 11 consecutive steps of two
  *   LEDs then differ in at least 5 places, so 11 steps identify an LED. Every step's symbols
@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  * - Once at most [DUAL_MAX] LEDs are lit (a rescan, or late in a scan when most localised
  *   LEDs are dark), the lit LEDs move to words of the dual subcode [11,5,6] (243 words, distance
  *   at least 6).
- * - [CODE_RANDOM]: a pseudo-random symbol per (step, LED), the code before 6.32 (takes recorded
+ * - [CODE_RANDOM]: a pseudo-random symbol per (step, LED), the code before HISTORY.md 6.32 (takes recorded
  *   until then; more LEDs than the Golay code has words).
  */
 class ColorCodePattern(
@@ -52,7 +52,7 @@ class ColorCodePattern(
     /**
      * Renders code step [step] into [out] (`3 * ledCount` bytes). Per LED [states] (null: all
      * [FULL]) may turn it [OFF] (symbol 0: localised, no longer needed for tracking), DECISIONS.md
-     * 6.29.
+     * S9.
      */
     fun renderCode(step: Long, out: ByteArray, states: ByteArray? = null) {
         require(out.size >= ledCount * 3)

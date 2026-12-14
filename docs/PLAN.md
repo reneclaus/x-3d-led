@@ -1,8 +1,9 @@
 # Implementation Plan — `x-3d-led`
 
 The roadmap for the `x-3d-led` Android app: map the 3D positions of a WLED-controlled Christmas
-tree's LEDs with a phone, then play 3D animations on it. Design decisions and measurements are
-in [DECISIONS.md](DECISIONS.md).
+tree's LEDs with a phone, then play 3D animations on it. The decisions in force are in
+[DECISIONS.md](DECISIONS.md); what was done when, with the measurements, is in
+[HISTORY.md](HISTORY.md).
 
 ## Design Principles
 
@@ -31,7 +32,7 @@ in [DECISIONS.md](DECISIONS.md).
 - [x] NSD discovery of `_wled._tcp` with manual host entry (Connect tab).
 - [x] Mock WLED server with a live 3D viewer (`sim/wled_mock.py`).
 
-### Colour Scan (replaces the ARCore scan, DECISIONS.md 6.21–6.26)
+### Colour Scan (replaces the ARCore scan, HISTORY 6.21–6.26)
 - [x] Capture lab experiments (Phase 0): camera mode, exposure, LED code, timing and colour
   measured on the real tree.
 - [x] Python reference pipeline `sim/colorscan` (tracker, decoder, SfM, synthetic takes).
@@ -42,16 +43,16 @@ in [DECISIONS.md](DECISIONS.md).
 - [x] Three real scans of the 600-LED tree: 594–597 LEDs placed, worst error under 3.5 cm
   against a two-take reference.
 - [x] Rescan: trees keep their scans' keyframes; a rescan's guidance points at the LEDs that
-  still need views and the new scan is solved together with the earlier ones (DECISIONS 6.27).
+  still need views and the new scan is solved together with the earlier ones (HISTORY 6.27).
 - [x] Live 3D map during the scan (incremental SfM on a background thread, a few percent of one
-  core); the final solve starts from it (DECISIONS 6.28).
+  core); the final solve starts from it (HISTORY 6.28).
 - [x] Localised LEDs go dark except every 4th, which stays lit as a tracking anchor
-  (DECISIONS 6.29). Dimming the anchors did not help on the real tree and was removed (6.31).
+  (HISTORY 6.29). Dimming the anchors did not help on the real tree and was removed (6.31).
 - [x] Sunlight glints no longer cause false identifications; rescans seed the joint solve from
-  the tree-started live map (DECISIONS 6.31).
+  the tree-started live map (HISTORY 6.31).
 - [x] Error-correcting LED codes (ternary Golay, dual subcode once few LEDs are lit, 11-step
   windows) and geometry-gated decoding of short tracks against the LEDs the live map allows at
-  their place; the solve runs under a foreground service (DECISIONS 6.32). To verify on the
+  their place; the solve runs under a foreground service (HISTORY 6.32). To verify on the
   phone.
 
 ### Trees and Animations

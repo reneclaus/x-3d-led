@@ -1,4 +1,4 @@
-# 3D LED Mapping Algorithms — `x-3d-led`
+# Scan Algorithm: 3D LED Mapping — `x-3d-led`
 
 The scan finds the 3D position of every LED on the tree from one handheld walk around it. Every
 LED shows its own sequence of red, green and blue at once (a word of an error-correcting code). The phone films the tree,
@@ -6,9 +6,12 @@ works out which blob is which LED from the colour sequences alone, and then solv
 camera poses and the LED positions from those identifications. No AR tracking is used: the
 identified LEDs are the features for structure from motion.
 
-The design and its measurements are in [DECISIONS.md](DECISIONS.md) 6.21–6.32. The Kotlin
+Why it is built this way: [DECISIONS.md](DECISIONS.md) S1–S13. The measurements and the story
+behind it: [HISTORY.md](HISTORY.md) 6.21–6.32, cited below as "HISTORY 6.xx". The Kotlin
 implementation is `android/core/.../colorscan` (shared by the phone and the desktop replay
-CLI). `sim/colorscan` is the Python reference it was ported from.
+CLI). `sim/colorscan` is the Python reference it was ported from. The other algorithms that use
+the map this scan produces: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
+[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 ## Pipeline Overview
 
@@ -36,7 +39,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 
 - Short exposure keeps LEDs from saturating and spreading glow onto the foliage, and keeps
   motion blur small while walking. Code errors grow with exposure: 0.6–2.3% at 1 ms, 1.8–7.4% at
-  2 ms, 5.5–12% at 8 ms (6.22).
+  2 ms, 5.5–12% at 8 ms (HISTORY 6.22).
 - High-speed 120/240 fps sessions ignore the exposure request, so they are not used.
 - Every capture result also gives the exposure time, rolling-shutter skew and the per-frame
   intrinsics (focus breathing), which the decoder and the SfM use.
@@ -46,7 +49,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 `ColorCodePattern`: every step, each LED shows red, green or blue. Steps are sent over DDP at
 30 Hz (`ScanLedDriver`).
 
-- **Golay code** (6.32, default): each LED has its own word of the cyclic ternary Golay code
+- **Golay code** (HISTORY 6.32, default): each LED has its own word of the cyclic ternary Golay code
   [11,6,5] (729 words) and shows `word[step mod 11]`. Because the code is cyclic, any 11
   consecutive steps of two LEDs differ in at least 5 places, wherever they start, so 11 steps
   identify an LED.
@@ -62,7 +65,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   picks the decoder by it.
 
 - Always-on colour keeps every LED visible in every frame, so blobs can be tracked without
-  poses. Binary on/off codes break tracks on every off step (6.22).
+  poses. Binary on/off codes break tracks on every off step (HISTORY 6.22).
 - 30 Hz: the controller is capped at about 42 fps, and 3–4% of steps arrive late or not at all
   over Wi-Fi. Late steps cost a little decode margin; they do not mislabel.
 - Levels are 110 with green at 0.55 gain, so the three colours are about equally bright.
@@ -103,7 +106,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 - A track's label holds for all of its frames, including those before the window completed
   (`ColorScanSession` resolves keyframes lazily).
 
-### Geometry-gated decoding (6.32)
+### Geometry-gated decoding (HISTORY 6.32)
 
 Once the live map has a keyframe's pose, it knows where the lit localised LEDs (the anchors)
 appear in that keyframe. It also knows roughly where each LED not yet localised must be: within
@@ -151,7 +154,7 @@ Coverage, shown live as counts and yellow rings:
 - **Captured** = localised by the live map (section 7) once that map is running. Before that,
   and if the map fails: identified in at least 5 keyframes with a spread of at least 12°
   (without IMU data: 5 keyframes over 2 s). Under about 3° an LED is not placed; 3–10° gives
-  the 3–6 cm errors (6.25).
+  the 3–6 cm errors (HISTORY 6.25).
 - Yellow rings mark not-yet-captured LEDs in the image, interpolated between identified strand
   neighbours.
 
@@ -170,16 +173,16 @@ Coverage, shown live as counts and yellow rings:
    adjustment over everything; LEDs with median residual over 3 px are dropped. When only some
    keyframes are free (at most 80), the others' observations stay in as fixed constraints:
    leaving them out let points drift from their other views and diverged on a scan where most
-   LEDs went dark (6.30).
+   LEDs went dark (HISTORY 6.30).
 5. **Strand-assisted placement**: consecutive LEDs are never more than 1.1 median spacings apart
    (except at the joins between 50-LED strings). LEDs seen from a narrow range of directions are
    re-estimated with a prior at the position interpolated from their neighbours. LEDs whose views
-   split into two consistent positions take the one next to a neighbour (6.25).
+   split into two consistent positions take the one next to a neighbour (HISTORY 6.25).
 6. **Strand outliers**: an LED with at least two placed strand neighbours within 2 steps, none of
    them within 1.4 median spacings per step, is dropped. It is interpolated and listed as needing
-   views. These are consistently mislabelled tracks (6.30).
+   views. These are consistently mislabelled tracks (HISTORY 6.30).
 
-### Live map (6.28)
+### Live map (HISTORY 6.28)
 
 The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, driven by
 `LiveMapper` on its own thread):
@@ -206,7 +209,9 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
   live-localised LEDs, the solve is redone from scratch.
 - In a rescan the live map starts from the tree's measured positions. New keyframes register
   against the lit anchors from the first second, and the LEDs that need views are localised in
-  that frame. The final joint solve still runs from scratch, which was more accurate (6.30).
+  that frame. The final joint solve is seeded from this map too, with a from-scratch fallback
+  (section 9; a from-scratch-only rescan solve was unstable once most LEDs were dark, HISTORY
+  6.31).
 - Cost on the desktop, replaying the three 2026-12-10 takes: 2.2–2.4 s of CPU in total over
   79–114 s scans. Per update the median is 0.5 ms and the 95th percentile about 10 ms; global
   adjustments peak at 350 ms. That is a few percent of one core, so the phone's background
@@ -214,7 +219,7 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
 - Accuracy at the moment of localisation: median 0.3 cm, 95th percentile 1.0 cm, worst 5.2 cm
   against the reference.
 
-### LEDs off, anchors stay lit (6.29, 6.31)
+### LEDs off, anchors stay lit (HISTORY 6.29, 6.31)
 
 Once an LED is localised it only matters as a tracking feature:
 
@@ -224,7 +229,7 @@ Once an LED is localised it only matters as a tracking feature:
 - In a rescan, LEDs the earlier scans placed start out dark, except anchors.
 - Anchors were dimmed to 40% at first so that the LEDs still to scan would stand out. On the
   real tree a dimmed anchor's blob kept about 93% of its full-level signal, because blobs
-  saturate, and the user saw no difference, so dimming was removed (6.31).
+  saturate, and the user saw no difference, so dimming was removed (HISTORY 6.31).
 
 Replay simulation (`runColorScan --simulate-off`):
 
@@ -235,7 +240,7 @@ Replay simulation (`runColorScan --simulate-off`):
   - Anchor stride 2–6: 589–591 LEDs localised on take 1.
   - Stride 8: registration breaks down (556 LEDs placed).
 
-### Steady lights (6.31)
+### Steady lights (HISTORY 6.31)
 
 Sunlight glinting off foliage, ornaments or wire makes blobs that hold one colour for seconds.
 A window of such a track can match an LED's code by chance at the acceptance margin, and the
@@ -272,11 +277,11 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
 - The live map starts from the tree's stored map, so the new walk registers from its first
   keyframes even though most LEDs are dark.
 - On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
-  multi-take desktop solve, seeded from the live map (6.31). If the seeded solve places fewer
+  multi-take desktop solve, seeded from the live map (HISTORY 6.31). If the seeded solve places fewer
   than 95% of the live-localised LEDs or registers under 80% of the keyframes, it is redone
   from scratch and the better of the two is kept. Both walks see mostly the same LEDs, so they
   register into one frame without any point-cloud alignment. The result replaces the tree's map and its keyframes.
-- The solve runs under a foreground service (`ScanSolveService`, 6.32), so it keeps going at
+- The solve runs under a foreground service (`ScanSolveService`, HISTORY 6.32), so it keeps going at
   full speed if the user switches apps.
 - At most 2400 keyframes (about three scans) are kept: the earlier scans are thinned evenly, the
   new one is kept whole. Solve time grows with keyframes, about 1.5x a single scan for a rescan.

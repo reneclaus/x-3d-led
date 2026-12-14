@@ -35,8 +35,8 @@ import java.util.concurrent.TimeUnit
  * SSBO. The CPU keeps the strong ones ([ColorSpotFinder.select]).
  *
  * The SSBO is read once the GPU's fence has signalled, polled every couple of milliseconds and
- * never waited on: a blocking wait idles the CPU and the phone then lowers its clocks (DECISIONS
- * 6.42). While all slots are in flight a new frame is dropped.
+ * never waited on: a blocking wait idles the CPU and the phone then lowers its clocks
+ * (DECISIONS.md G6). While all slots are in flight a new frame is dropped.
  */
 class SpotGlPipeline(val width: Int, val height: Int, private val config: SpotFinder.Config = SpotFinder.Config()) {
     /** One frame's candidates: [n] records of [FLOATS] floats (x, y, peak, strength, r, g, b). */

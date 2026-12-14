@@ -176,7 +176,7 @@ class LiveMapperTest {
     fun batchSolveHoldsWhenMostLedsGoDark() {
         // 400 keyframes (more than one bundle adjustment frees), all but some anchors dark after
         // 60, a few false labels. A subset adjustment that ignored the fixed keyframes' views
-        // diverged on the real 2026-12-10 13:22 scan (DECISIONS 6.30); this synthetic walk is
+        // diverged on the real 2026-12-10 13:22 scan (HISTORY.md 6.30); this synthetic walk is
         // better conditioned and does not reproduce that, but guards the scenario.
         val kfs = keyframes(count = 400, darkAfter = 60, falseLed = false, darkSeen = 0.3, mislabelled = 0.02)
         val r = ColorScanSolve.solve(kfs.map { Triple(it.id, it.leds, it.xn) }, fx)

@@ -34,7 +34,7 @@ object TakeIo {
     /**
      * Per-blob float fields in order; u/v are pixel-centre coordinates in sensor orientation,
      * r/g/b the intensity-weighted colour and hr/hg/hb the mean colour of the unsaturated
-     * above-half-level pixels ("halo" colour, 0 when all are saturated; DECISIONS.md 6.22).
+     * above-half-level pixels ("halo" colour, 0 when all are saturated; DECISIONS.md S4).
      * Takes before 2026-12-10 have only the first 10 (floatsPerBlob in the header says which).
      */
     val BLOB_FIELDS =

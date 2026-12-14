@@ -1,4 +1,4 @@
-"""Colour-code scan reference pipeline (DECISIONS.md 6.22).
+"""Colour-code scan reference pipeline (docs/ALGORITHM_SCAN.md; HISTORY.md 6.22-6.23).
 
 Pose-free LED identification and reconstruction from always-on RGB-coded LEDs:
 

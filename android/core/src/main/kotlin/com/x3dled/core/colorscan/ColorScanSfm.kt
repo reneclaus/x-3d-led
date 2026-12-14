@@ -21,7 +21,7 @@ import kotlin.random.Random
  * 3. Final bundle adjustment, drop LEDs with median residual > finalPx and single observations
  *    > 2 x finalPx, adjust again.
  * 4. [Config.strandAssist]: re-place narrow-view and split-view LEDs with a prior from their
- *    strand neighbours (DECISIONS.md 6.25).
+ *    strand neighbours (DECISIONS.md S7).
  *
  * Convention: x_cam = R X + t. Scale and frame are arbitrary (first keyframe of the initial pair
  * at the origin, its baseline to the second = 1). Not thread-safe.
@@ -845,7 +845,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
      *   a mislabelled track also shows its code), so that it was left out or took a position
      *   that fits neither neighbour, takes the position that fits between its neighbours, when
      *   one does and it is clearly better supported than the rest.
-     * Scan 2026-12-10 (DECISIONS.md 6.25): 7-10 more LEDs placed per take, worst error 6 -> 3 cm.
+     * Scan 2026-12-10 (HISTORY.md 6.25): 7-10 more LEDs placed per take, worst error 6 -> 3 cm.
      */
     private fun strandAssist() {
         val views = HashMap<Int, ArrayList<View>>()

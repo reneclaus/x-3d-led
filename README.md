@@ -20,8 +20,11 @@ x-3d-led/
 ├── docs/
 │   ├── PLAN.md                     # What is done and what is next
 │   ├── ARCHITECTURE.md             # System, Android module, data model & WLED protocol design
-│   ├── ALGORITHMS.md               # Colour scan: code, decoding, SfM, tree frame
-│   ├── DECISIONS.md                # Design decisions and measurements, in order
+│   ├── ALGORITHM_SCAN.md           # Colour scan: code, decoding, SfM, tree frame
+│   ├── ALGORITHM_FLASHLIGHT.md     # Flashlight: finding the phone by search on every frame
+│   ├── ALGORITHM_PHONE_TRACKER.md  # Phone tracker: following the phone frame by frame
+│   ├── DECISIONS.md                # Design decisions in force, and why
+│   ├── HISTORY.md                  # What was done when, with the measurements
 │   ├── TESTING_AND_SIMULATION.md   # Take replay, unit tests, headless app tests, mock WLED
 │   └── DEV_SETUP.md                # Devcontainer, WSL2, ADB & local tooling guide
 ├── android/                        # Android Gradle multi-module project
@@ -34,8 +37,11 @@ x-3d-led/
 
 - [**Implementation Plan**](docs/PLAN.md) — What is done and what comes next.
 - [**System Architecture**](docs/ARCHITECTURE.md) — Module layout, interfaces, data models, and WLED DDP/JSON protocol.
-- [**3D Mapping Algorithms**](docs/ALGORITHMS.md) — LED code, blob detection, decoding with latency calibration, structure from motion, tree frame.
-- [**Design Decisions**](docs/DECISIONS.md) — Why things are the way they are, with the measurements behind them.
+- [**Scan Algorithm**](docs/ALGORITHM_SCAN.md) — LED code, blob detection, decoding with latency calibration, structure from motion, tree frame, rescan.
+- [**Flashlight Algorithm**](docs/ALGORITHM_FLASHLIGHT.md) — Finding the phone from whatever the tree shows: spots, Hough search, refinement, acceptance, the beam.
+- [**Phone Tracker Algorithm**](docs/ALGORITHM_PHONE_TRACKER.md) — Following the phone every frame from identified LEDs, for Flashlight 2, the projected GIF, Depth Slice and the beam games.
+- [**Design Decisions**](docs/DECISIONS.md) — The decisions in force: what, why, and what was rejected.
+- [**Project History**](docs/HISTORY.md) — The chronological record: experiments, real-tree measurements and changes.
 - [**Testing & Simulation Strategy**](docs/TESTING_AND_SIMULATION.md) — Desktop replay of real scans, unit tests, mock WLED server, and headless Android UI testing.
 - [**Developer Setup (WSL2 & Devcontainer)**](docs/DEV_SETUP.md) — Installed tools, environment verification, and ADB/device workflows.
 

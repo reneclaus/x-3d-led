@@ -14,6 +14,8 @@ import com.x3dled.core.model.LedCloud
  *    the phone, so tracking never waits for it).
  *
  * [onFrame] says what happened; a fix (tracked or adopted) is what moves the beam ([PoseFilter]).
+ *
+ * The whole algorithm, with its parameters: docs/ALGORITHM_PHONE_TRACKER.md.
  */
 class TrackingEngine(
     cloud: LedCloud,
