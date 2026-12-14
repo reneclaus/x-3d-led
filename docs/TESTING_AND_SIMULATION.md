@@ -1,13 +1,17 @@
 # Testing & Simulation Strategy — `x-3d-led`
 
-The scan is tuned on **real takes of the real tree**, replayed on the desktop through the same
-Kotlin code the phone runs, and checked against a Python reference pipeline. Unit tests use
-synthetic data; the Android UI is tested headlessly with Robolectric.
+Algorithms are tuned on **recordings of the real tree**, replayed on the desktop through the same
+Kotlin code the phone runs (DECISIONS.md G1, G2). The scan is also checked against a Python
+reference pipeline; phone tracking also runs in a closed-loop simulator. Unit tests use synthetic
+data; the Android UI is tested headlessly with Robolectric.
 
 ```mermaid
 flowchart TB
-    T["Real takes (raw scan recordings)"] --> R1["Kotlin replay<br/>./gradlew :core:runColorScan"]
+    T["Real scan takes"] --> R1["Kotlin replay<br/>./gradlew :core:runColorScan"]
     T --> R2["Python reference<br/>python -m sim.colorscan"]
+    T --> R3["Tracking on a scan take<br/>./gradlew :core:runTrackScan"]
+    P["Phone tracking recordings"] --> R4["./gradlew :core:runFlashlightReplay<br/>./gradlew :core:runTrackReplay"]
+    F["Tracking simulator (FlashSim)"] --> R5["./gradlew :core:runTrackSim, TrackSimTest"]
     S["Synthetic takes (sim/colorscan/synth.py,<br/>ColorScanTest)"] --> U["Unit tests<br/>:core:test, pytest"]
     A["Robolectric + Compose UI tests<br/>:app:testDebugUnitTest"]
     M["Mock WLED server<br/>sim/wled_mock.py"]
@@ -15,7 +19,7 @@ flowchart TB
 
 ---
 
-## Layer 1: Real Takes and Desktop Replay
+## Layer 1: Real Scan Takes and Desktop Replay
 
 Turn on **Keep raw recording** in the Scan tab (on by default). Each scan then leaves a take in
 `files/scans/scan_<stamp>/` (format in [ARCHITECTURE.md](ARCHITECTURE.md)).
@@ -57,6 +61,34 @@ The current reference is the joint solve of the first two 2026-12-10 scans
 (`/wsl_storage/one-wire-hub/captures/lab-2026-12-10/merged_colorscan_cloud.json`, 598/600 LEDs).
 New takes are compared to it after a similarity alignment.
 
+## Layer 1b: Phone Tracking: Recordings, Scan Takes and the Simulator
+
+Both trackers have three ways to be tested off the phone (details and options in
+[ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
+[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md), "Tools"):
+
+```bash
+# Phone recordings (debug builds: the Record chip on the Play page; formats in ARCHITECTURE.md)
+adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight <rec_or_track_dir> | tar xf -
+cd android && ./gradlew :core:runFlashlightReplay --args="<rec_dir> [--out outcomes.csv] [--dump dir]"
+cd android && ./gradlew :core:runTrackReplay --args="<track_dir> [--verbose]"
+
+# A scan take as real camera data for tracking: real spots, rotation sensor, intrinsics and sent
+# frames; truth from the scan dump's keyframes registered to the map. --old runs the Flashlight too.
+cd android && ./gradlew :core:runColorScan --args="<take> --dump dump.json"
+cd android && ./gradlew :core:runTrackScan --args="<take> dump.json [--map-err m] [--drop p] [--clutter n] [--tilt deg] [--old]"
+
+# Closed-loop simulator on a tree map: scripted walks, sensor errors, latency, rolling shutter,
+# clutter; the animation is rendered from the tracked pose and fed back.
+cd android && ./gradlew :core:runTrackSim --args="<tree.json> --scenario all [--both] [--content flashlight|slice|gif|target|seek]"
+```
+
+The Flashlight replay has environment switches for diagnosis (`PL_DEBUG`, `PL_BEAMLOG`,
+`PL_ROTSHIFT`, `PL_CFG`, `PL_LOC`, ...). The debug APK runs the replay on the phone itself through
+`app_process`, for phone timings and the GPU scorer ([ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md)).
+Judge tracking changes by fixes, wrong fixes against pseudo-truth or the scan's keyframes, eye
+error and beam error, over several takes and all simulator scenarios.
+
 ---
 
 ## Layer 2: Pure JVM Unit Tests (`android/core`)
@@ -74,8 +106,20 @@ New takes are compared to it after a similarity alignment.
   - Code determinism and colour levels; take files round-trip through `TakeIo`/`TakeReplay`.
   - Rescan (`ScanKeyframesTest`): a second synthetic walk places LEDs the first never saw,
     keyframe files round-trip, earlier takes are thinned to the budget, prior coverage counts.
+- **Flashlight** (`PassiveLocalizerTest`, `SpotFinderTest`, `TreeConeTest`, `GlowBoostTest`,
+  `FlashlightPoseTest`, `FlashlightGlowTest`, `FlashlightRecordingTest`, `LockDecoderTest`,
+  `QuantilesTest`): localization of rendered and synthetic frames at several lit densities,
+  rejection of random lights, the beam, the glow ramp, recordings round-trip, the lock sweep.
+- **Phone tracker** (`TrackSimTest`, `ColorSpotFinderTest`, `ColourGateTest`,
+  `LatencyEstimatorTest`, `PhonePoseTest`, `TrackingVisibilityTest`, `TrackingRecordingTest`):
+  short simulator runs under several contents, the detector, colour gate and latency estimate,
+  the pose and the visibility policies.
 - **Models**: `LedCloud` JSON (including legacy profiles with extra keys) and `TreeNormalizer`.
-- **Animations**: determinism, RGB bounds, degenerate clouds and frame time.
+- **Animations** (`AnimationEngineTest`, `AnimationParametersTest`, `NewAnimationsTest`,
+  `PreviewRenderTest`, `ProjectionAnimationTest`, `DepthSliceAnimationTest`, `BeamGamesTest`,
+  `GifTest`): determinism, RGB bounds, degenerate clouds and frame time; every listed parameter
+  changes the picture and no other does; the preview boost; the projection and GIF decoding;
+  Depth Slice's touch logic; the games' charging, bursts and shockwaves.
 
 ## Layer 3: Python Tests (`sim/`)
 
@@ -95,16 +139,30 @@ New takes are compared to it after a similarity alignment.
 
 - `WledRepositoryTest`: HTTP and UDP against `MockWebServer` and a local socket.
 - `ConnectScreenTest`, `PlayScreenTest`, `PlayViewModelTest`, `AnimationPlaybackServiceTest`.
+- `PlaybackLockTest`: the lock sets the projection's eye (a failed lock keeps the old one) and
+  hands the Flashlight its position and heading; it needs a connected tree, only the projection
+  and Flashlight can be locked, and leaving the animation cancels it.
+- `PreviewRenderingTest`: the on-screen view ignores the brightness slider and is brighter than
+  the tree, while the tree gets the settings as set; the view's camera matches the canvas.
+- `GifLibraryTest`: the GIF list keeps the newest few, remembers the choice and refuses non-GIFs.
+- `PlayScreenshotTest`: renders every animation's page with real graphics into
+  `app/build/screenshots/` for eyeballing.
 - `ScanScreenTest`: without camera permission or WLED, Start is disabled and the screen points
   to Connect; the raw-recording switch persists; a rescan shows its banner and can be cancelled.
+- `ScanResultPageTest`: a rescan's result offers Update or Save as new and its legend counts the
+  changes; a first scan offers Save, and Discard asks to confirm.
 - `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored
   keyframes; keyframes are saved, updated by a rescan and deleted with the tree.
-- `MainActivityTest`: the four tabs render and switch.
+- `MainActivityTest`: the three tabs (Connect, Trees, Play) render and switch; the scan page is
+  not a tab.
 
 Static checks: `./gradlew :app:assembleDebug :app:lintDebug`, and `ktlint` for style.
 
-The camera, GPU pipeline and live scan need a phone and the tree: they are checked with real
-takes (Layer 1).
+Under Robolectric the always-running Play preview keeps the main looper busy, so Compose tests
+idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.
+
+The cameras, GPU pipelines, sensors and live timing need a phone and the tree: they are checked
+with real takes and recordings (Layers 1 and 1b).
 
 ---
 

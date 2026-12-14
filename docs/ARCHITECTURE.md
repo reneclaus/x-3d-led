@@ -2,22 +2,24 @@
 
 ## High-Level System Overview
 
-`x-3d-led` separates **platform-independent core logic** (`android/core`), the **Android UI and sensor host** (`android/app`) and the **Python reference and test tooling** (`sim/`).
+`x-3d-led` separates **platform-independent core logic** (`android/core`), the **Android UI, camera, GPU and sensor host** (`android/app`) and the **Python reference and test tooling** (`sim/`). The same core code runs on the phone, in the desktop replay and simulator CLIs, and in the unit tests (DECISIONS.md G1).
 
 ```mermaid
 flowchart LR
     subgraph Phone["Android App (:app)"]
-        UI["Jetpack Compose UI<br/>(Connect, Scan, Play, Trees)"]
-        Cam["Camera2 1080p60 + GPU blob detection<br/>(ScanCamera, ScanGlPipeline)"]
-        IMU["Game rotation vector<br/>(ScanImuRecorder)"]
+        UI["Jetpack Compose UI<br/>(Connect, Trees + Scan page, Play)"]
+        Cam["Camera2 + GPU compute<br/>(scan blobs, tracker spots, pose scoring)"]
+        IMU["Game rotation vector + gyro"]
         NSD["Android NSD<br/>(mDNS Discovery)"]
-        Store["Tree profiles<br/>(LedCloud JSON)"]
+        Store["Tree profiles, keyframes,<br/>animation settings, GIFs"]
+        Play["PlaybackController<br/>+ AnimationPlaybackService"]
     end
 
     subgraph Core["Shared Kotlin Core (:core, pure JVM)"]
         WledClient["WLED Client<br/>(HTTP JSON + UDP DDP)"]
         Scan["Colour scan<br/>(code, track, decode, SfM, tree frame)"]
-        Anim["3D Animation Engine"]
+        Track["Phone pose<br/>(flashlight search, phone tracker)"]
+        Anim["3D animations"]
     end
 
     subgraph External["Hardware or local mock"]
@@ -25,52 +27,66 @@ flowchart LR
         Mock["sim/wled_mock.py"]
     end
 
-    UI --> WledClient
-    UI --> Anim
+    UI --> Play
     Cam --> Scan
     IMU --> Scan
+    Cam --> Track
+    IMU --> Track
     Scan -->|"RGB code frames"| WledClient
     Scan --> Store
     NSD --> UI
     Store --> Anim
-    Anim --> WledClient
+    Track -->|"phone pose"| Anim
+    Play --> Anim
+    Play -->|"frames (also SentFrames)"| WledClient
+    Play -.->|"what was lit"| Track
 
     WledClient <-->|"HTTP :80 + UDP DDP :4048"| WLED
     WledClient <-->|"HTTP + UDP DDP (local testing)"| Mock
 ```
+
+How each algorithm works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md), [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md), [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md); the animations and Play page: [ANIMATIONS.md](ANIMATIONS.md).
 
 ---
 
 ## Module Structure
 
 ### 1. `android/core` (Pure Kotlin / JVM Module)
-No Android framework dependencies. Builds and tests on JDK 17 in seconds; also runs the desktop replay CLI.
+No Android framework dependencies. Builds and tests on JDK 17 in seconds; also runs the desktop replay and simulator CLIs.
 
 | Package | Responsibility |
 |---|---|
-| `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `Vec3`, `RgbBuffer`, WLED models. |
-| `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode), `DdpPacketizer`, `WledTransport` for tests. |
-| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code: ternary Golay words, `TernaryGolay`), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark, candidate LEDs for gated decoding), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings). See [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md). |
-| `com.x3dled.core.anim` | `LedAnimation` interface, animation registry, palettes, 3D noise and the built-in animations. |
-| `com.x3dled.core.cli` | `ColorScanMain` (replay recorded takes: `./gradlew :core:runColorScan`), WLED and animation smoke tests. |
+| `com.x3dled.core.model` | `LedCloud`, `LedPoint`, `LedStatus`, `TreeNormalizer`, `ScanComparison` (what a rescan changed per LED), `Vec3`, `RgbBuffer`, WLED models. |
+| `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode, frames rate-limited to 30/s), `DdpPacketizer`, `WledTransport` for tests. |
+| `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code: ternary Golay words, `TernaryGolay`), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark, candidate LEDs for gated decoding), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings), `CsMath` (small rotation helpers). See [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md). |
+| `com.x3dled.core.flashlight` | The original Flashlight's phone localization and shared pose tools: `SpotFinder` (round-dot detector), `PassiveLocalizer` (Hough seeds, polish, refine, acceptance) and `PassiveTracker` (per-frame session), `PoseScorer` / `HybridPoseScorer` and `Hough` (the search's inner loops, CPU versions), `TreeCone`, `Pnp` / `CamPose`, `CameraGeometry`, `SentFrames` (what the playback loop sent, with times), `GlowBoost`, `FlashlightPose` (the beam), `FlashlightRecording`; the lock sweep (`LockSweep`, `LockDecoder`, `LockState`). See [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md). |
+| `com.x3dled.core.phonetrack` | The shared phone tracker: `TrackingEngine` (per-frame logic), `IdentityTracker`, `ColourGate`, `LatencyEstimator`, `Search` (the Flashlight's search as a fallback, inline or on a thread), `PoseFilter`, `PhonePose` / `PhoneTracking` (the pose animations read), `TrackingVisibility`, `SpotFrame`, `ShownFrames`, `ColorSpotFinder` (CPU reference of the GPU detector), `TrackingRecording`, `FlashSim` (closed-loop simulator). See [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md). |
+| `com.x3dled.core.anim` | `LedAnimation` / `TouchAnimation`, `AnimationRegistry`, `AnimationParams` / `ParamSpec`, `ColorPalette`, `SimplexNoise3D`, `PreviewBoost`, `TreeBounds`, and the 16 animations (`BeamGame` is shared by the two games). See [ANIMATIONS.md](ANIMATIONS.md). |
+| `com.x3dled.core.gif` | `GifDecoder` (pure Kotlin), `GifFrames`, `DancingSanta` (the default picture). |
+| `com.x3dled.core.cli` | Desktop tools, run through Gradle tasks: `runColorScan` (replay scan takes), `runFlashlightReplay`, `runTrackSim`, `runTrackScan`, `runTrackReplay`, `runWledSmoke`, `runAnimSmoke`. See [TESTING_AND_SIMULATION.md](TESTING_AND_SIMULATION.md). |
 
 ### 2. `android/app` (Android Application Module)
 - **Target / Compile SDK**: API 35, **Min SDK**: API 26.
-- **UI**: Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Tabs: Connect, Scan, Play, Trees.
-- **Scan (`com.x3dled.app.scan`)**:
+- **UI** (`ui/`): Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Three tabs: **Connect** (NSD discovery, manual host), **Trees** (the saved trees, missing-LED count, 3D and strip status views, status shown on the real tree, rename/delete/export, Scan and Rescan) and **Play** (the animation strip and parameters; [ANIMATIONS.md](ANIMATIONS.md)). The **Scan** page is full screen, opened from Trees, and ends on a result page (`ScanResultPage`) that compares the new map with the tree's earlier one before saving.
+- **Scan (`scan/`)**:
   - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop (with the tree's earlier keyframes for a rescan); saves a new tree profile or updates the rescanned one; optionally writes the raw recording.
-  - `ScanCamera`: Camera2 session with manual exposure.
+  - `ScanCamera`: Camera2 session with manual exposure (also used by the phone tracker).
   - `ScanGlPipeline`: OES camera texture → GLES 3.1 compute blob detection → blobs, plus the portrait preview.
-  - `ScanLedDriver`: sends the RGB code over DDP at 30 Hz (white aiming frames when idle).
+  - `ScanLedDriver`: sends the RGB code over DDP at 30 Hz from a high-priority thread (white aiming frames when idle).
   - `ScanSolveService`: foreground service held during the solve, so it keeps running when the user switches apps.
   - `ScanImuRecorder`: game rotation vector (gravity, coverage) and, when recording, raw IMU.
-  - `LiveColorScan`:
-    - Feeds a `ColorScanSession` on a worker thread.
-    - Hands settled keyframes to a `LiveMapper` on a second thread; its per-LED drive states (full or off) go to `ScanLedDriver`.
-    - Passes the map's candidate lists for unidentified blobs back to the worker for geometry-gated decoding, and the gated identifications back into the map.
-    - Runs the final solve, seeded from the live map.
-- **Trees and playback**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `PlaybackController` with `AnimationPlaybackService` (foreground service streaming DDP).
-- **3D Viewer**: `Tree3DPreviewCanvas`, a Compose `Canvas` point-cloud renderer (drag to orbit, zoom, reference floor), testable under Robolectric.
+  - `LiveColorScan`: feeds a `ColorScanSession` on a worker thread; hands settled keyframes to a `LiveMapper` on a second thread, whose per-LED drive states (full or off) go to `ScanLedDriver`; passes the map's candidate lists for unidentified blobs back for geometry-gated decoding; runs the final solve, seeded from the live map.
+- **Playback and phone pose (`playback/`)**:
+  - `PlaybackController`: the 60 fps render loop for the Play page and the tree, per-animation settings, Play/Stop, touches, the lock, and which tracker runs (the Flashlight's for Flashlight, the phone tracker for `usesPhonePose` animations).
+  - `AnimationPlaybackService`: foreground service while streaming to WLED.
+  - `FlashlightTracker` (with `LumaCamera`): the original Flashlight's camera, sensors and `PassiveTracker` on their own threads.
+  - `PhoneTracker` (with `ScanCamera` and `SpotGlPipeline`, the GPU spot detector): the shared phone tracker; publishes `PhoneTracking.pose`.
+  - `GlPoseScorer`: GLES 3.1 compute versions of the pose scorer and Hough vote, used by both trackers' searches when the debug GPU switch is on.
+  - `LockTracker`: reads the lock sweep with the camera.
+- **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
+- **WLED (`wled/`)**: `NsdWledDiscovery`, `WledRepository` (the active controller session).
+- **3D views (`ui/components/`)**: `Tree3DPreviewCanvas` (drag to orbit, zoom, status colours) and `TreeDiorama` (the Play page's room around the tree), both Compose `Canvas` renderers that run under Robolectric.
+- **Debug only** (`src/debug`): `PoseScorerBench` and `HoughBench`, run on the phone through `app_process`.
 
 ### 3. `sim/` (Python Reference and Test Tooling)
 - **`sim/colorscan`**: Python reference of the scan pipeline (colour model, tracker, decoder, SfM with SciPy bundle adjustment), synthetic takes, the raw-take reader (`take_io`) and a CLI that solves one or several recorded takes: `python -m sim.colorscan TAKE…`.
@@ -100,7 +116,7 @@ Why **DDP (Distributed Display Protocol)** instead of WLED's older UDP `DRGB` (p
   - For **500 LEDs** (`1500` bytes):
     - **Packet 1**: offset `0`, length `1440`, `PUSH = 0` (LEDs `0..479`)
     - **Packet 2**: offset `1440`, length `60`, `PUSH = 1` (LEDs `480..499`, latches entire frame atomically on WLED)
-- **Performance**: 2 UDP packets/frame -> easily sustains **30–60 FPS** over Wi-Fi with minimal CPU and latency.
+- **Rate**: `WledClient` sends at most 30 frames per second and drops the rest: the controller shows at most about 42 (DECISIONS.md W3). A 600-LED frame is 2 UDP packets.
 - **Scan code frames**: the scan sends its RGB code over DDP too. A frame shows on all LEDs at once about 23–35 ms after it is sent; the decoder calibrates that latency itself.
 
 ---
@@ -150,3 +166,14 @@ With "Keep raw recording" on, a scan writes `files/scans/scan_<yyyyMMdd_HHmmss>/
 | `colorscan.json`, `colorscan_cloud.json` | Written after the solve: decode stats, SfM points and tree-frame alignment; the tree-frame `LedCloud`. |
 
 Pull a take with `adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -` and replay it with `./gradlew :core:runColorScan --args="<take> --tree-out cloud.json"` or `python -m sim.colorscan <take>`. Takes recorded by the earlier capture lab (`files/lab/lab_*`) use the same files and replay the same way.
+
+### Phone-tracking recordings
+Debug builds have a Record chip on the Play page for the animations that follow the phone. Recordings go to `files/flashlight/` on the phone and pull the same way as takes (`-C files/flashlight <name>`).
+
+| Recording | Files | Replay |
+|---|---|---|
+| `rec_<stamp>` (Flashlight) | `meta.json` (camera, downsampled size), `tree.json`, `frames.bin.gz` (per processed frame: time, exposure, rotation, the 2x-downsampled luma image), `sent.bin.gz` (every frame sent to the tree, with its time), `outcomes.csv` | `./gradlew :core:runFlashlightReplay --args="<dir>"` |
+| `track_<stamp>` (phone tracker) | `tree.json`, `spots.bin.gz` (every frame's GPU spots before undistortion, with timing, rotation and intrinsics), `sent.bin.gz`, `outcomes.csv` | `./gradlew :core:runTrackReplay --args="<dir>"` |
+
+### Other app files
+`files/trees/<id>.json` and `<id>.kfs` (tree profiles and their scans' keyframes), `files/animation_settings.json` (each animation's settings), `files/gifs/` (picked GIFs and `index.json`).
