@@ -4,7 +4,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Lit spots found in one camera frame: positions in full-resolution buffer pixels. */
-class Spots(val count: Int, val x: FloatArray, val y: FloatArray, val peak: FloatArray) {
+class Spots(
+    val count: Int,
+    val x: FloatArray,
+    val y: FloatArray,
+    val peak: FloatArray,
+    /** The detector's strength (weaker Hessian eigenvalue), when known. */
+    val strength: FloatArray = FloatArray(count)
+) {
     companion object {
         val NONE = Spots(0, FloatArray(0), FloatArray(0), FloatArray(0))
     }
@@ -94,7 +101,9 @@ class SpotFinder(private val config: Config = Config()) {
         val xs = FloatArray(k)
         val ys = FloatArray(k)
         val ps = FloatArray(k)
+        val ss = FloatArray(k)
         for (j in 0 until k) {
+            ss[j] = str[order[j]]
             var i = cand[order[j]]
             // Centre on the brightest blurred pixel next to it, then a parabola through its neighbours.
             var best = g[i]
@@ -121,7 +130,7 @@ class SpotFinder(private val config: Config = Config()) {
             for (dy in -1..1) for (dx in -1..1) pk = max(pk, img[i + dy * w + dx])
             ps[j] = pk
         }
-        return Spots(k, xs, ys, ps)
+        return Spots(k, xs, ys, ps, ss)
     }
 
     /** Binomial [1 4 6 4 1] / 16 blur in both directions (sigma about one pixel) into [blur]. */

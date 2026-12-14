@@ -30,6 +30,10 @@ class ScanCamera(context: Context) {
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
 
+    // What the repeating request streams to, for [setExposure].
+    private var target: Surface? = null
+    private var settings: ColorScanSettings? = null
+
     @Volatile var resultListener: ((TotalCaptureResult) -> Unit)? = null
 
     @Volatile var error: String? = null
@@ -102,6 +106,8 @@ class ScanCamera(context: Context) {
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     session = s
+                    this@ScanCamera.target = target
+                    this@ScanCamera.settings = settings
                     onReady(startRepeating(s, dev, target, settings))
                 }
 
@@ -159,6 +165,20 @@ class ScanCamera(context: Context) {
             msg
         }
 
+    /** Changes the manual exposure (time and ISO) of the running stream; ignored when not streaming. */
+    fun setExposure(exposureUs: Int, iso: Int) {
+        handler.post {
+            val s = session ?: return@post
+            val dev = device ?: return@post
+            val t = target ?: return@post
+            val cur = settings ?: return@post
+            if (cur.exposureUs == exposureUs && cur.iso == iso) return@post
+            val next = cur.copy(exposureUs = exposureUs, iso = iso)
+            settings = next
+            startRepeating(s, dev, t, next)
+        }
+    }
+
     fun close() {
         val latch = java.util.concurrent.CountDownLatch(1)
         handler.post {
@@ -174,6 +194,8 @@ class ScanCamera(context: Context) {
         runCatching { session?.stopRepeating() }
         runCatching { session?.close() }
         session = null
+        target = null
+        settings = null
     }
 
     fun release() {

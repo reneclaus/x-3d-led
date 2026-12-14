@@ -80,10 +80,19 @@ object FlashlightAnimation : LedAnimation {
         params: AnimationParams,
         outBuffer: RgbBuffer
     ) {
-        val n = minOf(cloud.leds.size, outBuffer.ledCount)
-        if (n == 0) return
+        if (cloud.leds.isEmpty() || outBuffer.ledCount == 0) return
         if (LockState.renderSweep(cloud, outBuffer)) return
         val a = aim ?: if (searching) null else demoAim(TreeBounds.of(cloud), timeSec)
+        renderBeam(cloud, params, a, (findBoost?.levelAt(System.nanoTime()) ?: 0.0), outBuffer)
+    }
+
+    /**
+     * The flashlight's picture: the beam from [a] (none if null) over the glow, raised [boost]
+     * (0..1) towards the find level. Shared with Flashlight2 and its simulator.
+     */
+    fun renderBeam(cloud: LedCloud, params: AnimationParams, a: FlashlightAim?, boost0: Double, outBuffer: RgbBuffer) {
+        val n = minOf(cloud.leds.size, outBuffer.ledCount)
+        if (n == 0) return
         val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
         val soft = half * 0.35
         val warmth = params.flashlightWarmth.toDouble().coerceIn(0.0, 1.0)
@@ -92,7 +101,7 @@ object FlashlightAnimation : LedAnimation {
         val beamB = 235.0 - 135.0 * warmth
         val ambient = params.flashlightAmbient.toDouble().coerceIn(0.0, 0.5)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-        val boost = (findBoost?.levelAt(System.nanoTime()) ?: 0.0).coerceIn(0.0, 1.0)
+        val boost = boost0.coerceIn(0.0, 1.0)
         // The glow, raised towards a neutral find level while the tracker looks for the tree.
         val glowR = towardsFind(40.0 * ambient, boost)
         val glowG = towardsFind(70.0 * ambient, boost)
@@ -161,7 +170,7 @@ object FlashlightAnimation : LedAnimation {
     }
 
     /** A beam that wanders over the tree from a spot 2.2 m in front of it. */
-    private fun demoAim(bounds: TreeBounds, t: Double): FlashlightAim {
+    internal fun demoAim(bounds: TreeBounds, t: Double): FlashlightAim {
         val ox = 0.0
         val oy = -2.2
         val oz = bounds.zMax * 0.55

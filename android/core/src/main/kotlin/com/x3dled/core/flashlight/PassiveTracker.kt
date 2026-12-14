@@ -127,8 +127,16 @@ class PassiveTracker(
         if (floats.size < w * h) floats = FloatArray(w * h)
         for (i in 0 until w * h) floats[i] = (img[i].toInt() and 0xFF).toFloat()
         val spots = finder.find(floats, w, h, step)
+        return processSpots(spots, timeNs, rot, levels(timeNs - (config.maxDelaySec * 1e9).toLong(), timeNs - (config.minDelaySec * 1e9).toLong()))
+    }
+
+    /**
+     * [process] for spots found elsewhere (buffer pixels of the camera this tracker was made for,
+     * strongest first), with [lv] each LED's brightest channel while the frame was taken (null:
+     * unknown).
+     */
+    fun processSpots(spots: Spots, timeNs: Long, rot: DoubleArray, lv: IntArray?): Step {
         lastSpots = spots
-        val lv = levels(timeNs - (config.maxDelaySec * 1e9).toLong(), timeNs - (config.minDelaySec * 1e9).toLong())
         val mask = lv?.let { l -> BooleanArray(l.size) { l[it] >= config.litLevel } }
         // When a few LEDs are much brighter than the rest (the beam over a dim glow), those are
         // what the camera sees best: they alone vote in the search.

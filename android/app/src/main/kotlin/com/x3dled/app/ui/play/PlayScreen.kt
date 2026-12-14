@@ -95,6 +95,7 @@ import androidx.compose.ui.semantics.semantics
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.core.anim.AnimationParams
+import com.x3dled.core.anim.Flashlight2Animation
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamKind
@@ -272,7 +273,7 @@ private fun AnimationPanel(
         }
         AnimationTitle(animation) {
             if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
-            if (live && animation.id == FlashlightAnimation.id) FlashlightControls(viewModel)
+            if (live && (animation.id == FlashlightAnimation.id || animation.id == Flashlight2Animation.id)) FlashlightControls(viewModel)
         }
     }
 }
@@ -435,7 +436,7 @@ private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Un
             color = Color.White.copy(alpha = 0.7f),
             textAlign = TextAlign.Center
         )
-        if (animation.id == FlashlightAnimation.id) CameraAccessNote()
+        if (animation.id == FlashlightAnimation.id || animation.id == Flashlight2Animation.id) CameraAccessNote()
         extras()
     }
 }

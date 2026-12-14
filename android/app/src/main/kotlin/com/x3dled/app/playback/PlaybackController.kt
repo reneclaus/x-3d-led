@@ -14,6 +14,7 @@ import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.PreviewBoost
 import com.x3dled.app.ui.components.TreeDiorama
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.anim.Flashlight2Animation
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.flashlight.SentFrames
@@ -81,6 +82,8 @@ class PlaybackController(
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val aimSource: AimSource = FlashlightTracker(appContext),
+    /** Flashlight2's tracker (frame-to-frame tracking; compared with [aimSource] in the app). */
+    private val aimSource2: AimSource = Flashlight2Tracker(appContext),
     private val lockSource: LockSource = LockTracker(appContext),
     private val settingsStore: AnimationSettingsStore =
         AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME)),
@@ -91,6 +94,7 @@ class PlaybackController(
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private var renderJob: Job? = null
+    private var pendingPin: Pair<DoubleArray, Double>? = null
     private var saveJob: Job? = null
 
     /** The Play page's 3D view is on screen, so frames are rendered even when not playing. */
@@ -103,6 +107,7 @@ class PlaybackController(
 
     init {
         aimSource.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
+        aimSource2.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
         renderSingleFrame()
     }
 
@@ -110,11 +115,13 @@ class PlaybackController(
     fun setFlashlightRecording(on: Boolean) {
         _state.update { it.copy(flashlightRecording = on) }
         aimSource.setRecording(on)
+        aimSource2.setRecording(on)
     }
 
     fun setFlashlightGpu(on: Boolean) {
         _state.update { it.copy(flashlightGpu = on) }
         aimSource.setUseGpu(on)
+        aimSource2.setUseGpu(on)
     }
 
     fun selectAnimation(animationId: String) {
@@ -138,15 +145,16 @@ class PlaybackController(
         wledRepository.currentClient() != null &&
             wledRepository.connectionState.value is ConnectionState.Connected
 
-    /** Runs the phone tracker only while the flashlight animation is actually playing. */
+    /** Runs a phone tracker only while its flashlight animation is actually playing. */
     private fun syncAimSource() {
         val s = _state.value
         // The lock needs the camera to itself.
-        if (s.isPlaying && !s.isLocking && s.selectedAnimationId == FlashlightAnimation.id) {
-            aimSource.start(treeProfileStore.activeProfile.value.cloud)
-        } else {
-            aimSource.stop()
-        }
+        val on = s.isPlaying && !s.isLocking
+        // Stop first: the two trackers share the camera.
+        if (!(on && s.selectedAnimationId == FlashlightAnimation.id)) aimSource.stop()
+        if (!(on && s.selectedAnimationId == Flashlight2Animation.id)) aimSource2.stop()
+        if (on && s.selectedAnimationId == FlashlightAnimation.id) aimSource.start(treeProfileStore.activeProfile.value.cloud)
+        if (on && s.selectedAnimationId == Flashlight2Animation.id) aimSource2.start(treeProfileStore.activeProfile.value.cloud)
     }
 
     /**
@@ -156,7 +164,7 @@ class PlaybackController(
      */
     fun startLock() {
         val id = _state.value.selectedAnimationId
-        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id) || _state.value.isLocking) return
+        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id && id != Flashlight2Animation.id) || _state.value.isLocking) return
         if (!_state.value.isPlaying && !hasController()) {
             _state.update { it.copy(lockMessage = "Connect to the tree's WLED controller first.") }
             return
@@ -170,9 +178,13 @@ class PlaybackController(
                 if (id == ProjectionAnimation.id) ProjectionAnimation.eye = r.eye
                 val yaw = r.yawRad
                 if (id == FlashlightAnimation.id && yaw != null) aimSource.calibrate(r.eye, yaw)
+                if (id == Flashlight2Animation.id && yaw != null) pendingPin = r.eye to yaw
             }
             _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
             syncAimSource()
+            // Flashlight2's tracker starts afresh after the lock: pin it once it runs.
+            pendingPin?.let { (eye, yaw) -> aimSource2.calibrate(eye, yaw) }
+            pendingPin = null
         }
     }
 
@@ -242,6 +254,7 @@ class PlaybackController(
     fun stop(notifyService: Boolean = true) {
         cancelLock()
         aimSource.stop()
+        aimSource2.stop()
         _state.update {
             it.copy(
                 isPlaying = false,
