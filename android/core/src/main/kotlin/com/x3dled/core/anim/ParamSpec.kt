@@ -74,7 +74,7 @@ data class ParamSpec(
             ParamSpec(
                 "palette",
                 "Color Palette",
-                "The colours the animation draws from.",
+                "The colors the animation draws from.",
                 kind = ParamKind.PALETTE
             )
     }

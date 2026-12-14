@@ -31,7 +31,7 @@ class ColorSpotFinderTest {
     }
 
     @Test
-    fun findsRoundSpotsWithTheirColoursAndIgnoresBars() {
+    fun findsRoundSpotsWithTheirColorsAndIgnoresBars() {
         val truth =
             listOf(
                 doubleArrayOf(60.3, 50.7, 40.0, 60.0, 200.0),
@@ -44,7 +44,7 @@ class ColorSpotFinderTest {
         for (t in truth) {
             val i = (0 until spots.n).minByOrNull { hypot(spots.px[it] - t[0], spots.py[it] - t[1]) }!!
             assertTrue("position", hypot(spots.px[i] - t[0], spots.py[i] - t[1]) < 0.6)
-            // Colour: the same chromaticity as the LED's.
+            // Color: the same chromaticity as the LED's.
             val s = spots.r[i] + spots.g[i] + spots.b[i]
             val ts = t[2] + t[3] + t[4]
             assertEquals("red share", t[2] / ts, (spots.r[i] / s).toDouble(), 0.06)

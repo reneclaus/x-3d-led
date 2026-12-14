@@ -1,8 +1,8 @@
-"""Colour-code scan reference pipeline (docs/ALGORITHM_SCAN.md; HISTORY.md 6.22-6.23).
+"""Color-code scan reference pipeline (docs/ALGORITHM_SCAN.md; HISTORY.md 6.22-6.23).
 
 Pose-free LED identification and reconstruction from always-on RGB-coded LEDs:
 
-- ``colour``: halo-chromaticity features and the per-colour Gaussian classifier.
+- ``color``: halo-chromaticity features and the per-color Gaussian classifier.
 - ``tracker``: frame-to-frame blob tracking with gap bridging.
 - ``decoder``: observation -> LED step mapping (latency, rolling shutter, guard bands) and
   windowed maximum-likelihood decoding against the sent symbol sequences.

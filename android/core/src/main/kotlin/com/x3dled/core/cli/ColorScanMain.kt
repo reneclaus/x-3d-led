@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Runs the Kotlin colour-scan pipeline on recorded scan takes (several are merged into one
+ * Runs the Kotlin color-scan pipeline on recorded scan takes (several are merged into one
  * reconstruction) and writes `{led: [x, y, z]}` JSON in the SfM frame (arbitrary scale), for
  * parity checks against `python -m sim.colorscan`.
  *

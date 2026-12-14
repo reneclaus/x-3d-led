@@ -1,9 +1,9 @@
-"""Colour-scan reference pipeline (sim/colorscan) on synthetic data."""
+"""Color-scan reference pipeline (sim/colorscan) on synthetic data."""
 
 import numpy as np
 import pytest
 
-from sim.colorscan.colour import ColourModel, chroma, symbols_from_rgb
+from sim.colorscan.color import ColorModel, chroma, symbols_from_rgb
 from sim.colorscan.decoder import DecodeConfig, decode_windows, observation_steps
 from sim.colorscan.pipeline import decode_take, keyframes
 from sim.colorscan.sfm import align_to, reconstruct
@@ -11,8 +11,8 @@ from sim.colorscan.synth import SynthConfig, synth_take
 from sim.colorscan.tracker import track
 
 
-def test_colour_model_classifies_its_own_means():
-    m = ColourModel()
+def test_color_model_classifies_its_own_means():
+    m = ColorModel()
     rgb = np.array([[0.7, 0.15, 0.15], [0.17, 0.51, 0.32], [0.1, 0.1, 0.8]]) * 200
     assert list(m.classify(chroma(rgb))) == [1, 2, 3]
 

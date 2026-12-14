@@ -67,7 +67,7 @@ object FlashlightAnimation : LedAnimation {
             ParamSpec(
                 "flashlightWarmth",
                 "Warmth",
-                "Beam colour from cool white to warm amber.",
+                "Beam color from cool white to warm amber.",
                 min = 0f,
                 max = 1f,
                 display = ParamDisplay.PERCENT

@@ -33,15 +33,15 @@ object TakeIo {
 
     /**
      * Per-blob float fields in order; u/v are pixel-centre coordinates in sensor orientation,
-     * r/g/b the intensity-weighted colour and hr/hg/hb the mean colour of the unsaturated
-     * above-half-level pixels ("halo" colour, 0 when all are saturated; DECISIONS.md S4).
+     * r/g/b the intensity-weighted color and hr/hg/hb the mean color of the unsaturated
+     * above-half-level pixels ("halo" color, 0 when all are saturated; DECISIONS.md S4).
      * Takes before 2026-12-10 have only the first 10 (floatsPerBlob in the header says which).
      */
     val BLOB_FIELDS =
         listOf("u", "v", "peak", "blurPeak", "bg", "r", "g", "b", "area", "satCount", "hr", "hg", "hb")
     val FLOATS_PER_BLOB = BLOB_FIELDS.size
 
-    /** Pattern number of the RGB colour code in wled.bin. */
+    /** Pattern number of the RGB color code in wled.bin. */
     const val PATTERN_CODE_RGB = 4
 
     class BlobWriter(file: File, width: Int, height: Int) : Closeable {

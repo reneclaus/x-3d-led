@@ -4,11 +4,11 @@ import kotlin.math.exp
 import kotlin.math.ln
 
 /**
- * Per-colour Gaussian on blob chromaticity `(r, g) / (r + g + b)` (DECISIONS.md S4).
+ * Per-color Gaussian on blob chromaticity `(r, g) / (r + g + b)` (DECISIONS.md S4).
  * Symbols: 1 = red, 2 = green, 3 = blue (0 = off is not observable as a blob).
  *
- * The colour should come from the blob's unsaturated above-half-level pixels ("halo"): a clipped
- * core reads white whatever the LED colour. Defaults were fitted on the 2026-12-09 strip-timing
+ * The color should come from the blob's unsaturated above-half-level pixels ("halo"): a clipped
+ * core reads white whatever the LED color. Defaults were fitted on the 2026-12-09 strip-timing
  * take (Pixel 8a, AWB locked, WS2812 level 110 with green gain 0.55; 0.28% error).
  */
 class ColorModel(
@@ -36,7 +36,7 @@ class ColorModel(
         }
     }
 
-    /** Writes log P(R/G/B | colour) with an outlier floor into [out] at [offset]. */
+    /** Writes log P(R/G/B | color) with an outlier floor into [out] at [offset]. */
     fun logPosterior(r: Float, g: Float, b: Float, out: DoubleArray, offset: Int) {
         val s = (r + g + b).toDouble().coerceAtLeast(1e-9)
         val x = r / s

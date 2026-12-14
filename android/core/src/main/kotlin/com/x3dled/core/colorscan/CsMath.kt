@@ -10,7 +10,7 @@ import org.ejml.dense.row.factory.DecompositionFactory_DDRM
 import org.ejml.dense.row.factory.LinearSolverFactory_DDRM
 
 /**
- * Linear algebra for the colour scan. Decompositions and solvers come from EJML; matrices are
+ * Linear algebra for the color scan. Decompositions and solvers come from EJML; matrices are
  * row-major `DoubleArray`s (wrapped, not copied, where EJML allows). The 3-vector helpers and
  * Rodrigues rotation are kept here because EJML's core has no geometry utilities.
  */

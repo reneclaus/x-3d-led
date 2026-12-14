@@ -7,7 +7,7 @@ import kotlin.math.sqrt
 
 /**
  * One camera frame's spots for the phone tracker: where each lit dot is (buffer pixels and undistorted
- * normalised camera coordinates, x right and y down in the buffer), how bright and what colour,
+ * normalised camera coordinates, x right and y down in the buffer), how bright and what color,
  * with the rotation sensor's reading for the frame.
  */
 class SpotFrame(
@@ -27,7 +27,7 @@ class SpotFrame(
     val peak: FloatArray,
     /** Detector strength (curvature); spots come strongest first. */
     val strength: FloatArray,
-    /** The spot's colour (halo of unsaturated pixels where there is one), 0..255. */
+    /** The spot's color (halo of unsaturated pixels where there is one), 0..255. */
     val r: FloatArray,
     val g: FloatArray,
     val b: FloatArray,

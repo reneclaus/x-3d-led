@@ -55,7 +55,7 @@ private data class ProjectedLed(
     val depth: Double,
     val radiusPx: Float,
     val color: Color,
-    /** The animation's colour and level (brightest channel, 0–1) of a lit LED; null when unlit. */
+    /** The animation's color and level (brightest channel, 0–1) of a lit LED; null when unlit. */
     val light: Color? = null,
     val level: Float = 0f
 )
@@ -75,7 +75,7 @@ fun Tree3DPreviewCanvas(
     showControls: Boolean = true,
     interactive: Boolean = true,
     diorama: Boolean = false,
-    /** Overrides the status colour of a LED in [TreePreviewColorMode.CONFIDENCE_STATUS]. */
+    /** Overrides the status color of a LED in [TreePreviewColorMode.CONFIDENCE_STATUS]. */
     ledColor: ((LedPoint) -> Color)? = null
 ) {
     var azimuthRad by remember {
@@ -263,7 +263,7 @@ fun Tree3DPreviewCanvas(
                                     level = m / 255f
                                 }
                                 // Unlit LEDs show as dim bulbs rather than holes; light adds
-                                // on top, so even a faint colour still shows.
+                                // on top, so even a faint color still shows.
                                 if (scene != null) {
                                     Color(46 + r * 209 / 255, 56 + g * 199 / 255, 70 + b * 185 / 255)
                                 } else {

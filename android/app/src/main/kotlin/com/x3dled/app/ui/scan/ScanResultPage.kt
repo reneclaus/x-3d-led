@@ -40,7 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Colours of what a scan did to each LED. */
+/** Colors of what a scan did to each LED. */
 object LedChangeColors {
     val Kept = LedStatusColors.Measured
     val New = Color(0xFF38BDF8)
@@ -73,7 +73,7 @@ fun changeLegend(comparison: ScanComparison): List<LegendItem> =
     }
 
 /**
- * What a finished scan found: the tree in 3D and as a strip, coloured by what changed against
+ * What a finished scan found: the tree in 3D and as a strip, colored by what changed against
  * the tree's earlier map, then save (a new tree, or an update of the rescanned one) or discard.
  */
 @Composable

@@ -36,7 +36,7 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 ### G2. Tune on real data, replayed; judge with paired comparisons
 - **Decision**: Algorithm changes are made against recordings of the real tree (scan takes,
   flashlight and tracking recordings) replayed through the desktop CLIs, checked against a
-  reference (the merged colour-scan map; pseudo-truth from agreeing fixes; the scan's own
+  reference (the merged color-scan map; pseudo-truth from agreeing fixes; the scan's own
   keyframes), plus simulators for what recordings cannot show. A change is judged by paired
   before/after runs over several takes or seeds, not a single run.
 - **Why**: Single runs are noisy (±1–2 LEDs per session in the old simulator, HISTORY 6.17), and
@@ -110,10 +110,10 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 
 ### W4. LEDs are driven linearly
 - **Decision**: Streamed values are linear light: WLED applies no gamma correction to realtime
-  data. Code that blends or fades colours for the eye (the find glow) blends gamma-encoded values;
-  code that models what the camera sees (the colour gate) treats sent values as linear.
+  data. Code that blends or fades colors for the eye (the find glow) blends gamma-encoded values;
+  code that models what the camera sees (the color gate) treats sent values as linear.
 - **Why**: A straight blend of a dim channel jumps visibly (red 4 → 9 in the first 5% of a fade),
-  and a colour model that assumed gamma 2.2 rejected nearly every pairing for mixed hues.
+  and a color model that assumed gamma 2.2 rejected nearly every pairing for mixed hues.
   (HISTORY 6.29, 6.41, 6.44)
 
 ### W5. Playback owns the render loop; a foreground service only while streaming
@@ -144,7 +144,7 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   daylight white balance, OIS off, continuous autofocus (`ColorScanSettings`, `ScanCamera`). Camera poses come from our own
   structure from motion on the identified LEDs (S7); ARCore is not used.
 - **Why**: ARCore's 30 fps auto-exposure made LEDs saturate and bloom, needed ~95 ms code slots,
-  and offered no exposure control. A short exposure keeps LEDs small and their colour readable
+  and offered no exposure control. A short exposure keeps LEDs small and their color readable
   (code errors 0.6–2.3% at 1 ms, 5.5–12% at 8 ms). (HISTORY 6.19–6.22, 6.26)
 - **Rejected**: High-speed 120/240 fps sessions ignore the exposure request and deliver only
   30 fps to live processing. IMU-only poses drift 5–10 times too much. (HISTORY 6.19, 6.22)
@@ -154,34 +154,34 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 - **Why**: Always-lit LEDs can be tracked from frame to frame without poses, so decoding needs no
   camera pose. (HISTORY 6.22)
 - **Rejected**: Binary on/off codes: off steps break tracks (81 LEDs identified in 17 s against
-  424 in 10 s with colour). (HISTORY 6.22)
+  424 in 10 s with color). (HISTORY 6.22)
 
 ### S3. Error-correcting LED code
 - **Decision**: Each LED shows its own word of the cyclic ternary Golay code [11,6,5], with all
-  LEDs' symbols passed through one colour permutation drawn per step. Once at most 240 LEDs are
+  LEDs' symbols passed through one color permutation drawn per step. Once at most 240 LEDs are
   lit, the lit ones move to the dual subcode [11,5,6]. Strings over 729 LEDs and old takes use
   the random code. Each take records its code.
 - **Why**: Any 11 consecutive steps identify an LED; short tracks are identified far more often
   (12-step tracks 40% → 78%). The permutation stops a one-step latency error from decoding as
   another LED's (shifted) word, and keeps codes from tripping the steady-light filter.
   (HISTORY 6.31, 6.32)
-- **Rejected**: Two-colour codes for the end of a scan (half the identification rate), and white
+- **Rejected**: Two-color codes for the end of a scan (half the identification rate), and white
   as a symbol (no calibration at 1 ms; sun glints are near white). (HISTORY 6.31)
 
-### S4. A blob's colour is its halo
-- **Decision**: Colour is classified from the mean of the unsaturated above-half-level pixels of a
+### S4. A blob's color is its halo
+- **Decision**: Color is classified from the mean of the unsaturated above-half-level pixels of a
   blob, not its intensity-weighted mean. The GPU writes it per blob.
-- **Why**: Saturated cores read white whatever the LED's colour; the weighted mean was about twice
+- **Why**: Saturated cores read white whatever the LED's color; the weighted mean was about twice
   as error-prone. (HISTORY 6.22, 6.23)
 
 ### S5. Pose-free decoding with a self-calibrated latency
-- **Decision**: Blobs are tracked frame to frame by a global image shift, and each track's colour
+- **Decision**: Blobs are tracked frame to frame by a global image shift, and each track's color
   sequence is scored against every LED. An LED is accepted at a 10-nat lead over the runner-up.
-  The display latency is calibrated from the data (candidates 15–43 ms). Windows where one colour
+  The display latency is calibrated from the data (candidates 15–43 ms). Windows where one color
   dominates (10 of 11 steps) are skipped.
 - **Why**: No pose is needed to identify LEDs, so identifications can feed the SfM. Wrong labels
   were 0.00–0.09% of windows at this margin. The latency differs between sessions (23–35 ms).
-  Sunlight glints held one colour for seconds and matched codes by chance. (HISTORY 6.22, 6.24,
+  Sunlight glints held one color for seconds and matched codes by chance. (HISTORY 6.22, 6.24,
   6.31)
 
 ### S6. Geometry-gated decoding for short tracks
@@ -304,7 +304,7 @@ How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original F
 ### P6. Spots are round, isolated dots
 - **Decision**: Spot detection uses the Hessian of a lightly blurred brightness image: both
   eigenvalues strongly negative and similar (roundness ≥ 0.4), and isolated from a ring around
-  it. The phone tracker runs it on max(R, G, B) on the GPU, with each spot's halo colour.
+  it. The phone tracker runs it on max(R, G, B) on the GPU, with each spot's halo color.
 - **Why**: In a lit room a plain local-maximum detector filled its 1,000-spot cap with edges,
   bars, needles and garland. max(R, G, B) makes the blue glow about twice as bright as luma.
   (HISTORY 6.35, 6.43)
@@ -347,7 +347,7 @@ How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original F
 ## A. Animations and the Play page
 
 ### A1. Animations render per LED in the tree frame
-- **Decision**: `LedAnimation.render(cloud, timeSec, params, out)` computes every LED's colour from
+- **Decision**: `LedAnimation.render(cloud, timeSec, params, out)` computes every LED's color from
   its position and the time, into a preallocated buffer. Most animations are stateless; stateful
   ones (Snowdrift, the beam games, and those holding a tracking glow) are cleared by `reset()`;
   the beam games advance on a fixed-step clock, so they play the same however often they are

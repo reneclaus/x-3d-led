@@ -25,10 +25,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
- * GPU frame pipeline for the colour scan. Camera frames arrive in an external OES texture and, on
+ * GPU frame pipeline for the color scan. Camera frames arrive in an external OES texture and, on
  * one GL thread, are (1) copied to an RGBA8 texture in sensor orientation (row 0 = image top),
  * (2) reduced to a 5x5-blurred max(R,G,B) brightness image, (3) scanned for local maxima that
- * become colour blobs in an SSBO (read back a few frames later to avoid stalls) and (4) drawn
+ * become color blobs in an SSBO (read back a few frames later to avoid stalls) and (4) drawn
  * rotated to portrait into the on-screen preview.
  */
 class ScanGlPipeline(val width: Int, val height: Int) {
@@ -630,8 +630,8 @@ void main() {
   data[b + 7] = sc.b * 255.0;
   data[b + 8] = area;
   data[b + 9] = sat;
-  // Halo colour: mean of the unsaturated above-half-level pixels (0 when all are saturated);
-  // its chromaticity classifies the LED colour (DECISIONS.md S4).
+  // Halo color: mean of the unsaturated above-half-level pixels (0 when all are saturated);
+  // its chromaticity classifies the LED color (DECISIONS.md S4).
   data[b + 10] = hc.r * 255.0;
   data[b + 11] = hc.g * 255.0;
   data[b + 12] = hc.b * 255.0;

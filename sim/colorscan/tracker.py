@@ -4,7 +4,7 @@ Each frame's motion is first estimated as one global image shift (median displac
 nearest neighbours within ``r_coarse``). Live tracks are predicted along the accumulated shift
 since they were last seen and matched to the closest blob within ``r_tight`` (closest pair first,
 one blob per track). A track survives ``max_gap`` frames without a blob, which bridges detection
-drop-outs of dim colours.
+drop-outs of dim colors.
 """
 
 from __future__ import annotations

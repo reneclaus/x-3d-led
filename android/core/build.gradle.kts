@@ -11,7 +11,7 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    // Dense linear algebra (SVD, eigen, Cholesky) for the colour-scan SfM.
+    // Dense linear algebra (SVD, eigen, Cholesky) for the color-scan SfM.
     implementation(libs.ejml.ddense)
 
     testImplementation(platform(libs.junit5.bom))

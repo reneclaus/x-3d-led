@@ -110,7 +110,7 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
-def classify_colour(blobs: np.ndarray, idx: dict[str, int]) -> np.ndarray:
+def classify_color(blobs: np.ndarray, idx: dict[str, int]) -> np.ndarray:
     """0 = red, 1 = green, 2 = blue, 3 = white/ambiguous, by dominant-channel share."""
     rgb = blobs[:, [idx["r"], idx["g"], idx["b"]]].astype(np.float64)
     tot = rgb.sum(axis=1) + 1e-6
@@ -164,8 +164,8 @@ def summarize(rec_dir: Path) -> dict:
             if allb is not None:
                 bright = allb[allb[:, idx["peak"]] > 80]
                 if len(bright):
-                    cls = classify_colour(bright, idx)
-                    out["bright_blob_colour_share_RGBW"] = [
+                    cls = classify_color(bright, idx)
+                    out["bright_blob_color_share_RGBW"] = [
                         round(float((cls == k).mean()), 3) for k in range(4)]
                     out["bright_blob_saturated_share"] = round(
                         float((bright[:, idx["satCount"]] > 0).mean()), 3)

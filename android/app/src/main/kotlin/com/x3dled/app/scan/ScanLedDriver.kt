@@ -13,7 +13,7 @@ import java.net.InetAddress
 
 /**
  * Drives WLED over DDP from a dedicated high-priority thread with sub-millisecond step timing
- * (sleep, then spin to the deadline). While scanning it sends the colour code at the settings'
+ * (sleep, then spin to the deadline). While scanning it sends the color code at the settings'
  * step rate and reports every step; otherwise it refreshes an idle frame (white for aiming, or
  * off) so WLED stays in realtime mode.
  */
@@ -65,7 +65,7 @@ class ScanLedDriver(
         thread = Thread({ loop() }, "ScanLedDriver").apply { start() }
     }
 
-    /** Starts the colour code; every sent step goes to [writer] when given. */
+    /** Starts the color code; every sent step goes to [writer] when given. */
     fun startCode(writer: TakeIo.WledWriter?) {
         sentSteps = 0
         maxLateMs = 0.0

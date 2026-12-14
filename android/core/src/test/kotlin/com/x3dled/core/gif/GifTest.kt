@@ -43,7 +43,7 @@ class GifTest {
         }
 
     @Test
-    fun decodesFramesColoursAndDelays() {
+    fun decodesFramesColorsAndDelays() {
         val data = encode(listOf(solid(20, 10, 0x0000FF, leftRgb = 0xFF0000), solid(20, 10, 0x00FF00)), 7)
         val gif = GifDecoder.decode(data)
         assertNotNull(gif)
@@ -51,7 +51,7 @@ class GifTest {
         assertEquals(10, gif.height)
         assertEquals(2, gif.argb.size)
         assertEquals(70, gif.delaysMs[0])
-        // 5 fully-coloured pixels survive quantisation to the palette within a few levels.
+        // 5 fully-colored pixels survive quantisation to the palette within a few levels.
         fun near(a: Int, b: Int) = (0..2).all { Math.abs(((a shr (8 * it)) and 0xFF) - ((b shr (8 * it)) and 0xFF)) < 12 }
         assertEquals(true, near(gif.argb[0][2], 0xFF0000))
         assertEquals(true, near(gif.argb[0][15], 0x0000FF))
@@ -73,14 +73,14 @@ class GifTest {
     }
 
     @Test
-    fun santaHasFramesAndColour() {
+    fun santaHasFramesAndColor() {
         val s = DancingSanta.frames
         assertEquals(DancingSanta.FRAMES, s.argb.size)
         assertEquals(true, s.argb[0].count { it ushr 24 != 0 } > 600)
     }
 
     @Test
-    fun downscaleKeepsAspectAndAveragesColour() {
+    fun downscaleKeepsAspectAndAveragesColor() {
         val g = GifFrames(8, 4, listOf(IntArray(32) { 0xFFFF0000.toInt() }), listOf(100)).downscaled(4)
         assertEquals(4, g.width)
         assertEquals(2, g.height)

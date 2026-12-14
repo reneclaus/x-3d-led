@@ -6,8 +6,8 @@ import org.junit.Test
 import kotlin.math.pow
 import kotlin.random.Random
 
-class ColourGateTest {
-    /** The camera's colours: the LEDs' linear light, crosstalk between channels, then gamma. */
+class ColorGateTest {
+    /** The camera's colors: the LEDs' linear light, crosstalk between channels, then gamma. */
     private fun seen(r: Int, g: Int, b: Int): FloatArray {
         val lin = doubleArrayOf(r / 255.0, g / 255.0, b / 255.0)
         val m = doubleArrayOf(0.8, 0.15, 0.05, 0.1, 0.8, 0.1, 0.05, 0.2, 0.75)
@@ -15,8 +15,8 @@ class ColourGateTest {
     }
 
     @Test
-    fun learnsTheCameraAndRejectsWrongColours() {
-        val gate = ColourGate()
+    fun learnsTheCameraAndRejectsWrongColors() {
+        val gate = ColorGate()
         val rnd = Random(3)
         repeat(400) {
             val r = rnd.nextInt(0, 256)

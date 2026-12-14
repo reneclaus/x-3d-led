@@ -56,7 +56,7 @@ import kotlin.math.hypot
  * - Each frame's spots are undistorted with the lens calibration the camera reports for that frame
  *   (the focal length breathes with focus) and paired with the rotation sensor's reading at
  *   mid-exposure.
- * - The tracking thread runs the engine: carried identities, colour and rolling-shutter aware
+ * - The tracking thread runs the engine: carried identities, color and rolling-shutter aware
  *   pairing, a full-pose refinement per frame. When it is lost, the original's search runs on its
  *   own thread ([ThreadSearchRunner]; GPU scorer with the GPU switch) and tracking resumes from
  *   its result. Whatever the animation shows works, as long as enough LEDs are lit: each
@@ -416,7 +416,7 @@ class PhoneTracker(private val context: Context) : AimSource {
                     lastMs = out.ms,
                     scorer = "%s %.0f fps, %d inl, latency %.0f ms%s".format(
                         out.mode.name.lowercase(), measuredFps, out.track?.inliers ?: 0, eng.latency.latencyNs / 1e6,
-                        if (eng.gate.active) ", colour" else ""
+                        if (eng.gate.active) ", color" else ""
                     )
                 )
             )

@@ -2,7 +2,7 @@
 
 The scan finds the 3D position of every LED on the tree from one handheld walk around it. Every
 LED shows its own sequence of red, green and blue at once (a word of an error-correcting code). The phone films the tree,
-works out which blob is which LED from the colour sequences alone, and then solves for both the
+works out which blob is which LED from the color sequences alone, and then solves for both the
 camera poses and the LED positions from those identifications. No AR tracking is used: the
 identified LEDs are the features for structure from motion.
 
@@ -18,9 +18,9 @@ the map this scan produces: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) a
 ```mermaid
 flowchart TD
     A["WLED: every LED on a 30 Hz RGB code (DDP)"] --> C
-    B["Camera2 1080p60, 1 ms exposure, ISO 400"] --> D["GPU blob detection<br/>(position, halo colour)"]
+    B["Camera2 1080p60, 1 ms exposure, ISO 400"] --> D["GPU blob detection<br/>(position, halo color)"]
     D --> E["Frame-to-frame blob tracking"]
-    E --> C["Per-track colour decoding<br/>(latency self-calibration, 11-step windows,<br/>geometry-gated decoding)"]
+    E --> C["Per-track color decoding<br/>(latency self-calibration, 11-step windows,<br/>geometry-gated decoding)"]
     C --> F["Keyframes: identified LEDs per frame (10/s)"]
     G["Game rotation vector (IMU)"] --> H["Coverage: view spread per LED"]
     F --> H
@@ -53,7 +53,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   [11,6,5] (729 words) and shows `word[step mod 11]`. Because the code is cyclic, any 11
   consecutive steps of two LEDs differ in at least 5 places, wherever they start, so 11 steps
   identify an LED.
-- Every step passes all LEDs' symbols through one colour permutation drawn per step. Distances
+- Every step passes all LEDs' symbols through one color permutation drawn per step. Distances
   are unchanged, but each LED's sequence looks random. Without it a track decoded one step off
   (a wrong latency candidate) would match a shifted word, which is another LED's word, and LEDs
   whose words are mostly one symbol would trip the steady-light filter.
@@ -64,11 +64,11 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   strings with more than 729 LEDs still do. `meta.json` records the code (`code`), and replay
   picks the decoder by it.
 
-- Always-on colour keeps every LED visible in every frame, so blobs can be tracked without
+- Always-on color keeps every LED visible in every frame, so blobs can be tracked without
   poses. Binary on/off codes break tracks on every off step (HISTORY 6.22).
 - 30 Hz: the controller is capped at about 42 fps, and 3–4% of steps arrive late or not at all
   over Wi-Fi. Late steps cost a little decode margin; they do not mislabel.
-- Levels are 110 with green at 0.55 gain, so the three colours are about equally bright.
+- Levels are 110 with green at 0.55 gain, so the three colors are about equally bright.
 
 ## 3. Blob Detection (GPU)
 
@@ -77,17 +77,17 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 1. Copies the camera's OES texture into an RGBA8 texture in sensor orientation.
 2. Computes a 5x5 box-blurred max(R, G, B) brightness image.
 3. Finds 7x7 local maxima above the background by a contrast threshold, and writes a 13-float
-   record per blob to an SSBO: position, peak, blurred peak, background, mean colour, area,
-   saturated pixel count and the **halo colour** (mean colour of the unsaturated above-half-level
-   pixels). A saturated core reads white whatever the LED colour, so the halo carries the colour.
+   record per blob to an SSBO: position, peak, blurred peak, background, mean color, area,
+   saturated pixel count and the **halo color** (mean color of the unsaturated above-half-level
+   pixels). A saturated core reads white whatever the LED color, so the halo carries the color.
 4. Reads the SSBO back a few frames later to avoid GPU stalls.
 
-## 4. Tracking and Colour Classification
+## 4. Tracking and Color Classification
 
 - `BlobTracker`: each frame's motion is one global image shift (median displacement of mutual
   nearest neighbours). Tracks are predicted along it and take the closest blob within a few
   pixels; a track survives 3 missed frames.
-- `ColorModel`: a Gaussian per colour on the halo chromaticity (r, g) / (r + g + b) gives each
+- `ColorModel`: a Gaussian per color on the halo chromaticity (r, g) / (r + g + b) gives each
   blob a log-posterior for red, green and blue.
 
 ## 5. Decoding
@@ -133,7 +133,7 @@ decoded one, and its observations go into the keyframes the map already has
 (`ColorScanSfm.addObservations`).
 
 Distinguishing among a handful of LEDs needs far fewer steps than among 600. In simulation on
-real colour data, a track seen for 8 steps was identified 74–94% of the time with gating (0–46%
+real color data, a track seen for 8 steps was identified 74–94% of the time with gating (0–46%
 without). Replayed on five real scans:
 
 - 190–430 extra tracks were identified per scan.
@@ -242,10 +242,10 @@ Replay simulation (`runColorScan --simulate-off`):
 
 ### Steady lights (HISTORY 6.31)
 
-Sunlight glinting off foliage, ornaments or wire makes blobs that hold one colour for seconds.
+Sunlight glinting off foliage, ornaments or wire makes blobs that hold one color for seconds.
 A window of such a track can match an LED's code by chance at the acceptance margin, and the
 false identification then poisons that LED's views. The decoder skips a window (does not score
-it) when at least 14 of its 16 steps have the same strongest channel. A real three-colour code
+it) when at least 14 of its 16 steps have the same strongest channel. A real three-color code
 does that with probability about 2e-5 per window. With the Golay code's 11-step windows the
 limit is 10 of 11 (about 4e-4 per window). Over the afternoon takes it skipped 2–4
 thousand windows per take, and no real LED lost its identification.
@@ -296,4 +296,4 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
 | take 1, rescanned with take 3 | 599 | median 0.06 cm, worst 3.5 cm |
 
 The reference is the joint solve of takes 1 and 2 (598 LEDs). The old ARCore-based Tree6 profile
-was off by more than 8 cm on 3.5% of the LEDs, where the colour scans agree with each other.
+was off by more than 8 cm on 3.5% of the LEDs, where the color scans agree with each other.

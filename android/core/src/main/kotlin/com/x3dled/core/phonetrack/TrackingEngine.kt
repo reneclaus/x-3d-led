@@ -8,7 +8,7 @@ import com.x3dled.core.model.LedCloud
  * 1. What the tree showed while the frame was exposed ([LitInfo], with the [LatencyEstimator]'s
  *    latency).
  * 2. A finished search is adopted if tracking is lost ([SearchRunner], [IdentityTracker.adopt]).
- * 3. The frame is tracked ([IdentityTracker.track]) with the [ColourGate]; a fix teaches the gate
+ * 3. The frame is tracked ([IdentityTracker.track]) with the [ColorGate]; a fix teaches the gate
  *    and the latency estimator.
  * 4. While lost, the frame is handed to the search if it is free (it runs on its own thread on
  *    the phone, so tracking never waits for it).
@@ -22,7 +22,7 @@ class TrackingEngine(
     sensorOrientation: Int,
     private val search: SearchRunner,
     trackerConfig: IdentityTracker.Config = IdentityTracker.Config(),
-    private val useColour: Boolean = true
+    private val useColor: Boolean = true
 ) {
     enum class Mode { TRACKED, ADOPTED, HELD, LOST, SEARCHING }
 
@@ -41,7 +41,7 @@ class TrackingEngine(
     }
 
     val tracker = IdentityTracker(cloud, sensorOrientation, trackerConfig)
-    val gate = ColourGate()
+    val gate = ColorGate()
     val latency = LatencyEstimator()
 
     /**
@@ -64,7 +64,7 @@ class TrackingEngine(
         }
         var tr: IdentityTracker.Result? = null
         if (tracker.hasPose) {
-            tr = tracker.track(f, lit, if (useColour) gate else null)
+            tr = tracker.track(f, lit, if (useColor) gate else null)
             if (tr.accepted) learn(f, lit, tr, shown)
         }
         val ms = (System.nanoTime() - t0) / 1e6
@@ -112,12 +112,12 @@ class TrackingEngine(
 
     /**
      * Spots in the order the search should use them: strongest first, but when the beam is on and
-     * the colour gate knows the camera's colours, spots of the beam's colour first (the search's
+     * the color gate knows the camera's colors, spots of the beam's color first (the search's
      * Hough vote pairs its strongest spots with the brightest LEDs).
      */
     private fun searchOrder(f: SpotFrame, lit: LitInfo?): IntArray {
         val all = IntArray(f.n) { it }
-        if (!useColour || lit == null || !gate.active) return all
+        if (!useColor || lit == null || !gate.active) return all
         val lv = lit.level
         val top = lv.maxOrNull() ?: return all
         val bright = lv.indices.filter { lv[it] >= top / 2 && lv[it] >= 30 && !lit.ambiguous[it] }

@@ -6,7 +6,7 @@ at once. A blob on sensor row ``v`` integrates ``[t + f * v / H * skew, ... + ex
 fraction (0.6 fits the Pixel 8a at 1080p60). An observation counts only when that window lies
 inside one step with ``guard`` to spare on both sides; the rest straddle a change.
 
-Decoding: per (track, step) the mean colour log-posterior; a window of ``window`` consecutive
+Decoding: per (track, step) the mean color log-posterior; a window of ``window`` consecutive
 observed steps of one track is scored against every LED's sent symbols (an LED that was sent
 'off' scores ``log_eps_off``); the best LED is accepted when it beats the runner-up by
 ``min_margin`` nats.

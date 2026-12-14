@@ -17,7 +17,7 @@ import android.view.Surface
 import com.x3dled.core.colorscan.ColorScanSettings
 
 /**
- * Camera2 control for the colour scan: the back camera in a standard session at the scan's
+ * Camera2 control for the color scan: the back camera in a standard session at the scan's
  * frame rate with manual exposure and ISO, continuous autofocus, daylight white balance and no
  * stabilisation, feeding one surface (the GPU pipeline). What the camera actually did is in
  * each capture result.
@@ -137,7 +137,7 @@ class ScanCamera(context: Context) {
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, settings.exposureUs * 1000L)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, settings.iso)
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / settings.fps)
-            // Fixed white balance so LED colours stay comparable across frames.
+            // Fixed white balance so LED colors stay comparable across frames.
             b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT)
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)

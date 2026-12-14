@@ -13,7 +13,7 @@ This project runs inside a Linux devcontainer hosted on WSL2. This guide documen
 | **Gradle** | `~/.local/bin/gradle` (`8.11.1`) | Bootstrapping `./gradlew` wrapper & building Android modules |
 | **Android CLI** | `~/.local/bin/android` | Project scaffolding, SDK/device/emulator workflows, Compose preview rendering & Android docs search |
 | **ktlint** | `~/.local/bin/ktlint` | Kotlin formatter & style linter |
-| **Python 3.12 + `uv`** | `/workspaces/x-3d-led/.venv` | Colour-scan reference pipeline, take reader, mock WLED server |
+| **Python 3.12 + `uv`** | `/workspaces/x-3d-led/.venv` | Color-scan reference pipeline, take reader, mock WLED server |
 | **Python Libraries** | Managed via `pyproject.toml` | `numpy`, `scipy`, `opencv-python-headless`, `matplotlib`, `aiohttp`, `pytest`, `ruff` |
 
 ### Storage for Large or Temporary Files

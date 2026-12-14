@@ -97,22 +97,22 @@ error and beam error, over several takes and all simulator scenarios.
 
 - **WLED**: DDP header layout, sequence numbers and multi-packet fragmentation; JSON parsing and
   HTTP errors against a mock server.
-- **Colour scan** (`ColorScanTest`, `ColorCodePatternTest`):
-  - EJML helpers, the colour model, the tracker through shifts and dropouts.
+- **Color scan** (`ColorScanTest`, `ColorCodePatternTest`):
+  - EJML helpers, the color model, the tracker through shifts and dropouts.
   - The decoder identifies tracks and calibrates latency on synthetic steps.
   - SfM recovers a synthetic tree; strand assist places narrow-view and ambiguous LEDs.
   - Tree frame: up and scale recovery, gravity from the rotation vector, gap filling.
-  - Blob layout (halo colour fallback), intrinsics from the active array, coverage hints.
-  - Code determinism and colour levels; take files round-trip through `TakeIo`/`TakeReplay`.
+  - Blob layout (halo color fallback), intrinsics from the active array, coverage hints.
+  - Code determinism and color levels; take files round-trip through `TakeIo`/`TakeReplay`.
   - Rescan (`ScanKeyframesTest`): a second synthetic walk places LEDs the first never saw,
     keyframe files round-trip, earlier takes are thinned to the budget, prior coverage counts.
 - **Flashlight** (`PassiveLocalizerTest`, `SpotFinderTest`, `TreeConeTest`, `GlowBoostTest`,
   `FlashlightPoseTest`, `FlashlightGlowTest`, `FlashlightRecordingTest`, `LockDecoderTest`,
   `QuantilesTest`): localization of rendered and synthetic frames at several lit densities,
   rejection of random lights, the beam, the glow ramp, recordings round-trip, the lock sweep.
-- **Phone tracker** (`TrackSimTest`, `ColorSpotFinderTest`, `ColourGateTest`,
+- **Phone tracker** (`TrackSimTest`, `ColorSpotFinderTest`, `ColorGateTest`,
   `LatencyEstimatorTest`, `PhonePoseTest`, `TrackingVisibilityTest`, `TrackingRecordingTest`):
-  short simulator runs under several contents, the detector, colour gate and latency estimate,
+  short simulator runs under several contents, the detector, color gate and latency estimate,
   the pose and the visibility policies.
 - **Models**: `LedCloud` JSON (including legacy profiles with extra keys) and `TreeNormalizer`.
 - **Animations** (`AnimationEngineTest`, `AnimationParametersTest`, `NewAnimationsTest`,
@@ -125,7 +125,7 @@ error and beam error, over several takes and all simulator scenarios.
 
 `.venv/bin/pytest` (about 15 s):
 
-- `test_colorscan.py`: colour model, tracker, decoder timing and windows, and a synthetic take
+- `test_colorscan.py`: color model, tracker, decoder timing and windows, and a synthetic take
   decoded and reconstructed end to end against its ground truth.
 - `test_take_io.py`: raw take readers and the summary.
 - `test_tree_generator.py`, `test_wled_mock.py`: the generated tree and the mock WLED server.

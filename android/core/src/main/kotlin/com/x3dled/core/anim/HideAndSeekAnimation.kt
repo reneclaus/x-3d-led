@@ -175,7 +175,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             Phase.HIDDEN -> {
                 if (aim == null) return
                 val at = BeamGame.hitPoint(cloud, aim, b)
-                shocks.add(Shock(at, t, heatColour(heat(aim, params))))
+                shocks.add(Shock(at, t, heatColor(heat(aim, params))))
                 val (half, _) = BeamGame.cone(params)
                 if (revealAt.isNaN() && BeamGame.offAxis(aim, centre, radius(params)) <= half) {
                     revealAt = t + (BeamGame.dist(at, centre) - radius(params)).coerceAtLeast(0.0) / SHOCK_SPEED
@@ -200,8 +200,8 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         return exp(-BeamGame.axisDistance(aim, centre) / range)
     }
 
-    /** The beam's colour at [heat]: blue when cold, through cyan, green, yellow and orange, to red. */
-    fun heatColour(heat: Double): DoubleArray {
+    /** The beam's color at [heat]: blue when cold, through cyan, green, yellow and orange, to red. */
+    fun heatColor(heat: Double): DoubleArray {
         val h = heat.coerceIn(0.0, 1.0)
         var k = 1
         while (k < HEAT_AT.size - 1 && HEAT_AT[k] < h) k++
@@ -235,7 +235,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
         val (half, soft) = BeamGame.cone(params)
         val glow = BeamGame.glow(find)
-        val beamRgb = if (aim == null) DoubleArray(3) else heatColour(heat(aim, params))
+        val beamRgb = if (aim == null) DoubleArray(3) else heatColor(heat(aim, params))
         // A found ball stands out: the beam dims while it shows.
         val shown = ballLevel(t)
         val beamLevel = 1 - 0.45 * shown.coerceAtMost(1.0)
@@ -253,7 +253,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             var cg = glow[1] + beamRgb[1] * beam
             var cb = glow[2] + beamRgb[2] * beam
             for (s in live) {
-                // A thin shell, whitish with a hint of the beam's colour then, fading as it spreads.
+                // A thin shell, whitish with a hint of the beam's color then, fading as it spreads.
                 val age = t - s.t0
                 val d = sqrt((led.x - s.at[0]).pow(2) + (led.y - s.at[1]).pow(2) + (led.z - s.at[2]).pow(2))
                 val x = (d - SHOCK_SPEED * age) / SHOCK_WIDTH
@@ -305,7 +305,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     private const val FLICKER_SEC = 0.8
     private const val HIDE_SEC = 1.0
 
-    // A found ball is a white with a touch of violet: apart from every colour the beam takes.
+    // A found ball is a white with a touch of violet: apart from every color the beam takes.
     private const val BALL_R = 235.0
     private const val BALL_G = 215.0
     private const val BALL_B = 255.0

@@ -10,7 +10,7 @@ import kotlin.math.ln
  * on sensor row `v` integrates `[t + f * v / H * skew, ... + exposure)`. An observation counts only
  * when that window lies inside one step with [Config.guardMs] to spare on both sides.
  *
- * Per (track, step) the colour log-posteriors are averaged; every [Config.window] observed steps
+ * Per (track, step) the color log-posteriors are averaged; every [Config.window] observed steps
  * of a track are scored against each LED's sent symbols (an LED sent 'off' scores
  * [Config.logEpsOff]) and the best LED is reported when it leads the runner-up by
  * [Config.minMargin] nats.
@@ -39,16 +39,16 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val defaultLatencyMs: Double = 23.0,
         val maxTrackIdleNs: Long = 1_000_000_000L,
         /**
-         * A window whose steps are this many times the same colour class is not scored: a steady
+         * A window whose steps are this many times the same color class is not scored: a steady
          * light (sun glints on the tree, 2026-12-10 afternoon) otherwise matches whichever LED's
-         * code had the most of that colour, with a margin right at [minMargin]. A code shows it
+         * code had the most of that color, with a margin right at [minMargin]. A code shows it
          * in ~1/50,000 windows (two-symbol codes, HISTORY.md 6.31: ~1/230).
          */
         val maxSameClass: Int = 14,
         /**
          * Geometry-gated decoding ([decodeGated], DECISIONS.md S6): steps kept per track, the
          * fewest and most steps scored, the margin over the other candidates and over every
-         * other LED, and the most steps whose colour may disagree with the winner's code.
+         * other LED, and the most steps whose color may disagree with the winner's code.
          */
         val gateHistory: Int = 24,
         val gateMinSteps: Int = 8,
@@ -155,7 +155,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
 
     /**
      * One processed frame: [rows] are sensor rows (v), [trackIds] from [BlobTracker], [logp] the
-     * 3 colour log-posteriors per blob ([ColorModel.logPosterior]).
+     * 3 color log-posteriors per blob ([ColorModel.logPosterior]).
      */
     fun onFrame(
         frameTimeNs: Long,
@@ -288,7 +288,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
      * LED, as a window is. Accepted when the best LED overall is a candidate, leads the other
      * candidates by [Config.gateMargin] and every other LED by [Config.gateOutMargin] (a reflection
      * of an LED outside the list, or a light that is no LED, is not pinned on a candidate), and
-     * at most [Config.gateMaxMismatchFraction] of the steps' colours disagree with its code.
+     * at most [Config.gateMaxMismatchFraction] of the steps' colors disagree with its code.
      * Each attempt needs steps not seen by the previous one.
      */
     fun decodeGated(trackId: Int, candidates: IntArray): Identification? {
@@ -357,7 +357,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         return Identification(trackId, best, minOf(margin, score[best] - bestOut), acc.hSteps[idx[0]], acc.hSteps[idx[n - 1]])
     }
 
-    /** True when the window's steps are nearly all one colour class (a steady light, not a code). */
+    /** True when the window's steps are nearly all one color class (a steady light, not a code). */
     private fun steady(acc: TrackAcc): Boolean {
         val n = IntArray(3)
         for (s in 0 until config.window) {

@@ -38,7 +38,7 @@ object TrackingRecording {
         fun toSpotFrame(): SpotFrame = SpotFrame.of(timeNs, exposureNs, skewNs, rot, spots, k, width, height)
     }
 
-    const val OUTCOME_HEADER = "time_ns,mode,inliers,carried,rms_px,spots,track_ms,latency_ms,colour_gate,reason"
+    const val OUTCOME_HEADER = "time_ns,mode,inliers,carried,rms_px,spots,track_ms,latency_ms,color_gate,reason"
 
     class Writer(val dir: File, cloud: LedCloud, note: String = "phonetrack") {
         private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "PhoneTrackRec").apply { isDaemon = true } }

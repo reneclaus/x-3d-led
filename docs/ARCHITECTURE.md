@@ -17,7 +17,7 @@ flowchart LR
 
     subgraph Core["Shared Kotlin Core (:core, pure JVM)"]
         WledClient["WLED Client<br/>(HTTP JSON + UDP DDP)"]
-        Scan["Colour scan<br/>(code, track, decode, SfM, tree frame)"]
+        Scan["Color scan<br/>(code, track, decode, SfM, tree frame)"]
         Track["Phone pose<br/>(flashlight search, phone tracker)"]
         Anim["3D animations"]
     end
@@ -60,7 +60,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 | `com.x3dled.core.wled` | `WledClient` (HTTP JSON info/state/cfg, live mode, frames rate-limited to 30/s), `DdpPacketizer`, `WledTransport` for tests. |
 | `com.x3dled.core.colorscan` | The scan: `ColorCodePattern` (LED code: ternary Golay words, `TernaryGolay`), `BlobTracker`, `ColorModel`, `ColorCodeDecoder`, `ColorScanSession` (keyframes, coverage), `ColorScanSfm` / `ColorScanSolve` (also incremental, for the live map), `LiveMapper` (live localisation, which LEDs go dark, candidate LEDs for gated decoding), `ColorScanTreeFrame` (metres, z up, gap filling), `ScanKeyframes` / `TreeSolve` (a tree's stored keyframes and the joint solve for rescans), `TakeIo` / `TakeReplay` (raw recordings), `CsMath` (small rotation helpers). See [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md). |
 | `com.x3dled.core.flashlight` | The original Flashlight's phone localization and shared pose tools: `SpotFinder` (round-dot detector), `PassiveLocalizer` (Hough seeds, polish, refine, acceptance) and `PassiveTracker` (per-frame session), `PoseScorer` / `HybridPoseScorer` and `Hough` (the search's inner loops, CPU versions), `TreeCone`, `Pnp` / `CamPose`, `CameraGeometry`, `SentFrames` (what the playback loop sent, with times), `GlowBoost`, `FlashlightPose` (the beam), `FlashlightRecording`; the lock sweep (`LockSweep`, `LockDecoder`, `LockState`). See [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md). |
-| `com.x3dled.core.phonetrack` | The shared phone tracker: `TrackingEngine` (per-frame logic), `IdentityTracker`, `ColourGate`, `LatencyEstimator`, `Search` (the Flashlight's search as a fallback, inline or on a thread), `PoseFilter`, `PhonePose` / `PhoneTracking` (the pose animations read), `TrackingVisibility`, `SpotFrame`, `ShownFrames`, `ColorSpotFinder` (CPU reference of the GPU detector), `TrackingRecording`, `FlashSim` (closed-loop simulator). See [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md). |
+| `com.x3dled.core.phonetrack` | The shared phone tracker: `TrackingEngine` (per-frame logic), `IdentityTracker`, `ColorGate`, `LatencyEstimator`, `Search` (the Flashlight's search as a fallback, inline or on a thread), `PoseFilter`, `PhonePose` / `PhoneTracking` (the pose animations read), `TrackingVisibility`, `SpotFrame`, `ShownFrames`, `ColorSpotFinder` (CPU reference of the GPU detector), `TrackingRecording`, `FlashSim` (closed-loop simulator). See [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md). |
 | `com.x3dled.core.anim` | `LedAnimation` / `TouchAnimation`, `AnimationRegistry`, `AnimationParams` / `ParamSpec`, `ColorPalette`, `SimplexNoise3D`, `PreviewBoost`, `TreeBounds`, and the 16 animations (`BeamGame` is shared by the two games). See [ANIMATIONS.md](ANIMATIONS.md). |
 | `com.x3dled.core.gif` | `GifDecoder` (pure Kotlin), `GifFrames`, `DancingSanta` (the default picture). |
 | `com.x3dled.core.cli` | Desktop tools, run through Gradle tasks: `runColorScan` (replay scan takes), `runFlashlightReplay`, `runTrackSim`, `runTrackScan`, `runTrackReplay`, `runWledSmoke`, `runAnimSmoke`. See [TESTING_AND_SIMULATION.md](TESTING_AND_SIMULATION.md). |
@@ -85,11 +85,11 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
   - `LockTracker`: reads the lock sweep with the camera.
 - **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
 - **WLED (`wled/`)**: `NsdWledDiscovery`, `WledRepository` (the active controller session).
-- **3D views (`ui/components/`)**: `Tree3DPreviewCanvas` (drag to orbit, zoom, status colours) and `TreeDiorama` (the Play page's room around the tree), both Compose `Canvas` renderers that run under Robolectric.
+- **3D views (`ui/components/`)**: `Tree3DPreviewCanvas` (drag to orbit, zoom, status colors) and `TreeDiorama` (the Play page's room around the tree), both Compose `Canvas` renderers that run under Robolectric.
 - **Debug only** (`src/debug`): `PoseScorerBench` and `HoughBench`, run on the phone through `app_process`.
 
 ### 3. `sim/` (Python Reference and Test Tooling)
-- **`sim/colorscan`**: Python reference of the scan pipeline (colour model, tracker, decoder, SfM with SciPy bundle adjustment), synthetic takes, the raw-take reader (`take_io`) and a CLI that solves one or several recorded takes: `python -m sim.colorscan TAKE…`.
+- **`sim/colorscan`**: Python reference of the scan pipeline (color model, tracker, decoder, SfM with SciPy bundle adjustment), synthetic takes, the raw-take reader (`take_io`) and a CLI that solves one or several recorded takes: `python -m sim.colorscan TAKE…`.
 - **Mock WLED Server** (`sim/wled_mock.py`): emulates a WLED device over HTTP + UDP DDP, with an optional live 3D viewer of a generated tree (`sim/tree_generator.py`).
 
 ---

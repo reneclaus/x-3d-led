@@ -1,4 +1,4 @@
-"""End-to-end colour-scan pipeline on one or more takes: track -> decode -> SfM."""
+"""End-to-end color-scan pipeline on one or more takes: track -> decode -> SfM."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from sim.colorscan.colour import ColourModel, chroma
+from sim.colorscan.color import ColorModel, chroma
 from sim.colorscan.decoder import (
     DecodeConfig,
     blob_leds,
@@ -26,7 +26,7 @@ class TakeDecode:
     take: Take
     frame: np.ndarray      # per observation frame index
     uv: np.ndarray         # (n, 2)
-    flux: np.ndarray       # (n,) brightness proxy (colour sum)
+    flux: np.ndarray       # (n,) brightness proxy (color sum)
     tid: np.ndarray
     step: np.ndarray
     windows: np.ndarray
@@ -36,10 +36,10 @@ class TakeDecode:
     stats: dict = field(default_factory=dict)
 
 
-def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColourModel | None = None,
+def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColorModel | None = None,
                 calibrate: bool = True, log=print) -> TakeDecode:
     cfg = cfg or DecodeConfig()
-    model = model or ColourModel()
+    model = model or ColorModel()
     ids, shifts = track([b[:, :2] for b in tk.blobs], max_gap=3)
     counts = np.array([len(b) for b in tk.blobs])
     frame = np.repeat(np.arange(len(tk.blobs)), counts)

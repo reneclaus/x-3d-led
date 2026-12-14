@@ -90,7 +90,7 @@ class ColorCodePatternTest {
         assertEquals(ColorCodePattern.CODE_GOLAY, g.scheme)
         val c = codes(g, 21, from = 1000L)
         assertTrue(minDistance(c, (0 until 600).toList()) >= 5)
-        // A track decoded a step late does not look like another LED: the per-step colour
+        // A track decoded a step late does not look like another LED: the per-step color
         // permutation breaks the code's cyclic shifts.
         var close = 0
         for (i in 0 until 600) for (j in 0 until 600) {

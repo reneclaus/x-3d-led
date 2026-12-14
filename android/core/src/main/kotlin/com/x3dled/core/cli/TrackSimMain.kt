@@ -9,7 +9,7 @@ import java.io.File
  * (and, with --both, the original Flashlight side by side) or under other animations' content
  * (--content).
  *
- * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
+ * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-color] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
  */
 object TrackSimMain {
     @JvmStatic
@@ -29,7 +29,7 @@ object TrackSimMain {
                 "--both" -> both = true
                 "--old" -> cfg = cfg.copy(old = true)
                 "--old-desktop-timing" -> cfg = cfg.copy(oldTrackMs = null, oldSearchMs = null)
-                "--no-colour" -> cfg = cfg.copy(useColour = false)
+                "--no-color" -> cfg = cfg.copy(useColor = false)
                 "--search-delay" -> cfg = cfg.copy(searchDelayMs = args[++i].let { if (it == "measured") null else it.toDouble() })
                 "--tilt" -> cfg = cfg.copy(tiltErrDeg = args[++i].toDouble())
                 "--map-err" -> cfg = cfg.copy(mapErrM = args[++i].toDouble())

@@ -13,9 +13,9 @@ import kotlin.math.sin
  *
  * The test for a spot is [SpotFinder]'s (round, isolated dots on a 2x box-downsampled image,
  * tested on the phone's real takes), but on the brightest of R, G and B instead of luma: the
- * flashlight's blue glow is about twice as bright that way. Each spot's colour is measured as the
+ * flashlight's blue glow is about twice as bright that way. Each spot's color is measured as the
  * scan's detector does it: the mean of the pixels above half the spot's height over its
- * background that are not saturated (the halo), falling back to the brightness-weighted colour.
+ * background that are not saturated (the halo), falling back to the brightness-weighted color.
  */
 class ColorSpotFinder(config: SpotFinder.Config = SpotFinder.Config()) {
     private val finder = SpotFinder(config)
@@ -43,7 +43,7 @@ class ColorSpotFinder(config: SpotFinder.Config = SpotFinder.Config()) {
         val b = FloatArray(n)
         val c = FloatArray(3)
         for (i in 0 until n) {
-            spotColour(rgb, w, h, spots.x[i], spots.y[i], c)
+            spotColor(rgb, w, h, spots.x[i], spots.y[i], c)
             r[i] = c[0]
             g[i] = c[1]
             b[i] = c[2]
@@ -55,10 +55,10 @@ class ColorSpotFinder(config: SpotFinder.Config = SpotFinder.Config()) {
         const val STEP = 2
 
         /**
-         * The colour of the spot centred at ([cx], [cy]) (buffer pixels), as the GPU shader measures
+         * The color of the spot centred at ([cx], [cy]) (buffer pixels), as the GPU shader measures
          * it, into [out] (0..255).
          */
-        fun spotColour(rgb: ByteArray, w: Int, h: Int, cx: Float, cy: Float, out: FloatArray) {
+        fun spotColor(rgb: ByteArray, w: Int, h: Int, cx: Float, cy: Float, out: FloatArray) {
             val px = cx.toInt().coerceIn(0, w - 1)
             val py = cy.toInt().coerceIn(0, h - 1)
             fun ch(x: Int, y: Int, c: Int): Float {
@@ -95,7 +95,7 @@ class ColorSpotFinder(config: SpotFinder.Config = SpotFinder.Config()) {
             }
         }
 
-        /** Background ring radius and colour window half-size (buffer pixels), as in the shader. */
+        /** Background ring radius and color window half-size (buffer pixels), as in the shader. */
         const val RING = 8
         const val WIN = 5
         const val SATURATED = 250f

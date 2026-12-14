@@ -123,8 +123,8 @@ data class ScanUiState(
 )
 
 /**
- * Runs the colour scan (ALGORITHM_SCAN.md; DECISIONS.md S1-S13): Camera2 -> [ScanGlPipeline] (blobs, preview),
- * the WLED colour code from [ScanLedDriver], the game rotation vector from [ScanImuRecorder],
+ * Runs the color scan (ALGORITHM_SCAN.md; DECISIONS.md S1-S13): Camera2 -> [ScanGlPipeline] (blobs, preview),
+ * the WLED color code from [ScanLedDriver], the game rotation vector from [ScanImuRecorder],
  * all fed to a [LiveColorScan] that decodes while the user walks and solves 3D on stop. With
  * [ScanUiState.keepRawRecording] the take's raw streams are also written under `files/scans`
  * (blobs.bin, wled.bin, capture.csv, imu.csv, events.csv, meta.json) for desktop replay with

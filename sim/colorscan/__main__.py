@@ -1,4 +1,4 @@
-"""Run the colour-scan pipeline on recorded scan takes.
+"""Run the color-scan pipeline on recorded scan takes.
 
 Usage:
     python -m sim.colorscan TAKE_DIR [TAKE_DIR ...] [--truth truth.json] [--out positions.json]

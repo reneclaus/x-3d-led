@@ -1,5 +1,5 @@
-"""Synthetic colour-scan takes for tests: a generated tree, a camera walking an arc around it,
-always-on random RGB symbols, pinhole projection, occlusion, colour noise and dropped detections.
+"""Synthetic color-scan takes for tests: a generated tree, a camera walking an arc around it,
+always-on random RGB symbols, pinhole projection, occlusion, color noise and dropped detections.
 
 The output is a ``Take`` like a recorded scan take (sensor timestamps, exposure, 1080p
 intrinsics, send times, symbols, per-frame blobs ``u, v, r, g, b``), so the whole pipeline runs
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sim.colorscan.colour import ColourModel
+from sim.colorscan.color import ColorModel
 from sim.colorscan.take import Take
 from sim.tree_generator import compute_led_visibility, generate_tree
 
@@ -62,7 +62,7 @@ def synth_take(cfg: SynthConfig | None = None) -> tuple[Take, np.ndarray]:
     n_steps = int(cfg.seconds * cfg.step_hz) + 4
     send = t0 - 50_000_000 + (np.arange(n_steps) * 1e9 / cfg.step_hz).astype(np.int64)
     symbols = rng.integers(1, 4, size=(n_steps, cfg.led_count)).astype(np.int8)
-    model = ColourModel()
+    model = ColorModel()
     chol = np.linalg.cholesky(model.cov)
     K = np.array([[cfg.fx, 0, 960.0], [0, cfg.fx, 540.0], [0, 0, 1]])
     centre = np.array([0.0, 0.0, 0.9])

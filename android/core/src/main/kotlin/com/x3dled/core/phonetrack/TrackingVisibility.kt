@@ -17,7 +17,7 @@ import kotlin.math.pow
  * - [apply] adds the glow to a rendered frame: a [Policy.floor] while the tracker runs (only when
  *   the frame lights fewer than [Policy.minLit] LEDs, if set), raised towards [Policy.findLevel]
  *   while the tracker cannot find the tree, on all LEDs or a scattered [Policy.share] of them,
- *   in the animation's colours, under or over its picture ([Policy.blend]), and only where its
+ *   in the animation's colors, under or over its picture ([Policy.blend]), and only where its
  *   `weight` says.
  * - [level] is the find ramp alone (0..1), for an animation that draws its own glow (the
  *   flashlight raises its background glow with it).
@@ -40,7 +40,7 @@ class TrackingVisibility(policy: Policy = Policy()) {
     data class Policy(
         /** Channel level (0..255, before brightness) every chosen LED keeps while the tracker runs; 0 for none. */
         val floor: Double = 0.0,
-        /** The floor's colour (0xRRGGBB, scaled so its brightest channel is [floor]). */
+        /** The floor's color (0xRRGGBB, scaled so its brightest channel is [floor]). */
         val floorColor: Int = 0xFFFFFF,
         /**
          * The floor only goes on when the picture lights fewer than this many LEDs at [litLevel]
@@ -114,7 +114,7 @@ class TrackingVisibility(policy: Policy = Policy()) {
     /**
      * Adds the glow to [out] (the animation's frame, rendered at [brightness]). [weight] (0..1 per
      * LED index; null: 1) lets the animation keep the glow off parts of its picture, and [tint]
-     * (0xRRGGBB per LED index; null: the policy's colours) colours it LED by LED. Returns the find
+     * (0xRRGGBB per LED index; null: the policy's colors) colors it LED by LED. Returns the find
      * ramp's level. Does nothing while no tracker runs.
      */
     fun apply(

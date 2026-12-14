@@ -1,7 +1,7 @@
 package com.x3dled.core.colorscan
 
 /**
- * Colour-scan front end shared by the live scan and the desktop runner: blob tracking, colour
+ * Color-scan front end shared by the live scan and the desktop runner: blob tracking, color
  * log-posteriors, code decoding, track -> LED labels and keyframe capture for [ColorScanSfm].
  *
  * Feed every sent LED step to [onStepSent] and every processed camera frame to [onFrame] in time
@@ -80,9 +80,9 @@ class ColorScanSession(
 
     /**
      * Where the detector's per-blob fields sit in a flat float record (the take blob layout,
-     * [TakeIo.BLOB_FIELDS]); builds [Frame]s from such records. Colour
-     * is the halo colour (unsaturated above-half-level pixels) when the layout has it, falling
-     * back to the intensity-weighted colour for a fully saturated blob.
+     * [TakeIo.BLOB_FIELDS]); builds [Frame]s from such records. Color
+     * is the halo color (unsaturated above-half-level pixels) when the layout has it, falling
+     * back to the intensity-weighted color for a fully saturated blob.
      */
     class BlobLayout(fields: List<String>) {
         val stride = fields.size
@@ -139,7 +139,7 @@ class ColorScanSession(
         val n: Int,
         val u: FloatArray,
         val v: FloatArray,
-        /** Blob colour used for chromaticity (halo colour when the detector provides it). */
+        /** Blob color used for chromaticity (halo color when the detector provides it). */
         val r: FloatArray,
         val g: FloatArray,
         val b: FloatArray,

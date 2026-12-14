@@ -53,7 +53,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         ParamSpec(
             "sliceGlow",
             "Background Glow",
-            "A dim glow on the rest of the tree, in the slice's colours.",
+            "A dim glow on the rest of the tree, in the slice's colors.",
             min = 0f,
             max = 0.4f,
             display = ParamDisplay.PERCENT
@@ -64,7 +64,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
 
     /**
      * The tracker needs lit LEDs in view; a thin slice, or one that has left the tree, lights too
-     * few. Then half the LEDs outside the slice glow faintly in the slice's colours, and brighter
+     * few. Then half the LEDs outside the slice glow faintly in the slice's colors, and brighter
      * while the camera cannot find the tree. The slice itself is never touched.
      */
     val visibility =
@@ -134,14 +134,14 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         val speed = params.sliceSpeed.toDouble().coerceIn(0.02, 3.0)
         val s = synchronized(lock) { position(timeSec, front, back, (lo + hi) / 2, speed, PhoneTracking.running) }
         val inSlice = FloatArray(n)
-        val colours = IntArray(n)
-        draw(cloud, params, nx, ny, s, outBuffer, inSlice, colours)
+        val colors = IntArray(n)
+        draw(cloud, params, nx, ny, s, outBuffer, inSlice, colors)
         visibility.apply(
             cloud,
             outBuffer,
             params.brightness.toDouble(),
             weight = { i -> 1.0 - inSlice[i] },
-            tint = { i -> colours[i] }
+            tint = { i -> colors[i] }
         )
     }
 
@@ -202,9 +202,9 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     }
 
     /**
-     * Draws the slice at [s] along ([nx], [ny]) into [out]: the slice in the palette's colours
-     * (by height, and by depth through the tree), the rest a dim glow of the same colours.
-     * [inSlice] gets each LED's share of the slice (0..1) and [colours] its full colour.
+     * Draws the slice at [s] along ([nx], [ny]) into [out]: the slice in the palette's colors
+     * (by height, and by depth through the tree), the rest a dim glow of the same colors.
+     * [inSlice] gets each LED's share of the slice (0..1) and [colors] its full color.
      */
     fun draw(
         cloud: LedCloud,
@@ -214,7 +214,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         s: Double,
         out: RgbBuffer,
         inSlice: FloatArray = FloatArray(out.ledCount),
-        colours: IntArray = IntArray(out.ledCount)
+        colors: IntArray = IntArray(out.ledCount)
     ) {
         val n = min(cloud.leds.size, out.ledCount)
         val palette = ColorPalette.byId(params.paletteId)
@@ -252,7 +252,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
                     }
                 }
             val c = palette.sample(0.65 * led.zNorm + 0.35 * (p - lo) / span)
-            colours[i] = (c.r shl 16) or (c.g shl 8) or c.b
+            colors[i] = (c.r shl 16) or (c.g shl 8) or c.b
             inSlice[i] = k.toFloat()
             val level = glow + (1 - glow) * k
             writeScaledRgb(out, i, c.r, c.g, c.b, bri.toFloat(), level)

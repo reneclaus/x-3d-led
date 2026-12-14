@@ -77,7 +77,7 @@ object TrackReplayMain {
             }
         }
         println(
-            "%s: frames %d, fixes %d (%.0f%%), tracked %d, mean inliers %.0f, searches %d, latency %.0f ms, colour gate %s, track %.2f ms/frame".format(
+            "%s: frames %d, fixes %d (%.0f%%), tracked %d, mean inliers %.0f, searches %d, latency %.0f ms, color gate %s, track %.2f ms/frame".format(
                 dir.name, frames, fixes, 100.0 * fixes / frames.coerceAtLeast(1), tracked, inliers.toDouble() / tracked.coerceAtLeast(1),
                 inline.searches, engine.latency.latencyNs / 1e6, engine.gate.active, ms / frames.coerceAtLeast(1)
             )

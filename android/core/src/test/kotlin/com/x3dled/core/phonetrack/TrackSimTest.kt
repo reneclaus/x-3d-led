@@ -26,7 +26,7 @@ class TrackSimTest {
     /**
      * Other animations' content: Depth Slice (a thin slice, often out of the tree) and the
      * projected GIF (mostly dark), each with its visibility glow. The mixed path turns away from
-     * the tree and back: a colour gate learned on the slice's colours once stopped it recovering.
+     * the tree and back: a color gate learned on the slice's colors once stopped it recovering.
      */
     @Test
     fun tracksUnderOtherAnimations() {

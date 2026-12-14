@@ -25,7 +25,7 @@ import kotlin.math.sqrt
  * tracker): a spot that was LED 312 stays LED 312 while that LED projects anywhere near it, so a
  * prediction that is off by more than the LEDs' spacing cannot swap neighbours. New spots pair
  * with the nearest projected LED only when that is clearly the nearest (and, once the
- * [ColourGate] has learnt the camera's colours, the right colour).
+ * [ColorGate] has learnt the camera's colors, the right color).
  *
  * A fix must explain enough of the spots on the tree, clearly more than chance, and stay close to
  * the prediction (orientation within [Config.maxRotDeg], position within a jump that grows with
@@ -165,10 +165,10 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     }
 
     /**
-     * Tracks one frame. [lit] says what the tree showed (null: every mapped LED lit, no colours);
-     * [gate] filters pairings by colour.
+     * Tracks one frame. [lit] says what the tree showed (null: every mapped LED lit, no colors);
+     * [gate] filters pairings by color.
      */
-    fun track(f: SpotFrame, lit: LitInfo?, gate: ColourGate?): Result {
+    fun track(f: SpotFrame, lit: LitInfo?, gate: ColorGate?): Result {
         frameNo++
         val tids = blobs.update(f.px, f.py, f.n)
         for (i in 0 until f.n) trackSeen[tids[i]] = frameNo
@@ -229,11 +229,11 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
             return pr
         }
 
-        // The colour gate filters pairings unless it turns out to reject nearly all of them.
-        var colourOn = gate != null
+        // The color gate filters pairings unless it turns out to reject nearly all of them.
+        var colorOn = gate != null
 
-        fun colourOk(i: Int, led: Int): Boolean {
-            if (!colourOn || gate == null || lit == null || lit.ambiguous[led]) return true
+        fun colorOk(i: Int, led: Int): Boolean {
+            if (!colorOn || gate == null || lit == null || lit.ambiguous[led]) return true
             val o = 3 * led
             return gate.compatible(
                 lit.rgb[o].toInt() and 0xFF, lit.rgb[o + 1].toInt() and 0xFF, lit.rgb[o + 2].toInt() and 0xFF,
@@ -273,7 +273,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
                 if (distinct && d2 < config.distinctRatio * d1) continue
                 val k = pr.k[j1]
                 if (carried[k]) continue
-                if (!colourOk(i, litIds[k])) continue
+                if (!colorOk(i, litIds[k])) continue
                 if (d1 < bestD[k]) {
                     bestD[k] = d1
                     bestSpot[k] = i
@@ -320,10 +320,10 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
             }
         }
         var pairs = pair(pr0, gate0, carriedFirst = true, distinct = true)
-        if (pairs.n < 6 && colourOn) {
-            // A gate that has learned the wrong colours (the camera's white balance moved, or
-            // the picture's colours changed) must not stop tracking: pair by position alone.
-            colourOn = false
+        if (pairs.n < 6 && colorOn) {
+            // A gate that has learned the wrong colors (the camera's white balance moved, or
+            // the picture's colors changed) must not stop tracking: pair by position alone.
+            colorOn = false
             pairs = pair(pr0, gate0, carriedFirst = true, distinct = true)
         }
         val pairs0 = pairs.n

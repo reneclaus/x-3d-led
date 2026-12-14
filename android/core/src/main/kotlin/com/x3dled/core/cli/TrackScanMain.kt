@@ -34,9 +34,9 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Replays a recorded colour-scan take through Flashlight2 (and, with `--old`, through the original
+ * Replays a recorded color-scan take through Flashlight2 (and, with `--old`, through the original
  * Flashlight): real camera spots (the scan's GPU detector), the real rotation sensor, lens and
- * per-frame focal length, and what was sent to the tree. The LEDs blink the scan's colour code
+ * per-frame focal length, and what was sent to the tree. The LEDs blink the scan's color code
  * rather than show a glow and beam, which is a harder test of the lit-LED bookkeeping and gives
  * the latency estimator plenty to learn from.
  *
@@ -231,7 +231,7 @@ object TrackScanMain {
         return acos(((m[0] + m[4] + m[8] - 1) / 2).coerceIn(-1.0, 1.0))
     }
 
-    /** Blob records as spots: halo colour where there is one, strength = blurred peak over background. */
+    /** Blob records as spots: halo color where there is one, strength = blurred peak over background. */
     private fun toSpots(b: FloatArray, fpb: Int, drop: Double, clutter: Int, w: Int, h: Int, rnd: Random): RawSpots {
         val n0 = b.size / fpb
         val keep = (0 until n0).filter { drop <= 0 || rnd.nextDouble() >= drop }

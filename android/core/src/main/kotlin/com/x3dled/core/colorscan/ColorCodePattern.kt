@@ -3,14 +3,14 @@ package com.x3dled.core.colorscan
 import kotlin.math.roundToInt
 
 /**
- * LED frames for the colour scan: every LED shows a red, green or blue symbol each step, or
+ * LED frames for the color scan: every LED shows a red, green or blue symbol each step, or
  * steady white for aiming. Symbols: 0 = off, 1 = red, 2 = green, 3 = blue, 4 = white.
  *
  * Codes ([scheme], DECISIONS.md S3):
  * - [CODE_GOLAY] (default, up to 729 LEDs): each LED has its own word of the cyclic ternary
  *   Golay code [11,6,5] and shows symbol `word[step mod 11]`. Any 11 consecutive steps of two
  *   LEDs then differ in at least 5 places, so 11 steps identify an LED. Every step's symbols
- *   pass through one permutation of the three colours, the same for all LEDs and drawn per step
+ *   pass through one permutation of the three colors, the same for all LEDs and drawn per step
  *   (distances are unchanged): an LED's sequence looks random, a track decoded one step off
  *   does not match another LED's word, and the steady-light filter does not trip.
  * - Once at most [DUAL_MAX] LEDs are lit (a rescan, or late in a scan when most localised
@@ -158,7 +158,7 @@ class ColorCodePattern(
         fun schemeFor(code: String, ledCount: Int): String =
             if (code == CODE_GOLAY && ledCount <= TernaryGolay.WORDS) CODE_GOLAY else CODE_RANDOM
 
-        /** The six permutations of the three colours. */
+        /** The six permutations of the three colors. */
         private val PERMS = arrayOf(
             intArrayOf(0, 1, 2), intArrayOf(0, 2, 1), intArrayOf(1, 0, 2),
             intArrayOf(1, 2, 0), intArrayOf(2, 0, 1), intArrayOf(2, 1, 0)

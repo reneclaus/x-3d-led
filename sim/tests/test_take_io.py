@@ -55,7 +55,7 @@ def test_reads_and_summarizes(tmp_path):
     assert s["capture_frames"] == 4
     assert abs(s["capture_fps"] - 60.0) < 0.1
     assert s["processed_frames"] == 3
-    assert s["bright_blob_colour_share_RGBW"][:2] == [0.5, 0.5]
+    assert s["bright_blob_color_share_RGBW"][:2] == [0.5, 0.5]
     assert s["led_segments"][0]["pattern"] == "CODE_RGB"
     assert abs(s["led_segments"][0]["interval_ms_median"] - 33.333) < 0.01
     assert s["imu_hz"]["gyro"] == 400.0

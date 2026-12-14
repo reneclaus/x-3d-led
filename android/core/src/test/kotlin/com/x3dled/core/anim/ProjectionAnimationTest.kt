@@ -78,7 +78,7 @@ class ProjectionAnimationTest {
         ProjectionAnimation.render(ring(), 0.0, AnimationParams(brightness = 1f), buf)
         val lit = (0 until 40).count { buf.getRed(it) > 20 }
         assertTrue("some LEDs lit by the beam, not all: $lit", lit in 1..30)
-        // Sweep colour is white: no blue/red picture.
+        // Sweep color is white: no blue/red picture.
         assertTrue((0 until 40).all { buf.getRed(it) == buf.getBlue(it) })
         ProjectionAnimation.endLock(doubleArrayOf(0.0, -3.0, 1.0))
         assertEquals(false, ProjectionAnimation.isLocking)

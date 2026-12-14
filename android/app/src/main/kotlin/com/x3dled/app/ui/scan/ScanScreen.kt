@@ -69,7 +69,7 @@ import com.x3dled.app.scan.RescanTarget
 import com.x3dled.app.scan.ScanUiState
 
 /**
- * Colour scan: the tree plays an RGB code while the user walks around it with the camera; the
+ * Color scan: the tree plays an RGB code while the user walks around it with the camera; the
  * phone identifies LEDs live and solves their 3D positions when the scan is stopped.
  */
 @Composable
@@ -218,7 +218,7 @@ fun ScanScreen(
         ) {
             if (state.wledLabel == null && !state.scanning) {
                 Text(
-                    "Connect to the tree's WLED controller to scan: the tree's LEDs play a colour " +
+                    "Connect to the tree's WLED controller to scan: the tree's LEDs play a color " +
                         "code that identifies each one.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,

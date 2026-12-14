@@ -1,4 +1,4 @@
-"""Load a recorded scan take as a uniform blob stream for the colour-scan pipeline."""
+"""Load a recorded scan take as a uniform blob stream for the color-scan pipeline."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sim.colorscan.colour import symbols_from_rgb
+from sim.colorscan.color import symbols_from_rgb
 from sim.colorscan.take_io import read_blobs, read_wled
 
 ACTIVE_ARRAY_W, ACTIVE_ARRAY_H = 4624, 3472
@@ -24,7 +24,7 @@ class Take:
     frame_K: np.ndarray           # (F, 3, 3) 1080p intrinsics (focus breathing per frame)
     dist: np.ndarray              # OpenCV order k1, k2, p1, p2, k3
     skew_ns: float
-    blobs: list                   # per frame (n, 5): u, v, r, g, b (colour used for chroma)
+    blobs: list                   # per frame (n, 5): u, v, r, g, b (color used for chroma)
     send_ns: np.ndarray           # (steps,)
     symbols: np.ndarray           # (steps, leds)
     source: str
@@ -77,7 +77,7 @@ def load_take(d: Path) -> Take:
     blobs = []
     for b in raw:
         c = b[:, [ix[k] for k in col]].astype(np.float64)
-        bad = c.sum(1) <= 0  # every pixel saturated: fall back to the weighted mean colour
+        bad = c.sum(1) <= 0  # every pixel saturated: fall back to the weighted mean color
         c[bad] = b[bad][:, [ix[k] for k in fallback]]
         blobs.append(np.column_stack([b[:, ix['u']], b[:, ix['v']], c]))
     j = _nearest(cap['tNs'], t_ns)

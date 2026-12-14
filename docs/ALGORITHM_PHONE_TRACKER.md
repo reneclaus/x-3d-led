@@ -16,7 +16,7 @@ Why it is built this way: [DECISIONS.md](DECISIONS.md) P1–P10. The measurement
 behind it: [HISTORY.md](HISTORY.md) 6.43–6.45, cited below as "HISTORY 6.xx". The map it works
 from comes from the [scan](ALGORITHM_SCAN.md).
 
-Code: `android/core/.../phonetrack` (`TrackingEngine`, `IdentityTracker`, `ColourGate`,
+Code: `android/core/.../phonetrack` (`TrackingEngine`, `IdentityTracker`, `ColorGate`,
 `LatencyEstimator`, `PoseFilter`, `PhonePose`/`PhoneTracking`, `TrackingVisibility`, `Search`,
 `SpotFrame`, `ShownFrames`, `ColorSpotFinder`, `FlashSim`), shared by the phone, the replays and
 the simulator; `android/app/.../playback` (`PhoneTracker`, `SpotGlPipeline`) and the scan's
@@ -29,12 +29,12 @@ flowchart TD
     AN["Animation that follows the phone<br/>(+ its TrackingVisibility glow)"] --> W["WLED (DDP), frames recorded in SentFrames"]
     W --> T["The tree"]
     T --> C["ScanCamera: 60 fps, manual exposure"]
-    C --> G["SpotGlPipeline (GPU): round dots on max(R,G,B),<br/>peak and halo colour"]
+    C --> G["SpotGlPipeline (GPU): round dots on max(R,G,B),<br/>peak and halo color"]
     G --> U["SpotFrame: undistorted with the frame's own intrinsics,<br/>mid-exposure time, rotation at exposure"]
     U --> E["TrackingEngine.onFrame"]
     W --> L["LitInfo: what each LED showed during the exposure<br/>(LatencyEstimator's latency)"]
     L --> E
-    E --> I["IdentityTracker: predict, project, pair (carried identities,<br/>colour gate, rolling shutter), refine 6-DoF, accept"]
+    E --> I["IdentityTracker: predict, project, pair (carried identities,<br/>color gate, rolling shutter), refine 6-DoF, accept"]
     I -->|lost| S["Search thread: the Flashlight's PassiveTracker"]
     S -->|adopt| I
     I --> F["PoseFilter: sensor orientation x correction,<br/>position eased in, led by the latency"]
@@ -66,7 +66,7 @@ sensor's rate (DECISIONS.md P2).
   copied to RGBA in sensor orientation, reduced to a half-resolution max(R, G, B) image and
   blurred (binomial). The Flashlight's round-dot test runs on it (both Hessian eigenvalues
   strongly negative and alike, isolated, local maximum; DECISIONS.md P6). Each candidate gets its
-  peak and its **halo colour** (mean of the unsaturated pixels above half its height, as the
+  peak and its **halo color** (mean of the unsaturated pixels above half its height, as the
   scan's detector). The CPU keeps the strong ones (`ColorSpotFinder.select`).
   `ColorSpotFinder` is the CPU reference for tests, replays and the simulator.
 - Results are read when the GPU's fence has signalled, polled every 2 ms; while all buffers are in
@@ -82,8 +82,8 @@ Per frame, from the frames recorded as sent and the current latency estimate (se
 
 - each LED's **level**: its brightest channel over the frame's exposure window (plus rolling
   readout and 8 ms of slack on each side), shifted by the latency. At least 6 counts as lit.
-- its **colour** at mid-exposure, marked **ambiguous** if it changed colour or brightness during
-  the window. Ambiguous LEDs skip the colour gate and teach nothing.
+- its **color** at mid-exposure, marked **ambiguous** if it changed color or brightness during
+  the window. Ambiguous LEDs skip the color gate and teach nothing.
 
 ## 4. Tracking one frame (`IdentityTracker.track`)
 
@@ -115,7 +115,7 @@ Spots are tracked frame to frame by the scan's `BlobTracker` (6 px tight, 60 px 
 3-frame gaps). A spot whose track had an LED **keeps it** while that LED projects within the
 gate: a spot that was LED 312 stays LED 312, so a prediction that is off by more than the LEDs'
 spacing cannot swap neighbours. Other spots pair with their nearest projected LED only if the
-second nearest is at least 1.6× as far, and, once the colour gate is on, only if the colours fit
+second nearest is at least 1.6× as far, and, once the color gate is on, only if the colors fit
 (section 5). Each LED takes at most one spot.
 
 If the prediction is uncertain (prediction gate over 2.5× the inlier gate, as after a search, a
@@ -133,7 +133,7 @@ mid-frame time:
 2. at 2–3× the inlier gate, carried first;
 3. at the inlier gate.
 
-The colour gate applies in every round; if it leaves fewer than 6 pairs in the first, it is
+The color gate applies in every round; if it leaves fewer than 6 pairs in the first, it is
 dropped for the frame and pairing repeats on position alone.
 
 Carried identities keep priority after refining too: pairing by nearest projection alone gave 25%
@@ -158,19 +158,19 @@ blended (0.3 per fix, at most 2 m/s, when fixes are 5–150 ms apart).
 
 After 5 frames without a fix, or 0.3 s, the tracker is **lost**.
 
-## 5. Colour gate (`ColourGate`)
+## 5. Color gate (`ColorGate`)
 
-Works for any animation, without knowing its colours in advance:
+Works for any animation, without knowing its colors in advance:
 
-- It learns a 3x3 linear map from the sent colour (linear light: WLED streams without gamma,
-  DECISIONS.md W4) to the camera's colour, by least squares over confirmed pairs, forgetting
+- It learns a 3x3 linear map from the sent color (linear light: WLED streams without gamma,
+  DECISIONS.md W4) to the camera's color, by least squares over confirmed pairs, forgetting
   slowly (0.998 per pair) so it follows white balance and exposure.
 - It turns itself on after 150 confirmed pairs once it would keep at least 92% of the recent ones,
   and then rejects pairings more than 0.09 apart in rg chromaticity.
 - Saturated spots (any channel ≥ 245), LEDs sent dimmer than 10, and ambiguous LEDs are always
   allowed.
 - If it leaves fewer than 6 pairs in a frame, that frame pairs by position alone: a gate learnt
-  under other colours must not stop tracking (HISTORY 6.44).
+  under other colors must not stop tracking (HISTORY 6.44).
 
 ## 6. Latency (`LatencyEstimator`)
 
@@ -200,7 +200,7 @@ on its own thread (`ThreadSearchRunner`, with its own performance hint), so trac
 for it; it uses the GPU scorer when the debug "GPU" chip is on.
 
 The search's spots are ordered for its Hough vote, which pairs the strongest spots with the
-brightest LEDs: when the beam is on and the colour gate is active, spots of the beam's colour come
+brightest LEDs: when the beam is on and the color gate is active, spots of the beam's color come
 first.
 
 When a search finishes and the tracker is still lost, its pose is **adopted**: tracking resumes
@@ -238,7 +238,7 @@ animation owns a policy (DECISIONS.md P9):
 |---|---|
 | Flashlight 2, Target Practice, Hide and Seek | the find ramp alone, raising their own background glow |
 | Projected GIF | below 60 lit LEDs, 35% of the LEDs keep a neutral floor of 22, rising to 70 while lost |
-| Depth Slice | below 80 lit LEDs, 60% of the LEDs outside the slice glow at 40 in the slice's colours, up to 90 while lost |
+| Depth Slice | below 80 lit LEDs, 60% of the LEDs outside the slice glow at 40 in the slice's colors, up to 90 while lost |
 
 ## 10. Lock view (the sweep)
 
@@ -279,10 +279,10 @@ Desktop time per frame: 1.5–2 ms (2–5 ms in the simulator, with more spots).
 ## Tools
 
 - **Simulator**: `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all]
-  [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured]
+  [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-color] [--search-delay ms|measured]
   [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`.
   The real tree map, a Pixel-like lens, rolling shutter, latency jitter, a sensor with heading
-  offset, tilt error and lag, colour crosstalk, occlusion, clutter, flicker, auto-exposure and
+  offset, tilt error and lag, color crosstalk, occlusion, clutter, flicker, auto-exposure and
   saturation; the animation's frames are rendered and fed back. `--both` runs the original
   Flashlight beside it.
 - **Real scan take**: `./gradlew :core:runTrackScan --args="<take> [dump.json] [--map-err m]

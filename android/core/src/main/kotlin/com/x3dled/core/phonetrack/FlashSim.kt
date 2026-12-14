@@ -32,7 +32,7 @@ import kotlin.random.Random
  * animation rendered at 60 Hz from wherever the tracker aims the beam and shown on the tree after
  * a network and display latency, and a camera that sees the lit LEDs through a distorted lens with
  * a rolling shutter: occlusion by the tree, brightness falling off with distance under a simple
- * auto-exposure, colour crosstalk and saturation, a map that is a few millimetres off, room
+ * auto-exposure, color crosstalk and saturation, a map that is a few millimetres off, room
  * lights and flicker.
  *
  * It runs either Flashlight2 ([TrackingEngine] and [PoseFilter], searches handed back after
@@ -86,7 +86,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val trackDelayMs: Double = 8.0,
         /** Faintest spot the detector finds (peak, 0..255). */
         val detectFloor: Double = 14.0,
-        val useColour: Boolean = true,
+        val useColor: Boolean = true,
         /**
          * What the tree shows (the tracker only, not the original): flashlight (the beam from the
          * tracked pose), slice (Depth Slice: pushed through the tree from the tracked view every
@@ -120,7 +120,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val lossTimeSec: Double
     ) {
         override fun toString(): String =
-            "%-26s frames %d (processed %d), fixes %d (%.1f/s), first fix %.2f s, beam on %.0f%%, miss median %.2f° p90 %.2f°, eye err median %.1f cm, wrong fixes %d, gross id errors %d/%d, searches %d (adopted %d), lost %.1f s, latency %.0f ms, colour gate %s, track %.2f ms, search %.0f ms"
+            "%-26s frames %d (processed %d), fixes %d (%.1f/s), first fix %.2f s, beam on %.0f%%, miss median %.2f° p90 %.2f°, eye err median %.1f cm, wrong fixes %d, gross id errors %d/%d, searches %d (adopted %d), lost %.1f s, latency %.0f ms, color gate %s, track %.2f ms, search %.0f ms"
                 .format(
                     name, frames, processed, fixes, fixes / seconds, firstFixSec, beamOnShare * 100, missMedianDeg, missP90Deg,
                     eyeErrMedianCm, wrongFixes, idErrors, idTotal, searches, adoptions, lossTimeSec, latencyMs,
@@ -315,7 +315,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
             val lin = maxOf(cam[0], cam[1], cam[2]) * scale * lumaW(cam)
             val peak = encode(lin)
             if (peak < config.detectFloor) continue
-            // A saturated spot's colour comes from its unsaturated halo: the colour, not as bright.
+            // A saturated spot's color comes from its unsaturated halo: the color, not as bright.
             val norm = minOf(lin, 0.5) / maxOf(cam[0], cam[1], cam[2]).coerceAtLeast(1e-9)
             val rgb = DoubleArray(3) { encode(cam[it] * norm * (1 + 0.03 * gauss())) }
             list.add(S(q[0] + gauss() * config.pxNoise, q[1] + gauss() * config.pxNoise, peak, rgb, i))
@@ -393,7 +393,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
         // Flashlight2
         val inline = InlineSearchRunner(LocalSearch(cloud, config.sensorOrientation) { CpuPoseScorer(1) }, config.searchDelayMs?.let { (it * 1e6).toLong() })
-        val engine = if (!config.old) TrackingEngine(cloud, config.sensorOrientation, inline, useColour = config.useColour) else null
+        val engine = if (!config.old) TrackingEngine(cloud, config.sensorOrientation, inline, useColor = config.useColor) else null
         val beam = PoseFilter()
         // The original
         val oldW = 1280
@@ -630,9 +630,9 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val pushSec = SLICE_PERIOD_SEC * (0.3 + 0.4 * ((t / SLICE_PERIOD_SEC).toInt() % 3) / 2.0)
         val s = minOf(front + params.sliceSpeed * minOf(ph, pushSec), back)
         val inSlice = FloatArray(rgb.ledCount)
-        val colours = IntArray(rgb.ledCount)
-        DepthSliceAnimation.draw(cloud, params, nx, ny, s, rgb, inSlice, colours)
-        visibility.apply(cloud, rgb, params.brightness.toDouble(), nowNs, signal, weight = { 1.0 - inSlice[it] }, tint = { colours[it] })
+        val colors = IntArray(rgb.ledCount)
+        DepthSliceAnimation.draw(cloud, params, nx, ny, s, rgb, inSlice, colors)
+        visibility.apply(cloud, rgb, params.brightness.toDouble(), nowNs, signal, weight = { 1.0 - inSlice[it] }, tint = { colors[it] })
     }
 
     private companion object {

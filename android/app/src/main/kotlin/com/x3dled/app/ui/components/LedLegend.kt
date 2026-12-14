@@ -24,7 +24,7 @@ import java.util.Locale
 
 data class LegendItem(val color: Color, val label: String, val count: Int)
 
-/** Colour key for the 3D view and the strip: a coloured dot, a label and a count per entry. */
+/** Color key for the 3D view and the strip: a colored dot, a label and a count per entry. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LedLegend(items: List<LegendItem>, modifier: Modifier = Modifier) {

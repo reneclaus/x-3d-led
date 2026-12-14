@@ -21,7 +21,7 @@ Brightness; the other parameters are listed.
 | Expanding Spheres | Concentric shells pulsing from the core | speed, scale, palette |
 | Volumetric Plasma | 3D simplex noise flowing through the tree | speed, scale, palette |
 | Snowfall & Twinkle | Falling flakes with warm twinkles | speed, scale, density, palette |
-| Volumetric Fire | Turbulent flames, hottest near the base and trunk (always fire colours) | speed, scale, flame height |
+| Volumetric Fire | Turbulent flames, hottest near the base and trunk (always fire colors) | speed, scale, flame height |
 | 3D Radar Sweep | A rotating beam with a decaying trail | speed, scale, palette |
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
@@ -56,12 +56,12 @@ that sweeps, the GIF seen from in front.
 - **Depth Slice**: a vertical slice square to where the phone points (its view flattened, turning
   towards the trunk as the phone tips). Touch and hold the tree view to push it away from you at
   the slide speed, starting in front of the tree; let go to leave it. It keeps its depth from the
-  trunk as you walk round. Colour by height and depth from the palette.
+  trunk as you walk round. Color by height and depth from the palette.
 - **Target Practice**: a glowing ball in a dimmed warm-white beam. With the ball within the inner
   half of the beam it charges over the aim time (pulsing faster, brighter, whiter), and drains at
   half that rate off the beam. At full charge it bursts into a white flash and 44 sparks; a new
   ball appears 0.7 s later.
-- **Hide and Seek**: the hidden ball looks like the rest of the tree. The beam's colour runs
+- **Hide and Seek**: the hidden ball looks like the rest of the tree. The beam's color runs
   blue → red as the ball gets closer to its axis (by `exp(-d / hint range)`). A tap sends a
   whitish shell out from where the beam meets the tree; if the ball was in the beam it flickers
   into view (white-violet) when the shell reaches it. Tap again to hide it somewhere new.
@@ -79,7 +79,7 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   of time. Stateful ones (Snowdrift, the beam games, those holding a tracking glow) are cleared by
   `reset()` when started; Snowdrift advances by the difference between successive times and
   restarts when time goes backwards.
-- Colours are linear light: WLED applies no gamma to streamed frames (DECISIONS.md W4).
+- Colors are linear light: WLED applies no gamma to streamed frames (DECISIONS.md W4).
 - `renderPreview(..., viewer)` renders for the phone's 3D view. By default it is `render`; the
   projected GIF draws for the view's camera (`TreeDiorama.cameraEye`), so the screen shows the
   picture the right way round while the tree shows it for the real viewer.

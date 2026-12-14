@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * thread, are (1) copied to an RGBA8 texture in sensor orientation (row 0 = image top, as the
  * scan's pipeline does), (2) reduced to a half-resolution max(R,G,B) image and its binomial blur,
  * (3) tested for round dots (both Hessian eigenvalues strongly negative and alike) and (4) the
- * dots that are local maxima and isolated become candidates with their peak and halo colour in an
+ * dots that are local maxima and isolated become candidates with their peak and halo color in an
  * SSBO. The CPU keeps the strong ones ([ColorSpotFinder.select]).
  *
  * The SSBO is read once the GPU's fence has signalled, polled every couple of milliseconds and
@@ -488,8 +488,8 @@ void main() {
 }"""
 
         // Local maxima of the curvature that stand out from their ring, re-centred on the
-        // brightest blurred pixel with a parabola, with their peak and halo colour
-        // (ColorSpotFinder.spotColour: ring 8, window 11x11, saturation 250).
+        // brightest blurred pixel with a parabola, with their peak and halo color
+        // (ColorSpotFinder.spotColor: ring 8, window 11x11, saturation 250).
         private const val DETECT_CS = """#version 310 es
 precision highp float;
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -553,7 +553,7 @@ void main() {
   float cy = (float(q.y) + 0.5 + oy) * 2.0;
   float pk = 0.0;
   for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) pk = max(pk, H(q + ivec2(dx, dy)));
-  // Colour at full resolution.
+  // Color at full resolution.
   ivec2 fp = ivec2(int(cx), int(cy));
   float peak = 0.0;
   for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) peak = max(peak, mx(rgb(fp + ivec2(dx, dy))));
@@ -578,7 +578,7 @@ void main() {
       if (mm < 250.0 && mm >= halfLevel) { hc += col; hn += 1.0; }
     }
   }
-  vec3 colour = hn > 0.0 ? hc / hn : (sw > 0.0 ? sc / sw : rgb(fp));
+  vec3 color = hn > 0.0 ? hc / hn : (sw > 0.0 ? sc / sw : rgb(fp));
   uint idx = atomicAdd(count, 1u);
   if (int(idx) >= uMax) return;
   int o = int(idx) * 7;
@@ -586,9 +586,9 @@ void main() {
   data[o + 1] = cy;
   data[o + 2] = pk;
   data[o + 3] = v;
-  data[o + 4] = colour.r;
-  data[o + 5] = colour.g;
-  data[o + 6] = colour.b;
+  data[o + 4] = color.r;
+  data[o + 5] = color.g;
+  data[o + 6] = color.b;
 }"""
 
         /** Candidates as raw spots, strongest first, the weak ones dropped (as [ColorSpotFinder.find]). */

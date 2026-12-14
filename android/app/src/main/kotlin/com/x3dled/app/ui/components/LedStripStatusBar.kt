@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 
-/** Colours of the tree map's LED statuses, shared by the strip, the 3D view and their legends. */
+/** Colors of the tree map's LED statuses, shared by the strip, the 3D view and their legends. */
 object LedStatusColors {
     val Measured = Color(0xFF22C55E)
     val Estimated = Color(0xFFE879F9)
@@ -34,7 +34,7 @@ object LedStatusColors {
 /**
  * Linear visualization of the whole LED strip (`0 .. ledCount - 1`, one slice per LED): how
  * much of it is found, and whether the missing LEDs are together or spread out. Slices are
- * coloured by status, or by [colorOf] (LED index to colour) when given.
+ * colored by status, or by [colorOf] (LED index to color) when given.
  */
 @Composable
 fun LedStripStatusBar(

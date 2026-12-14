@@ -1,7 +1,7 @@
 [project]
 name = "x-3d-led-sim"
 version = "0.1.0"
-description = "Colour-scan reference pipeline, synthetic takes, take reader and mock WLED server for x-3d-led"
+description = "Color-scan reference pipeline, synthetic takes, take reader and mock WLED server for x-3d-led"
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.10",

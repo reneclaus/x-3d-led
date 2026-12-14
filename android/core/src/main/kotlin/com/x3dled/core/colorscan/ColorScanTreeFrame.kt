@@ -9,7 +9,7 @@ import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
- * Puts a colour-scan reconstruction (arbitrary SfM frame and scale) into the app's tree frame:
+ * Puts a color-scan reconstruction (arbitrary SfM frame and scale) into the app's tree frame:
  * metres, z up, then gap filling along the strand and [TreeNormalizer].
  *
  * - **Up**: preferably gravity (game rotation vector) at each keyframe, turned into world

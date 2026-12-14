@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
- * Live colour scan for one take (ALGORITHM_SCAN.md): LED steps from [ScanLedDriver] and GPU
+ * Live color scan for one take (ALGORITHM_SCAN.md): LED steps from [ScanLedDriver] and GPU
  * blobs from [ScanGlPipeline] go, in arrival order, to one worker thread that runs the
- * [ColorScanSession] (tracker, colour model, code decoder, keyframes). Steps are posted as they
+ * [ColorScanSession] (tracker, color model, code decoder, keyframes). Steps are posted as they
  * are sent and a frame only reaches the worker ~2 frames after exposure, so every step a frame
  * can show is already known.
  *
@@ -222,8 +222,8 @@ class LiveColorScan(
                 try {
                     if (failed == null) task()
                 } catch (t: Throwable) {
-                    Log.e(TAG, "colour scan", t)
-                    failed = "Colour scan: ${t.message}"
+                    Log.e(TAG, "color scan", t)
+                    failed = "Color scan: ${t.message}"
                     snapshot = snapshot.copy(error = failed)
                 } finally {
                     backlog.decrementAndGet()

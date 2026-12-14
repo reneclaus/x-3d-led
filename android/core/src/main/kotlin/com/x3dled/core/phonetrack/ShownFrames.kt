@@ -103,8 +103,8 @@ class ListShownFrames(initialCapacity: Int = 1024) : ShownFrames {
 
 /**
  * What the tree showed while a frame was exposed, per LED: the brightest channel over the
- * exposure (with rolling shutter and timing slack), and the colour at mid-exposure, which is
- * [ambiguous] when the LED changed colour or brightness during the exposure.
+ * exposure (with rolling shutter and timing slack), and the color at mid-exposure, which is
+ * [ambiguous] when the LED changed color or brightness during the exposure.
  */
 class LitInfo(val level: IntArray, val rgb: ByteArray, val ambiguous: BooleanArray) {
     fun lit(led: Int, minLevel: Int) = level[led] >= minLevel
@@ -130,9 +130,9 @@ class LitInfo(val level: IntArray, val rgb: ByteArray, val ambiguous: BooleanArr
                 val mr = mid[3 * i].toInt() and 0xFF
                 val mg = mid[3 * i + 1].toInt() and 0xFF
                 val mb = mid[3 * i + 2].toInt() and 0xFF
-                // Ambiguous: the colour shown at mid-exposure is not what the window's brightest
+                // Ambiguous: the color shown at mid-exposure is not what the window's brightest
                 // channels say (it changed during the exposure).
-                amb[i] = maxOf(mr, mg, mb) * 1.4 + 4 < level[i] || ColourGate.chromaDist(mr, mg, mb, r, g, b) > 0.06
+                amb[i] = maxOf(mr, mg, mb) * 1.4 + 4 < level[i] || ColorGate.chromaDist(mr, mg, mb, r, g, b) > 0.06
             }
             return LitInfo(level, mid, amb)
         }

@@ -3,7 +3,7 @@ package com.x3dled.core.colorscan
 import kotlinx.serialization.Serializable
 
 /**
- * Camera and LED parameters of a colour scan (DECISIONS.md S1, S2): 1080p60 with manual
+ * Camera and LED parameters of a color scan (DECISIONS.md S1, S2): 1080p60 with manual
  * 1 ms exposure at ISO 400 and continuous autofocus; every LED on the RGB code at 30 Hz until
  * the live map has localised it.
  * Recorded in each take's meta.json.

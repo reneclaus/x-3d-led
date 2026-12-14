@@ -77,7 +77,7 @@ class BeamGamesTest {
         tp(0.0, null)
         val c = TargetPracticeAnimation.target()!!
         assertTrue("several LEDs show the target", near(c, 0.06).size >= 1)
-        // Looking well away: it glows (in the palette's colour) but never charges.
+        // Looking well away: it glows (in the palette's color) but never charges.
         val away = poseAt(doubleArrayOf(c[0] + 1.5, c[1], c[2]))
         var b = tp(1.0, away)
         assertTrue("the target glows", near(c, 0.05).any { b.sum(it) > 150 })
@@ -118,7 +118,7 @@ class BeamGamesTest {
     fun theBeamWarmsAsItPointsCloser() {
         hs(0.0, null)
         val c = HideAndSeekAnimation.target()
-        fun beamColour(at: DoubleArray): Pair<Double, Double> {
+        fun beamColor(at: DoubleArray): Pair<Double, Double> {
             val b = hs(0.5, poseAt(at))
             // The LEDs on the beam's axis near the tree: red share against blue.
             val a = poseAt(at).toAim()
@@ -128,8 +128,8 @@ class BeamGamesTest {
             }
             return inBeam.map { b.getRed(it).toDouble() }.average() to inBeam.map { b.getBlue(it).toDouble() }.average()
         }
-        val (hotR, hotB) = beamColour(c)
-        val (coldR, coldB) = beamColour(doubleArrayOf(-c[0], c[1], if (c[2] > 0.9) 0.3 else 1.5))
+        val (hotR, hotB) = beamColor(c)
+        val (coldR, coldB) = beamColor(doubleArrayOf(-c[0], c[1], if (c[2] > 0.9) 0.3 else 1.5))
         assertTrue("on target: red $hotR blue $hotB", hotR > 200 && hotB < 60)
         assertTrue("away: red $coldR blue $coldB", coldB > coldR)
     }

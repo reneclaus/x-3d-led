@@ -142,7 +142,7 @@ class ColorScanTest {
 
     @Test
     fun decoderSkipsSteadyLights() {
-        // A sun glint holds one colour; LED 9's code is red throughout, so without the steady
+        // A sun glint holds one color; LED 9's code is red throughout, so without the steady
         // filter the glint would be taken for LED 9 (HISTORY.md 6.31).
         val leds = 300
         val rnd = Random(3)
@@ -192,7 +192,7 @@ class ColorScanTest {
         val t0 = 1_000_000_000L
         val sym = ArrayList<ByteArray>()
         var nextStep = 0L
-        // track id -> (LED or -1 for random colours, first and last frame)
+        // track id -> (LED or -1 for random colors, first and last frame)
         val tracks = mapOf(1 to Triple(50, 100, 120), 2 to Triple(60, 100, 120), 3 to Triple(-1, 100, 120), 4 to Triple(80, 100, 108))
         for (f in 0 until 200) {
             val ft = t0 + (f * 1e9 / 59.94).toLong()
@@ -452,7 +452,7 @@ class ColorScanTest {
     }
 
     @Test
-    fun blobLayoutUsesHaloColourAndFallsBackWhenSaturated() {
+    fun blobLayoutUsesHaloColorAndFallsBackWhenSaturated() {
         val fields = TakeIo.BLOB_FIELDS
         val layout = ColorScanSession.BlobLayout(fields)
         assertTrue(layout.hasHalo)
