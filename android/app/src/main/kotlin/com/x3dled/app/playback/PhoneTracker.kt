@@ -20,23 +20,22 @@ import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
 import com.x3dled.app.scan.ScanCamera
-import com.x3dled.core.anim.Flashlight2Animation
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.CsMath
 import com.x3dled.core.flashlight.CpuPoseScorer
-import com.x3dled.core.flashlight.GlowBoost
 import com.x3dled.core.flashlight.HybridPoseScorer
 import com.x3dled.core.flashlight.PoseScorer
 import com.x3dled.core.flashlight.SentFrames
-import com.x3dled.core.flashlight2.BeamFilter
-import com.x3dled.core.flashlight2.Flashlight2Engine
-import com.x3dled.core.flashlight2.Flashlight2Recording
-import com.x3dled.core.flashlight2.LocalSearch
-import com.x3dled.core.flashlight2.RawSpots
-import com.x3dled.core.flashlight2.SentShownFrames
-import com.x3dled.core.flashlight2.SpotFrame
-import com.x3dled.core.flashlight2.ThreadSearchRunner
+import com.x3dled.core.phonetrack.PhoneTracking
+import com.x3dled.core.phonetrack.PoseFilter
+import com.x3dled.core.phonetrack.TrackingEngine
+import com.x3dled.core.phonetrack.TrackingRecording
+import com.x3dled.core.phonetrack.LocalSearch
+import com.x3dled.core.phonetrack.RawSpots
+import com.x3dled.core.phonetrack.SentShownFrames
+import com.x3dled.core.phonetrack.SpotFrame
+import com.x3dled.core.phonetrack.ThreadSearchRunner
 import com.x3dled.core.model.LedCloud
 import java.io.File
 import java.text.SimpleDateFormat
@@ -47,8 +46,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Flashlight2's phone side: tracks the phone every camera frame from the LEDs it already knows
- * (see [Flashlight2Engine]) instead of searching every frame as [FlashlightTracker] does.
+ * Follows the phone for any animation that uses its pose (Flashlight 2, Depth Slice, the projected
+ * GIF; see `LedAnimation.usesPhonePose`): tracks the phone every camera frame from the LEDs it
+ * already knows (see [TrackingEngine]) instead of searching every frame as [FlashlightTracker]
+ * does, and publishes the pose in [PhoneTracking] for the animation to read as it renders.
  *
  * - The camera streams at 60 fps (a 4:3 size near 1440x1080 when the phone offers one at that
  *   rate) with manual exposure into [SpotGlPipeline], which finds the spots on the GPU.
@@ -58,11 +59,12 @@ import kotlin.math.hypot
  * - The tracking thread runs the engine: carried identities, colour and rolling-shutter aware
  *   pairing, a full-pose refinement per frame. When it is lost, the original's search runs on its
  *   own thread ([ThreadSearchRunner]; GPU scorer with the GPU switch) and tracking resumes from
- *   its result.
- * - The beam follows the rotation sensor at sensor rate ([BeamFilter]): fixes correct position and
- *   heading, eased in, and the aim is led by the tree's measured latency.
+ *   its result. Whatever the animation shows works, as long as enough LEDs are lit: each
+ *   animation keeps them lit its own way (`TrackingVisibility`).
+ * - The pose follows the rotation sensor at sensor rate ([PoseFilter]): fixes correct position
+ *   and heading, eased in, and the pose is led by the tree's measured latency.
  */
-class Flashlight2Tracker(private val context: Context) : AimSource {
+class PhoneTracker(private val context: Context) : AimSource {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private var sensorThread: HandlerThread? = null
     private var trackThread: HandlerThread? = null
@@ -83,9 +85,9 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
     private val gyro = DoubleArray(3)
     @Volatile private var haveRotation = false
 
-    private val beamLock = Any()
-    private var beam: BeamFilter? = null
-    @Volatile private var leadSec = Flashlight2Engine.LEAD_EXTRA_SEC + 0.035
+    private val filterLock = Any()
+    private var filter: PoseFilter? = null
+    @Volatile private var leadSec = TrackingEngine.LEAD_EXTRA_SEC + 0.035
 
     @Volatile private var wantRecording = false
     @Volatile private var useGpu = false
@@ -108,15 +110,14 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
     private var metaNext = 0
 
     // Tracking-thread state.
-    private var engine: Flashlight2Engine? = null
+    private var engine: TrackingEngine? = null
     private var runner: ThreadSearchRunner? = null
     private var gpu: PoseScorer? = null
     private var gpuTried = false
     private var cpu: PoseScorer? = null
     private var hint: Any? = null
     private var searchHint: Any? = null
-    private var writer: Flashlight2Recording.Writer? = null
-    private val boost = GlowBoost()
+    private var writer: TrackingRecording.Writer? = null
     private var expUs = START_EXPOSURE_US
     private var iso = ISO
     private var lastExpChangeMs = 0L
@@ -151,9 +152,9 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
                 }
                 haveRotation = true
                 val w = synchronized(gyro) { gyro.copyOf() }
-                val b = beam ?: return
-                // No beam until the camera has found the tree: a guessed one points anywhere.
-                Flashlight2Animation.aim = synchronized(beamLock) { b.aim(rot, w, leadSec, System.nanoTime()) }
+                val b = filter ?: return
+                // No pose until the camera has found the tree: a guessed one is anywhere.
+                synchronized(filterLock) { b.pose(rot, w, leadSec, System.nanoTime()) }?.let { PhoneTracking.publish(it) }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -193,14 +194,11 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
                 ?: return
         running = true
         this.cloud = cloud
-        Flashlight2Animation.aim = null
-        Flashlight2Animation.searching = true
-        boost.reset()
-        Flashlight2Animation.findBoost = boost
+        PhoneTracking.begin()
         java.util.Arrays.fill(historyNs, 0L)
         java.util.Arrays.fill(gyro, 0.0)
-        synchronized(beamLock) { beam = BeamFilter() }
-        val st = HandlerThread("Flashlight2Sensors", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+        synchronized(filterLock) { filter = PoseFilter() }
+        val st = HandlerThread("PhoneTrackSensors", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
         sensorThread = st
         val sh = Handler(st.looper)
         sm.registerListener(sensorListener, sensor, SENSOR_PERIOD_US, sh)
@@ -211,7 +209,7 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
             publish(AimStatus(cameraOn = false, located = false, message = "Allow camera access so the phone can find the tree."))
             return
         }
-        val tt = HandlerThread("Flashlight2Track", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+        val tt = HandlerThread("PhoneTrack", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         trackThread = tt
         val th = Handler(tt.looper)
         trackHandler = th
@@ -307,7 +305,7 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
         r.onSearchThread { searchHint = createHint() }
         r.afterSearch = { ns -> reportWork(searchHint, ns) }
         runner = r
-        engine = Flashlight2Engine(cloud, sensorOrientation, r)
+        engine = TrackingEngine(cloud, sensorOrientation, r)
         statStartNs = System.nanoTime()
         if (wantRecording) openWriter()
     }
@@ -352,20 +350,20 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
         val eye = out.eye
         val corr = out.corr
         if (eye != null && corr != null) {
-            val b = beam
+            val b = filter
             val fixNs = if (out.track?.accepted == true) f.timeNs else out.adopted?.frame?.timeNs ?: f.timeNs
             val vel = if (out.track?.accepted == true) eng.tracker.velocity else null
-            if (b != null) synchronized(beamLock) { b.onFix(eye, corr, fixNs, vel) }
+            if (b != null) synchronized(filterLock) { b.onFix(eye, corr, fixNs, vel) }
             lastFixNs = System.nanoTime()
+            PhoneTracking.onFix(lastFixNs)
             lastEye = eye
             fixesSinceLog++
         }
         val now = System.nanoTime()
         val lost = now - lastFixNs > 1_000_000_000L
-        boost.update(now, out.fixed)
         adjustExposure(raw, lost)
         writer?.let { w ->
-            w.addFrame(Flashlight2Recording.Frame(f.timeNs, expNs, skewNs, rot, streamW, streamH, k, raw))
+            w.addFrame(TrackingRecording.Frame(f.timeNs, expNs, skewNs, rot, streamW, streamH, k, raw))
             val tr = out.track
             w.addOutcome(
                 "%d,%s,%d,%d,%.2f,%d,%.2f,%.1f,%s,%s".format(
@@ -408,7 +406,7 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
                     message =
                     when {
                         located -> "Found you: %.1f m from the tree.".format(hypot(e!![0], e[1]))
-                        boost.level > 0.05 -> "Brightening the tree to find it (%d%%)...".format((boost.level * 100).toInt())
+                        PhoneTracking.findLevel > 0.05 -> "Brightening the tree to find it (%d%%)...".format((PhoneTracking.findLevel * 100).toInt())
                         e != null -> "Tree out of view: holding the last position."
                         else -> SEARCHING
                     },
@@ -478,8 +476,8 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
         val c = cloud ?: return
         if (writer != null) return
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val dir = File(File(context.filesDir, "flashlight"), "rec2_$stamp")
-        val wr = Flashlight2Recording.Writer(dir, c)
+        val dir = File(File(context.filesDir, "flashlight"), "track_$stamp")
+        val wr = TrackingRecording.Writer(dir, c)
         writer = wr
         SentFrames.listener = { t, rgb -> wr.addSent(t, rgb) }
         Log.i(TAG, "recording to $dir")
@@ -518,7 +516,8 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
             val eng = engine ?: return@post
             val now = System.nanoTime()
             val corr = eng.pin(e, yawRad, rotationAt(now), now)
-            beam?.let { b -> synchronized(beamLock) { b.onFix(e, corr, now, null) } }
+            filter?.let { b -> synchronized(filterLock) { b.onFix(e, corr, now, null) } }
+            PhoneTracking.onFix(now)
         }
     }
 
@@ -556,15 +555,13 @@ class Flashlight2Tracker(private val context: Context) : AimSource {
         trackHandler = null
         latest.set(null)
         haveRotation = false
-        synchronized(beamLock) { beam = null }
-        Flashlight2Animation.aim = null
-        Flashlight2Animation.searching = false
-        Flashlight2Animation.findBoost = null
+        synchronized(filterLock) { filter = null }
+        PhoneTracking.end()
         publish(null)
     }
 
     private companion object {
-        const val TAG = "Flashlight2Tracker"
+        const val TAG = "PhoneTracker"
         const val SENSOR_PERIOD_US = 10_000
         const val ROT_DELAY_NS = 0L
         const val HINT_TARGET_NS = 12_000_000L

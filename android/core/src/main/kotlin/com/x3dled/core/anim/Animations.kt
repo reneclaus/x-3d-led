@@ -33,6 +33,13 @@ interface LedAnimation {
     val defaults: AnimationParams
         get() = AnimationParams()
 
+    /**
+     * Follows the phone ([com.x3dled.core.phonetrack.PhoneTracking]): the app runs the phone
+     * tracker (camera and rotation sensor) while this animation plays on the tree.
+     */
+    val usesPhonePose: Boolean
+        get() = false
+
     /** Drops any simulation state (stateful animations); called when the animation is started. */
     fun reset() {}
 
@@ -50,6 +57,17 @@ interface LedAnimation {
         outBuffer: RgbBuffer,
         viewer: DoubleArray
     ) = render(cloud, timeSec, params, outBuffer)
+}
+
+/**
+ * An animation played by touching the tree on the Play page: [onPress] is called with true when
+ * a finger goes down on the 3D view and false when it lifts (or the touch becomes a swipe).
+ */
+interface TouchAnimation {
+    /** What the Play page tells the user about touching. */
+    val touchHint: String
+
+    fun onPress(down: Boolean)
 }
 
 internal fun writeScaledRgb(

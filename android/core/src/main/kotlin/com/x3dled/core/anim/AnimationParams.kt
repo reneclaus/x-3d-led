@@ -24,7 +24,11 @@ data class AnimationParams(
     val flashlightAmbient: Float = 0.12f,
     val flashlightWarmth: Float = 0.35f,
     val snowWindIntervalSec: Float = 30f,
-    val snowGustStrength: Float = 0.6f
+    val snowGustStrength: Float = 0.6f,
+    /** Depth Slice: the slice's thickness (m), how fast a press pushes it (m/s) and the glow on the rest. */
+    val sliceThickness: Float = 0.12f,
+    val sliceSpeed: Float = 0.35f,
+    val sliceGlow: Float = 0.08f
 ) {
     /** Reads the value addressed by [key] (see [ParamSpec.key]); toggles read as 0 or 1. */
     fun get(key: String): Float =
@@ -43,6 +47,9 @@ data class AnimationParams(
             "flashlightWarmth" -> flashlightWarmth
             "snowWindIntervalSec" -> snowWindIntervalSec
             "snowGustStrength" -> snowGustStrength
+            "sliceThickness" -> sliceThickness
+            "sliceSpeed" -> sliceSpeed
+            "sliceGlow" -> sliceGlow
             else -> 0f
         }
 
@@ -64,6 +71,9 @@ data class AnimationParams(
             "flashlightWarmth" -> copy(flashlightWarmth = v)
             "snowWindIntervalSec" -> copy(snowWindIntervalSec = v)
             "snowGustStrength" -> copy(snowGustStrength = v)
+            "sliceThickness" -> copy(sliceThickness = v)
+            "sliceSpeed" -> copy(sliceSpeed = v)
+            "sliceGlow" -> copy(sliceGlow = v)
             else -> this
         }
     }

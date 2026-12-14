@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.model.LedCloud
@@ -18,13 +18,13 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * A Flashlight2 session on disk, for replays (`runFlashlight2Replay`): each camera frame's spots
+ * A phone-tracking session on disk, for replays (`runTrackReplay`): each camera frame's spots
  * as the GPU found them (buffer pixels, before undistortion) with the frame's timing, rotation and
  * intrinsics (`spots.bin.gz`), every frame sent to the tree (`sent.bin.gz`, as
  * [com.x3dled.core.flashlight.FlashlightRecording]), the tree (`tree.json`) and what the phone made
  * of each frame (`outcomes.csv`). Spots are small, so every frame is kept.
  */
-object Flashlight2Recording {
+object TrackingRecording {
     class Frame(
         val timeNs: Long,
         val exposureNs: Long,
@@ -40,8 +40,8 @@ object Flashlight2Recording {
 
     const val OUTCOME_HEADER = "time_ns,mode,inliers,carried,rms_px,spots,track_ms,latency_ms,colour_gate,reason"
 
-    class Writer(val dir: File, cloud: LedCloud, note: String = "flashlight2") {
-        private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "Flashlight2Rec").apply { isDaemon = true } }
+    class Writer(val dir: File, cloud: LedCloud, note: String = "phonetrack") {
+        private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "PhoneTrackRec").apply { isDaemon = true } }
         private val pending = AtomicInteger(0)
         private val frames: DataOutputStream
         private val sent: DataOutputStream

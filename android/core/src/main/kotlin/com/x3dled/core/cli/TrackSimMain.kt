@@ -1,16 +1,17 @@
 package com.x3dled.core.cli
 
-import com.x3dled.core.flashlight2.FlashSim
+import com.x3dled.core.phonetrack.FlashSim
 import com.x3dled.core.model.LedCloud
 import java.io.File
 
 /**
- * Runs the flashlight simulator ([FlashSim]) on a tree map, Flashlight2 and (with --both) the
- * original side by side in the same scenarios.
+ * Runs the tracking simulator ([FlashSim]) on a tree map: the phone tracker under the flashlight
+ * (and, with --both, the original Flashlight side by side) or under other animations' content
+ * (--content).
  *
- * `./gradlew :core:runFlashlight2Sim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms]"`
+ * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif]"`
  */
-object Flashlight2SimMain {
+object TrackSimMain {
     @JvmStatic
     fun main(args: Array<String>) {
         var tree: File? = null
@@ -36,6 +37,7 @@ object Flashlight2SimMain {
                 "--ambient" -> cfg = cfg.copy(ambient = args[++i].toFloat())
                 "--no-rolling" -> cfg = cfg.copy(rollingGeometry = false)
                 "--skew" -> cfg = cfg.copy(rollingSkewMs = args[++i].toDouble())
+                "--content" -> cfg = cfg.copy(content = args[++i])
                 else -> tree = File(args[i])
             }
             i++

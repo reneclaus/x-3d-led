@@ -48,7 +48,10 @@ class AnimationParametersTest {
                 "flashlightAmbient" to (0f to 0.3f),
                 "flashlightWarmth" to (0f to 1f),
                 "snowWindIntervalSec" to (10f to 80f),
-                "snowGustStrength" to (0.25f to 1f)
+                "snowGustStrength" to (0.25f to 1f),
+                "sliceThickness" to (0.05f to 0.4f),
+                "sliceSpeed" to (0.15f to 0.9f),
+                "sliceGlow" to (0f to 0.3f)
             ).forEach { (key, v) -> put(key, base.with(key, v.first) to base.with(key, v.second)) }
         }
 

@@ -6,6 +6,8 @@ import com.x3dled.core.gif.GifFrames
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.PhoneTracking
+import com.x3dled.core.phonetrack.TrackingVisibility
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
@@ -13,14 +15,38 @@ import kotlin.math.min
 /**
  * A picture (a GIF) projected through the tree: every LED shows the pixel of the picture that lies
  * along the line from the viewer's eye through that LED, so from the couch the tree looks like a
- * screen. The eye is where the phone was when the user pressed Lock; [beginLock] starts the
- * sweep the tracker reads to find it, and [endLock] hands the answer back.
+ * screen. The eye follows the phone while the phone tracker has it ([PhoneTracking]; hold the
+ * phone up to the tree from where you watch) and stays at the last place it was seen when the
+ * phone is put down. Lock is still there: [beginLock] starts the sweep the lock tracker reads to
+ * find the phone and [endLock] hands the answer back, which also gives the tracker its start.
  */
 object ProjectionAnimation : LedAnimation {
     override val id: String = "gif_projection"
     override val displayName: String = "Projected GIF"
     override val description: String =
-        "Sit where you will watch from, point the phone at the tree and tap Lock: the tree plays the GIF for that view."
+        "Hold the phone up to the tree from where you will watch: the tree plays the GIF for that view."
+
+    override val usesPhonePose: Boolean = true
+
+    /**
+     * Keeps the tracker going through dark frames: when the picture lights fewer than 60 LEDs, a
+     * third of the LEDs (scattered) keep a faint neutral glow where the picture is darker, and
+     * glow a little brighter while the camera cannot find the tree. Bright frames are untouched.
+     */
+    val visibility =
+        TrackingVisibility(
+            TrackingVisibility.Policy(
+                floor = 22.0,
+                minLit = 60,
+                litLevel = 40,
+                share = 0.35,
+                findLevel = 70.0,
+                blend = TrackingVisibility.Blend.MAX,
+                firstDelaySec = 1.5,
+                lostDelaySec = 3.0,
+                lostMax = 0.4
+            )
+        )
 
     override val parameters: List<ParamSpec> =
         listOf(
@@ -38,7 +64,10 @@ object ProjectionAnimation : LedAnimation {
     /** The picture; null shows the built-in dancing Santa. */
     @Volatile var gif: GifFrames? = null
 
-    /** Where the viewer sits in the tree frame; null until a lock succeeds (a default view). */
+    /**
+     * Where the viewer sits in the tree frame: the phone while the tracker has it, else where it
+     * was last seen or locked; null for a default view.
+     */
     @Volatile var eye: DoubleArray? = null
 
     /** Seconds since [beginLock] while a lock is running, else null. */
@@ -56,12 +85,19 @@ object ProjectionAnimation : LedAnimation {
         LockState.end()
     }
 
+    override fun reset() = visibility.reset()
+
     override fun render(
         cloud: LedCloud,
         timeSec: Double,
         params: AnimationParams,
         outBuffer: RgbBuffer
-    ) = renderFor(eye, cloud, timeSec, params, outBuffer)
+    ) {
+        if (LockState.renderSweep(cloud, outBuffer)) return
+        PhoneTracking.pose?.let { eye = it.eye }
+        renderFor(eye, cloud, timeSec, params, outBuffer)
+        visibility.apply(cloud, outBuffer, params.brightness.toDouble())
+    }
 
     /** The phone's 3D view shows the picture facing its own camera, not the locked viewer. */
     override fun renderPreview(
@@ -72,7 +108,7 @@ object ProjectionAnimation : LedAnimation {
         viewer: DoubleArray
     ) = renderFor(viewer, cloud, timeSec, params, outBuffer)
 
-    private fun renderFor(
+    internal fun renderFor(
         viewer: DoubleArray?,
         cloud: LedCloud,
         timeSec: Double,

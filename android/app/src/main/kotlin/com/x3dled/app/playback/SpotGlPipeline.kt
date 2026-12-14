@@ -18,7 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import com.x3dled.core.flashlight.SpotFinder
-import com.x3dled.core.flashlight2.ColorSpotFinder
+import com.x3dled.core.phonetrack.ColorSpotFinder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -26,7 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Flashlight2's spot detector on the GPU: [ColorSpotFinder] (the CPU reference the simulator and
+ * The phone tracker's spot detector on the GPU: [ColorSpotFinder] (the CPU reference the simulator and
  * replays use) as compute shaders. Camera frames arrive in an external OES texture and, on one GL
  * thread, are (1) copied to an RGBA8 texture in sensor orientation (row 0 = image top, as the
  * scan's pipeline does), (2) reduced to a half-resolution max(R,G,B) image and its binomial blur,
@@ -592,11 +592,11 @@ void main() {
 }"""
 
         /** Candidates as raw spots, strongest first, the weak ones dropped (as [ColorSpotFinder.find]). */
-        fun toSpots(c: Candidates, config: SpotFinder.Config = SpotFinder.Config()): com.x3dled.core.flashlight2.RawSpots {
+        fun toSpots(c: Candidates, config: SpotFinder.Config = SpotFinder.Config()): com.x3dled.core.phonetrack.RawSpots {
             val n = c.n
             val d = c.data
             fun col(k: Int) = FloatArray(n) { d[it * FLOATS + k] }
-            val raw = com.x3dled.core.flashlight2.RawSpots(n, col(0), col(1), col(2), col(3), col(4), col(5), col(6))
+            val raw = com.x3dled.core.phonetrack.RawSpots(n, col(0), col(1), col(2), col(3), col(4), col(5), col(6))
             return ColorSpotFinder.select(raw, config)
         }
     }

@@ -1,25 +1,25 @@
 package com.x3dled.core.cli
 
 import com.x3dled.core.flashlight.CpuPoseScorer
-import com.x3dled.core.flashlight2.Flashlight2Engine
-import com.x3dled.core.flashlight2.Flashlight2Recording
-import com.x3dled.core.flashlight2.InlineSearchRunner
-import com.x3dled.core.flashlight2.LocalSearch
+import com.x3dled.core.phonetrack.TrackingEngine
+import com.x3dled.core.phonetrack.TrackingRecording
+import com.x3dled.core.phonetrack.InlineSearchRunner
+import com.x3dled.core.phonetrack.LocalSearch
 import java.io.File
 
 /**
- * Replays a Flashlight2 recording from the phone (`files/flashlight/rec2_*`, made with the Play
+ * Replays a phone-tracking recording from the phone (`files/flashlight/track_*`, made with the Play
  * page's Record switch) through the engine on this machine: the same spots, rotation readings
  * and sent frames, so tracking changes can be tried on real sessions. Prints a line per second
  * and a summary; the phone's own outcomes are in the recording's `outcomes.csv`.
  *
  * Usage: `<recordingDir> [--orientation 90] [--search-delay ms] [--verbose]`
  */
-object Flashlight2ReplayMain {
+object TrackReplayMain {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            System.err.println("usage: Flashlight2ReplayMain <recordingDir> [--orientation 90] [--search-delay ms] [--verbose]")
+            System.err.println("usage: TrackReplayMain <recordingDir> [--orientation 90] [--search-delay ms] [--verbose]")
             return
         }
         val dir = File(args[0])
@@ -36,10 +36,10 @@ object Flashlight2ReplayMain {
             }
             i++
         }
-        val cloud = Flashlight2Recording.readTree(dir)
-        val shown = Flashlight2Recording.readShown(dir)
+        val cloud = TrackingRecording.readTree(dir)
+        val shown = TrackingRecording.readShown(dir)
         val inline = InlineSearchRunner(LocalSearch(cloud, orientation) { CpuPoseScorer(1) }, (delayMs * 1e6).toLong())
-        val engine = Flashlight2Engine(cloud, orientation, inline)
+        val engine = TrackingEngine(cloud, orientation, inline)
         var frames = 0
         var fixes = 0
         var tracked = 0
@@ -47,9 +47,9 @@ object Flashlight2ReplayMain {
         var ms = 0.0
         var t0 = 0L
         var lastPrint = 0L
-        val modes = HashMap<Flashlight2Engine.Mode, Int>()
+        val modes = HashMap<TrackingEngine.Mode, Int>()
         val reasons = HashMap<String, Int>()
-        Flashlight2Recording.forEachFrame(dir) { fr ->
+        TrackingRecording.forEachFrame(dir) { fr ->
             val f = fr.toSpotFrame()
             if (t0 == 0L) t0 = f.timeNs
             val out = engine.onFrame(f, shown)

@@ -1,12 +1,12 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.model.LedCloud
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Closed-loop checks of Flashlight2 in the simulator (see `runFlashlight2Sim` for the full runs). */
-class Flashlight2SimTest {
+/** Closed-loop checks of the phone tracker in the simulator (see `runTrackSim` for the full runs). */
+class TrackSimTest {
     private val cloud = LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), javaClass.getResource("/flashlight/tree-dec10.json")!!.readText())
 
     private fun run(scenario: String, latencyMs: Double = 35.0) =
@@ -20,6 +20,21 @@ class Flashlight2SimTest {
             assertTrue("$scenario: fixes per second ${r.fixes / r.seconds}", r.fixes / r.seconds > 50)
             assertTrue("$scenario: beam miss ${r.missMedianDeg}", r.missMedianDeg < 1.5)
             assertTrue("$scenario: eye error ${r.eyeErrMedianCm}", r.eyeErrMedianCm < 1.5)
+        }
+    }
+
+    /**
+     * Other animations' content: Depth Slice (a thin slice, often out of the tree) and the
+     * projected GIF (mostly dark), each with its visibility glow. The mixed path turns away from
+     * the tree and back: a colour gate learned on the slice's colours once stopped it recovering.
+     */
+    @Test
+    fun tracksUnderOtherAnimations() {
+        for ((content, scenario) in listOf("slice" to "mixed", "slice" to "close", "gif" to "walk")) {
+            val r = FlashSim(cloud, FlashSim.Config(seconds = if (scenario == "mixed") 20.0 else 8.0, scenario = scenario, content = content)).run()
+            assertEquals("$content $scenario: wrong fixes", 0, r.wrongFixes)
+            assertTrue("$content $scenario: fixes per second ${r.fixes / r.seconds}", r.fixes / r.seconds > 50)
+            assertTrue("$content $scenario: eye error ${r.eyeErrMedianCm}", r.eyeErrMedianCm < 1.5)
         }
     }
 

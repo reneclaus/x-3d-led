@@ -18,6 +18,7 @@ object AnimationRegistry {
             FlashlightAnimation,
             Flashlight2Animation,
             ProjectionAnimation,
+            DepthSliceAnimation,
             SnowdriftAnimation
         )
 

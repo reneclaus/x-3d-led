@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.colorscan.CsMath
 import kotlin.math.pow
@@ -45,7 +45,9 @@ class ColourGate(private val config: Config = Config()) {
     /** Learns from a confirmed match: LED [s] (sent, 0..255) seen as a spot of colour [o] (0..255). */
     fun learn(sr: Int, sg: Int, sb: Int, or: Float, og: Float, ob: Float, peak: Float) {
         if (!usable(sr, sg, sb, or, og, ob, peak)) return
-        val s = doubleArrayOf(lin(sr / 255.0), lin(sg / 255.0), lin(sb / 255.0))
+        // The LEDs are driven linearly (WLED applies no gamma to streamed frames): the sent
+        // value is already linear light; only the camera's output is gamma-encoded.
+        val s = doubleArrayOf(sr / 255.0, sg / 255.0, sb / 255.0)
         val o = doubleArrayOf(lin(or / 255.0), lin(og / 255.0), lin(ob / 255.0))
         // Error of the map so far, before it learns this pair.
         map?.let { m ->
@@ -94,7 +96,7 @@ class ColourGate(private val config: Config = Config()) {
         if (!active) return true
         val m = map ?: return true
         if (!usable(sr, sg, sb, or, og, ob, peak)) return true
-        val p = CsMath.mulVec3(m, doubleArrayOf(lin(sr / 255.0), lin(sg / 255.0), lin(sb / 255.0)))
+        val p = CsMath.mulVec3(m, doubleArrayOf(sr / 255.0, sg / 255.0, sb / 255.0))
         return chromaDist(p[0], p[1], p[2], lin(or / 255.0), lin(og / 255.0), lin(ob / 255.0)) <= config.maxChroma
     }
 

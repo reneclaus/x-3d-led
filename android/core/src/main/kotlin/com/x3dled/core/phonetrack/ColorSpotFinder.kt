@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.flashlight.SpotFinder
 import kotlin.math.cos
@@ -8,7 +8,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Flashlight2's spot detector on the CPU: the reference for the GPU shader the phone runs
+ * The phone tracker's spot detector on the CPU: the reference for the GPU shader the phone runs
  * (`SpotGlPipeline`), used by replays, the simulator and tests.
  *
  * The test for a spot is [SpotFinder]'s (round, isolated dots on a 2x box-downsampled image,

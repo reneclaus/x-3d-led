@@ -169,6 +169,9 @@ class PlayViewModel(
         playbackController.startLock()
     }
 
+    /** A finger went down on (true) or lifted from (false) the tree, for animations played by touch. */
+    fun setTouch(down: Boolean) = playbackController.setTouch(down)
+
     fun setFlashlightRecording(on: Boolean) = playbackController.setFlashlightRecording(on)
 
     fun setFlashlightGpu(on: Boolean) = playbackController.setFlashlightGpu(on)

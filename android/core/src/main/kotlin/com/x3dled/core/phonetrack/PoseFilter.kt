@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.anim.FlashlightAim
 import com.x3dled.core.colorscan.CsMath
@@ -6,13 +6,17 @@ import kotlin.math.exp
 import kotlin.math.sqrt
 
 /**
- * Turns camera fixes and the rotation sensor into the beam, at the sensor's rate. The beam's
- * direction is the camera's axis: the sensor's reading (led a little by the gyro, for the time a
+ * Turns camera fixes and the rotation sensor into the phone's pose, at the sensor's rate: where
+ * the phone is and which way it faces, in the tree frame, as of when the tree will show a frame
+ * rendered now. The orientation is the sensor's reading (led a little by the gyro, for the time a
  * frame takes to reach the tree) turned by the fixes' correction (sensor world to tree). Each fix
  * sets a target for the correction and the position; both are eased in with a short time
- * constant, which hides the fixes' jitter without the beam being seen to slide. Thread-safe.
+ * constant, which hides the fixes' jitter without the pose being seen to slide. Thread-safe.
+ *
+ * Used by the phone tracker for every animation that follows the phone ([PhoneTracking]); the
+ * flashlight's beam is the pose's view direction ([aim]).
  */
-class BeamFilter(
+class PoseFilter(
     private val easeSec: Double = 0.06,
     /** A fix this far from the current position (a re-acquisition) is taken at once. */
     private val snapM: Double = 0.6,
@@ -57,19 +61,21 @@ class BeamFilter(
     }
 
     /**
-     * The beam now: [rot] the latest sensor reading, [gyro] its rate (rad/s, device frame; null
-     * for none) and [leadSec] how far ahead to aim. Null before the first fix.
+     * The pose now: [rot] the latest sensor reading, [gyro] its rate (rad/s, device frame; null
+     * for none) and [leadSec] how far ahead to look (the time a frame takes to reach the tree).
+     * Null before the first fix.
      */
     @Synchronized
-    fun aim(rot: DoubleArray, gyro: DoubleArray?, leadSec: Double, nowNs: Long): FlashlightAim? {
+    fun pose(rot: DoubleArray, gyro: DoubleArray?, leadSec: Double, nowNs: Long): PhonePose? {
         val tc = targetCorr ?: return null
         var c = corr ?: return null
         val dt = if (lastNs == Long.MIN_VALUE) 0.0 else ((nowNs - lastNs) / 1e9).coerceIn(0.0, 0.5)
         lastNs = nowNs
-        // The fix's position, carried along its velocity to when the tree shows this aim
+        // The fix's position, carried along its velocity to when the tree shows this pose
         // ([leadSec] on), and by the easing's own lag (a ramp eased over easeSec trails it by
         // that long).
-        val carry = if (fixNs == 0L) 0.0 else ((nowNs - fixNs) / 1e9).coerceIn(0.0, maxCarrySec) + leadSec.coerceAtLeast(0.0) + easeSec
+        val age = if (fixNs == 0L) 0.0 else ((nowNs - fixNs) / 1e9).coerceAtLeast(0.0)
+        val carry = if (fixNs == 0L) 0.0 else age.coerceAtMost(maxCarrySec) + leadSec.coerceAtLeast(0.0) + easeSec
         val goal = DoubleArray(3) { targetEye[it] + vel[it] * carry }
         if (dt > 0) {
             val a = 1 - exp(-dt / easeSec)
@@ -79,12 +85,14 @@ class BeamFilter(
             for (i in 0 until 3) eye[i] += (goal[i] - eye[i]) * a
         }
         val r = if (gyro != null && leadSec > 0) lead(rot, gyro, leadSec) else rot
-        // The back camera looks along the device's -z.
-        val g = doubleArrayOf(-r[2], -r[5], -r[8])
-        val d = CsMath.mulVec3(c, g)
-        val l = CsMath.norm(d).coerceAtLeast(1e-9)
-        return FlashlightAim(eye[0], eye[1], eye[2], d[0] / l, d[1] / l, d[2] / l)
+        // Still moving only while the fixes say so: the carry stops after maxCarrySec.
+        val moving = age <= maxCarrySec
+        return PhonePose(eye.copyOf(), CsMath.mul3(c, r), if (moving) vel.copyOf() else DoubleArray(3), nowNs, age)
     }
+
+    /** The flashlight's beam now (see [pose]): from the phone along the back camera's axis. */
+    fun aim(rot: DoubleArray, gyro: DoubleArray?, leadSec: Double, nowNs: Long): FlashlightAim? =
+        pose(rot, gyro, leadSec, nowNs)?.toAim()
 
     companion object {
         /** [r] turned on by the device-frame rate [w] (rad/s) for [dt] s: r * exp([w]x dt). */

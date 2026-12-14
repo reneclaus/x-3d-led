@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.flashlight.CamPose
 import com.x3dled.core.flashlight.CameraModel
@@ -29,7 +29,7 @@ interface SearchRunner {
 
 /**
  * The search itself: Flashlight's [PassiveTracker] (Hough seeds, polishing on the [PoseScorer],
- * refinement, its acceptance tests and second-agreeing-fix rule) on Flashlight2's spots. Those
+ * refinement, its acceptance tests and second-agreeing-fix rule) on the tracker's spots. Those
  * are undistorted, so it sees them through an ideal pinhole camera with the same focal length.
  * Not thread-safe: use it on one thread (the GPU scorer's). [scorer] is asked before each
  * search (it should return the same scorer until a different one is wanted).
@@ -111,7 +111,7 @@ class InlineSearchRunner(private val search: LocalSearch, private val delayNs: L
  * tracking must not wait for it). The [search] and its scorer live on that thread only; a GPU
  * scorer creates its GL context there on first use.
  */
-class ThreadSearchRunner(private val search: LocalSearch, threadName: String = "Flashlight2Search") : SearchRunner {
+class ThreadSearchRunner(private val search: LocalSearch, threadName: String = "PhoneTrackSearch") : SearchRunner {
     private val executor =
         java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, threadName).apply {

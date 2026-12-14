@@ -14,9 +14,9 @@ import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.PreviewBoost
 import com.x3dled.app.ui.components.TreeDiorama
 import com.x3dled.core.model.LedCloud
-import com.x3dled.core.anim.Flashlight2Animation
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
+import com.x3dled.core.anim.TouchAnimation
 import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.model.RgbBuffer
 import kotlinx.coroutines.CoroutineScope
@@ -82,8 +82,11 @@ class PlaybackController(
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val aimSource: AimSource = FlashlightTracker(appContext),
-    /** Flashlight2's tracker (frame-to-frame tracking; compared with [aimSource] in the app). */
-    private val aimSource2: AimSource = Flashlight2Tracker(appContext),
+    /**
+     * The phone tracker for every animation that follows the phone ([LedAnimation.usesPhonePose]:
+     * Flashlight 2, Depth Slice, the projected GIF); [aimSource] is the original Flashlight's own.
+     */
+    private val phoneTracker: AimSource = PhoneTracker(appContext),
     private val lockSource: LockSource = LockTracker(appContext),
     private val settingsStore: AnimationSettingsStore =
         AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME)),
@@ -107,7 +110,7 @@ class PlaybackController(
 
     init {
         aimSource.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
-        aimSource2.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
+        phoneTracker.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
         renderSingleFrame()
     }
 
@@ -115,13 +118,13 @@ class PlaybackController(
     fun setFlashlightRecording(on: Boolean) {
         _state.update { it.copy(flashlightRecording = on) }
         aimSource.setRecording(on)
-        aimSource2.setRecording(on)
+        phoneTracker.setRecording(on)
     }
 
     fun setFlashlightGpu(on: Boolean) {
         _state.update { it.copy(flashlightGpu = on) }
         aimSource.setUseGpu(on)
-        aimSource2.setUseGpu(on)
+        phoneTracker.setUseGpu(on)
     }
 
     fun selectAnimation(animationId: String) {
@@ -145,26 +148,42 @@ class PlaybackController(
         wledRepository.currentClient() != null &&
             wledRepository.connectionState.value is ConnectionState.Connected
 
-    /** Runs a phone tracker only while its flashlight animation is actually playing. */
+    /**
+     * Runs a phone tracker only while an animation that follows the phone is actually playing:
+     * the original Flashlight's own, or the shared one for any animation that uses the phone's
+     * pose (it keeps running, and keeps its fix, when switching between two of those).
+     */
     private fun syncAimSource() {
         val s = _state.value
         // The lock needs the camera to itself.
         val on = s.isPlaying && !s.isLocking
+        val anim = AnimationRegistry.byId(s.selectedAnimationId)
+        val wantOld = on && anim.id == FlashlightAnimation.id
+        val wantPhone = on && anim.usesPhonePose
         // Stop first: the two trackers share the camera.
-        if (!(on && s.selectedAnimationId == FlashlightAnimation.id)) aimSource.stop()
-        if (!(on && s.selectedAnimationId == Flashlight2Animation.id)) aimSource2.stop()
-        if (on && s.selectedAnimationId == FlashlightAnimation.id) aimSource.start(treeProfileStore.activeProfile.value.cloud)
-        if (on && s.selectedAnimationId == Flashlight2Animation.id) aimSource2.start(treeProfileStore.activeProfile.value.cloud)
+        if (!wantOld) aimSource.stop()
+        if (!wantPhone) phoneTracker.stop()
+        if (wantOld) aimSource.start(treeProfileStore.activeProfile.value.cloud)
+        if (wantPhone) phoneTracker.start(treeProfileStore.activeProfile.value.cloud)
+    }
+
+    /**
+     * A finger went down on (true) or lifted from (false) the Play page's 3D view: passed to the
+     * selected animation if it is played by touch ([TouchAnimation]).
+     */
+    fun setTouch(down: Boolean) {
+        (AnimationRegistry.byId(_state.value.selectedAnimationId) as? TouchAnimation)?.onPress(down)
     }
 
     /**
      * Finds where the phone is: plays the lock sweep on the tree while the camera watches it. The
      * projection then shows its picture for that viewpoint; the flashlight starts its beam from
-     * there and with the sensor's heading matched to the tree's.
+     * there and with the sensor's heading matched to the tree's; the phone tracker starts from it.
      */
     fun startLock() {
         val id = _state.value.selectedAnimationId
-        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id && id != Flashlight2Animation.id) || _state.value.isLocking) return
+        val followsPhone = AnimationRegistry.byId(id).usesPhonePose
+        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id && !followsPhone) || _state.value.isLocking) return
         if (!_state.value.isPlaying && !hasController()) {
             _state.update { it.copy(lockMessage = "Connect to the tree's WLED controller first.") }
             return
@@ -178,12 +197,12 @@ class PlaybackController(
                 if (id == ProjectionAnimation.id) ProjectionAnimation.eye = r.eye
                 val yaw = r.yawRad
                 if (id == FlashlightAnimation.id && yaw != null) aimSource.calibrate(r.eye, yaw)
-                if (id == Flashlight2Animation.id && yaw != null) pendingPin = r.eye to yaw
+                if (followsPhone && yaw != null) pendingPin = r.eye to yaw
             }
             _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
             syncAimSource()
-            // Flashlight2's tracker starts afresh after the lock: pin it once it runs.
-            pendingPin?.let { (eye, yaw) -> aimSource2.calibrate(eye, yaw) }
+            // The phone tracker starts afresh after the lock: pin it once it runs.
+            pendingPin?.let { (eye, yaw) -> phoneTracker.calibrate(eye, yaw) }
             pendingPin = null
         }
     }
@@ -254,7 +273,7 @@ class PlaybackController(
     fun stop(notifyService: Boolean = true) {
         cancelLock()
         aimSource.stop()
-        aimSource2.stop()
+        phoneTracker.stop()
         _state.update {
             it.copy(
                 isPlaying = false,

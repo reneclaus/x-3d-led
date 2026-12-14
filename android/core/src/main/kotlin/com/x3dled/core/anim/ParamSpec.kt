@@ -11,7 +11,9 @@ enum class ParamDisplay(val format: String, val scale: Float = 1f) {
     INTEGER("%.0f"),
     SECONDS("%.0f s"),
     DEGREES("%.0f°"),
-    PER_SECOND("%.1f /s")
+    PER_SECOND("%.1f /s"),
+    CENTIMETRES("%.0f cm", 100f),
+    CM_PER_SECOND("%.0f cm/s", 100f)
 }
 
 /**

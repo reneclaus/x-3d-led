@@ -1,9 +1,9 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.model.LedCloud
 
 /**
- * Flashlight2's per-frame logic, the same on the phone, in replays and in the simulator:
+ * The phone tracker's per-frame logic, the same on the phone, in replays and in the simulator:
  *
  * 1. What the tree showed while the frame was exposed ([LitInfo], with the [LatencyEstimator]'s
  *    latency).
@@ -13,9 +13,9 @@ import com.x3dled.core.model.LedCloud
  * 4. While lost, the frame is handed to the search if it is free (it runs on its own thread on
  *    the phone, so tracking never waits for it).
  *
- * [onFrame] says what happened; a fix (tracked or adopted) is what moves the beam ([BeamFilter]).
+ * [onFrame] says what happened; a fix (tracked or adopted) is what moves the beam ([PoseFilter]).
  */
-class Flashlight2Engine(
+class TrackingEngine(
     cloud: LedCloud,
     sensorOrientation: Int,
     private val search: SearchRunner,

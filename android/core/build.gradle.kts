@@ -47,24 +47,24 @@ tasks.register<JavaExec>("runFlashlightReplay") {
     maxHeapSize = "2g"
 }
 
-tasks.register<JavaExec>("runFlashlight2Sim") {
+tasks.register<JavaExec>("runTrackSim") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.Flashlight2SimMain")
+    mainClass.set("com.x3dled.core.cli.TrackSimMain")
     maxHeapSize = "2g"
 }
 
-tasks.register<JavaExec>("runFlashlight2Replay") {
+tasks.register<JavaExec>("runTrackReplay") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.Flashlight2ReplayMain")
+    mainClass.set("com.x3dled.core.cli.TrackReplayMain")
     maxHeapSize = "2g"
 }
 
-tasks.register<JavaExec>("runFlashlight2Scan") {
+tasks.register<JavaExec>("runTrackScan") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.Flashlight2ScanMain")
+    mainClass.set("com.x3dled.core.cli.TrackScanMain")
     maxHeapSize = "3g"
 }
 

@@ -1,6 +1,8 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.anim.AnimationParams
+import com.x3dled.core.anim.DepthSliceAnimation
+import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.FlashlightAim
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.colorscan.ColorScanSession
@@ -30,7 +32,7 @@ import kotlin.random.Random
  * auto-exposure, colour crosstalk and saturation, a map that is a few millimetres off, room
  * lights and flicker.
  *
- * It runs either Flashlight2 ([Flashlight2Engine] and [BeamFilter], searches handed back after
+ * It runs either Flashlight2 ([TrackingEngine] and [PoseFilter], searches handed back after
  * [Config.searchDelayMs]) or the original Flashlight ([PassiveTracker] and [FlashlightPose], one
  * frame at a time with frames dropped while it works, as on the phone) and reports how well the
  * beam followed the phone.
@@ -82,6 +84,13 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         /** Faintest spot the detector finds (peak, 0..255). */
         val detectFloor: Double = 14.0,
         val useColour: Boolean = true,
+        /**
+         * What the tree shows (the tracker only, not the original): flashlight (the beam from the
+         * tracked pose), slice (Depth Slice: pushed through the tree from the tracked view every
+         * few seconds, parked in between) or gif (the projected GIF for the tracked eye), each with
+         * its animation's visibility glow.
+         */
+        val content: String = "flashlight",
         val seed: Int = 1
     )
 
@@ -134,6 +143,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
     private val occlusionSalt = rnd.nextInt()
     private val idHist = IntArray(5)
     private val reasons = java.util.TreeMap<String, Int>()
+    private val rejectedAt = ArrayList<String>()
 
     private fun gauss(): Double {
         var u = 0.0
@@ -359,6 +369,12 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val params = AnimationParams(
             brightness = config.brightness, flashlightConeDeg = config.coneDeg, flashlightAmbient = config.ambient
         )
+        // Content other than the beam, with its animation's own visibility policy.
+        val visibility = when (config.content) {
+            "slice" -> TrackingVisibility(DepthSliceAnimation.visibility.policy)
+            "gif" -> TrackingVisibility(ProjectionAnimation.visibility.policy)
+            else -> TrackingVisibility()
+        }
         val shown = ListShownFrames()
         val buf = ByteArray(3 * cloud.ledCount)
         val rgb = RgbBuffer(cloud.ledCount)
@@ -366,8 +382,8 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
         // Flashlight2
         val inline = InlineSearchRunner(LocalSearch(cloud, config.sensorOrientation) { CpuPoseScorer(1) }, config.searchDelayMs?.let { (it * 1e6).toLong() })
-        val engine = if (!config.old) Flashlight2Engine(cloud, config.sensorOrientation, inline, useColour = config.useColour) else null
-        val beam = BeamFilter()
+        val engine = if (!config.old) TrackingEngine(cloud, config.sensorOrientation, inline, useColour = config.useColour) else null
+        val beam = PoseFilter()
         // The original
         val oldW = 1280
         val oldH = 960
@@ -410,14 +426,23 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                 nextRender += dtRender
                 val now = ns(t)
                 val rot = sensor(t)
+                val pose = if (!config.old) beam.pose(rot, gyro(t), engine?.leadSec ?: config.leadSec, now) else null
                 val aim: FlashlightAim? =
                     if (!config.old) {
-                        beam.aim(rot, gyro(t), engine?.leadSec ?: config.leadSec, now)
+                        pose?.toAim()
                     } else {
                         val p = oldPose!!
-                        if (p.calibrated) p.update(BeamFilter.lead(rot, gyro(t), config.leadSec), null, now) else null
+                        if (p.calibrated) p.update(PoseFilter.lead(rot, gyro(t), config.leadSec), null, now) else null
                     }
-                FlashlightAnimation.renderBeam(cloud, params, aim, 0.0, rgb)
+                val signal = TrackingSignal(true, 1, if (lastFixT.isInfinite()) Long.MIN_VALUE else ns(lastFixT))
+                when (config.content) {
+                    "slice" -> renderSlice(pose, t, params, rgb, visibility, signal, now)
+                    "gif" -> {
+                        ProjectionAnimation.renderFor(pose?.eye, cloud, t, params, rgb)
+                        visibility.apply(cloud, rgb, params.brightness.toDouble(), now, signal)
+                    }
+                    else -> FlashlightAnimation.renderBeam(cloud, params, aim, 0.0, rgb)
+                }
                 shown.add(now, rgb.bytes.copyOf())
                 if (shown.size > 600) shown.trimBefore(now - 2_000_000_000L)
                 if (t > 1.0) {
@@ -452,7 +477,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                     trackMs += out.ms
                     trackN++
                     if (out.adopted != null) adoptions++
-                    out.track?.let { tr -> if (!tr.accepted) reasons[tr.reason] = (reasons[tr.reason] ?: 0) + 1 }
+                    out.track?.let { tr -> if (!tr.accepted) { reasons[tr.reason] = (reasons[tr.reason] ?: 0) + 1; if (DEBUG) rejectedAt.add("%.0f s: %s".format(t, tr.reason)) } }
                     val e = out.eye
                     val c = out.corr
                     if (e != null && c != null) {
@@ -538,12 +563,13 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                 }
             }
         }
-        if (DEBUG) println("rejected: $reasons")
+        if (DEBUG) println("rejected: $reasons gate keep ${engine?.gate?.keepRate}")
+        if (DEBUG) println("rejected by second: ${rejectedAt.groupingBy { it }.eachCount()}")
         if (DEBUG) println("id errors by distance between the true and assigned LEDs' images: clutter ${idHist[0]}, <2px ${idHist[1]}, 2-5 ${idHist[2]}, 5-10 ${idHist[3]}, >10 ${idHist[4]}")
         misses.sort()
         eyeErrs.sort()
         fun pct(l: List<Double>, p: Double) = if (l.isEmpty()) Double.NaN else l[((l.size - 1) * p).toInt()]
-        val name = "${if (config.old) "Flashlight" else "Flashlight2"} ${config.scenario}"
+        val name = "${if (config.old) "Flashlight" else "Tracker"} ${config.scenario}${if (config.content != "flashlight") " " + config.content else ""}"
         if (System.getenv("F2_LAT") != null) engine?.latency?.let { println("latency curve $name: " + it.curve()) }
         return Report(
             name, config.seconds, frames, processed, fixes, firstFix, beamTicks.toDouble() / ticks.coerceAtLeast(1),
@@ -558,7 +584,42 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         }
     }
 
+    /**
+     * Depth Slice as a user plays it: every [SLICE_PERIOD_SEC] a press pushes the slice from in
+     * front of the tree to behind it; between presses it stays where it stopped.
+     */
+    private fun renderSlice(
+        pose: PhonePose?,
+        t: Double,
+        params: AnimationParams,
+        rgb: RgbBuffer,
+        visibility: TrackingVisibility,
+        signal: TrackingSignal,
+        nowNs: Long
+    ) {
+        val (nx, ny) = DepthSliceAnimation.sliceNormal(pose)
+        var lo = Double.MAX_VALUE
+        var hi = -Double.MAX_VALUE
+        for (i in mapped) {
+            val p = nx * cloud.leds[i].x + ny * cloud.leds[i].y
+            lo = minOf(lo, p)
+            hi = maxOf(hi, p)
+        }
+        val half = params.sliceThickness / 2.0
+        val front = lo - half - 0.03
+        val back = hi + half + 0.03
+        val ph = t.mod(SLICE_PERIOD_SEC)
+        // Pushed for the first part of each period; the press ends at a varying depth.
+        val pushSec = SLICE_PERIOD_SEC * (0.3 + 0.4 * ((t / SLICE_PERIOD_SEC).toInt() % 3) / 2.0)
+        val s = minOf(front + params.sliceSpeed * minOf(ph, pushSec), back)
+        val inSlice = FloatArray(rgb.ledCount)
+        val colours = IntArray(rgb.ledCount)
+        DepthSliceAnimation.draw(cloud, params, nx, ny, s, rgb, inSlice, colours)
+        visibility.apply(cloud, rgb, params.brightness.toDouble(), nowNs, signal, weight = { 1.0 - inSlice[it] }, tint = { colours[it] })
+    }
+
     private companion object {
+        const val SLICE_PERIOD_SEC = 6.0
         const val T0_NS = 1_000_000_000L
         val DEBUG = System.getenv("FS_DEBUG") != null
     }

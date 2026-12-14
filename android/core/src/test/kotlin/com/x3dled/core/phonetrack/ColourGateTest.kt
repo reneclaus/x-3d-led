@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,9 +7,9 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 class ColourGateTest {
-    /** The camera's colours: crosstalk between channels, then gamma. */
+    /** The camera's colours: the LEDs' linear light, crosstalk between channels, then gamma. */
     private fun seen(r: Int, g: Int, b: Int): FloatArray {
-        val lin = doubleArrayOf(r / 255.0, g / 255.0, b / 255.0).map { it.pow(2.2) }
+        val lin = doubleArrayOf(r / 255.0, g / 255.0, b / 255.0)
         val m = doubleArrayOf(0.8, 0.15, 0.05, 0.1, 0.8, 0.1, 0.05, 0.2, 0.75)
         return FloatArray(3) { c -> (255 * (0.6 * (m[3 * c] * lin[0] + m[3 * c + 1] * lin[1] + m[3 * c + 2] * lin[2])).pow(1 / 2.2)).toFloat() }
     }

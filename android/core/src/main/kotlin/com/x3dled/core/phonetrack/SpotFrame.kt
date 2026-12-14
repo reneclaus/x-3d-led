@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.CsMath
@@ -6,7 +6,7 @@ import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
- * One camera frame's spots for Flashlight2: where each lit dot is (buffer pixels and undistorted
+ * One camera frame's spots for the phone tracker: where each lit dot is (buffer pixels and undistorted
  * normalised camera coordinates, x right and y down in the buffer), how bright and what colour,
  * with the rotation sensor's reading for the frame.
  */

@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight2
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.colorscan.BlobTracker
 import com.x3dled.core.colorscan.CsMath
@@ -30,7 +30,7 @@ import kotlin.math.sqrt
  * A fix must explain enough of the spots on the tree, clearly more than chance, and stay close to
  * the prediction (orientation within [Config.maxRotDeg], position within a jump that grows with
  * the time since the last fix). After [Config.lostFrames] frames without one (or
- * [Config.lostSec]) the tracker is [lost]; the caller then searches ([Flashlight2Engine]) and
+ * [Config.lostSec]) the tracker is [lost]; the caller then searches ([TrackingEngine]) and
  * hands the result to [adopt].
  */
 class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val config: Config = Config()) {
@@ -229,8 +229,11 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
             return pr
         }
 
+        // The colour gate filters pairings unless it turns out to reject nearly all of them.
+        var colourOn = gate != null
+
         fun colourOk(i: Int, led: Int): Boolean {
-            if (gate == null || lit == null || lit.ambiguous[led]) return true
+            if (!colourOn || gate == null || lit == null || lit.ambiguous[led]) return true
             val o = 3 * led
             return gate.compatible(
                 lit.rgb[o].toInt() and 0xFF, lit.rgb[o + 1].toInt() and 0xFF, lit.rgb[o + 2].toInt() and 0xFF,
@@ -317,6 +320,12 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
             }
         }
         var pairs = pair(pr0, gate0, carriedFirst = true, distinct = true)
+        if (pairs.n < 6 && colourOn) {
+            // A gate that has learned the wrong colours (the camera's white balance moved, or
+            // the picture's colours changed) must not stop tracking: pair by position alone.
+            colourOn = false
+            pairs = pair(pr0, gate0, carriedFirst = true, distinct = true)
+        }
         val pairs0 = pairs.n
         val carried0 = pairs.carried
         if (pairs.n < 6) return fail("too few pairs", f)

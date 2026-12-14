@@ -9,12 +9,12 @@ import com.x3dled.core.flashlight.CpuPoseScorer
 import com.x3dled.core.flashlight.PassiveTracker
 import com.x3dled.core.flashlight.Pnp
 import com.x3dled.core.flashlight.Spots
-import com.x3dled.core.flashlight2.Flashlight2Engine
-import com.x3dled.core.flashlight2.InlineSearchRunner
-import com.x3dled.core.flashlight2.ListShownFrames
-import com.x3dled.core.flashlight2.LocalSearch
-import com.x3dled.core.flashlight2.RawSpots
-import com.x3dled.core.flashlight2.SpotFrame
+import com.x3dled.core.phonetrack.TrackingEngine
+import com.x3dled.core.phonetrack.InlineSearchRunner
+import com.x3dled.core.phonetrack.ListShownFrames
+import com.x3dled.core.phonetrack.LocalSearch
+import com.x3dled.core.phonetrack.RawSpots
+import com.x3dled.core.phonetrack.SpotFrame
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import kotlinx.serialization.json.Json
@@ -49,13 +49,13 @@ import kotlin.random.Random
  * Usage: `<takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k]
  * [--tilt deg] [--rot-delay ms] [--old] [--seed n] [--verbose]`
  */
-object Flashlight2ScanMain {
+object TrackScanMain {
     private class Capture(val exposureNs: Long, val skewNs: Long, val fx: Double, val fy: Double, val cx: Double, val cy: Double)
 
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            System.err.println("usage: Flashlight2ScanMain <takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k] [--tilt deg] [--rot-delay ms] [--old] [--seed n]")
+            System.err.println("usage: TrackScanMain <takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k] [--tilt deg] [--rot-delay ms] [--old] [--seed n]")
             return
         }
         val dir = File(args[0])
@@ -70,7 +70,7 @@ object Flashlight2ScanMain {
         var old = false
         var seed = 1
         var verbose = false
-        var trackerConfig = com.x3dled.core.flashlight2.IdentityTracker.Config()
+        var trackerConfig = com.x3dled.core.phonetrack.IdentityTracker.Config()
         var i = 1
         while (i < args.size) {
             when (val a = args[i]) {
@@ -121,7 +121,7 @@ object Flashlight2ScanMain {
         System.err.println("take ${dir.name}: ${blobFrames.size} frames ${w}x$h, ${shown.size} sent frames, ${truth.size} truth keyframes")
 
         val inline = InlineSearchRunner(LocalSearch(cloud, orientation) { CpuPoseScorer(1) }, 100_000_000L)
-        val engine = if (!old) Flashlight2Engine(cloud, orientation, inline, trackerConfig) else null
+        val engine = if (!old) TrackingEngine(cloud, orientation, inline, trackerConfig) else null
         val t0 = blobFrames.first().timestampNs
         var frames = 0
         var fixes = 0
@@ -212,7 +212,7 @@ object Flashlight2ScanMain {
         println(
             "%s %s: frames %d, fixes %d (%.0f%%), keyframes fixed %d/%d, eye err median %.1f cm p90 %.1f cm, rot err median %.2f° p90 %.2f°, wrong %d, mean inliers %.0f, latency %s, gate %s, track %.2f ms/frame, searches %d"
                 .format(
-                    if (old) "Flashlight" else "Flashlight2", dir.name, frames, fixes, 100.0 * fixes / frames.coerceAtLeast(1),
+                    if (old) "Flashlight" else "Tracker", dir.name, frames, fixes, 100.0 * fixes / frames.coerceAtLeast(1),
                     truthFixed, truthSeen, pct(errs, 0.5), pct(errs, 0.9), pct(angErrs, 0.5), pct(angErrs, 0.9), wrong,
                     inlierSum.toDouble() / fixes.coerceAtLeast(1),
                     engine?.let { "%.0f ms".format(it.latency.latencyNs / 1e6) } ?: "-",

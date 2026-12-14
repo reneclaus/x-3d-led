@@ -95,7 +95,7 @@ import androidx.compose.ui.semantics.semantics
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.core.anim.AnimationParams
-import com.x3dled.core.anim.Flashlight2Animation
+import com.x3dled.core.anim.TouchAnimation
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamKind
@@ -267,19 +267,59 @@ private fun AnimationPanel(
     Box(modifier = Modifier.fillMaxSize()) {
         if (live) {
             val rgb by viewModel.liveRgb.collectAsStateWithLifecycle()
-            TreeView(cloud, rgb)
+            val touch = if (animation is TouchAnimation) Modifier.pressAndHold(animation.id, viewModel::setTouch) else Modifier
+            TreeView(cloud, rgb, touch)
         } else {
             TreeView(cloud, still)
         }
         AnimationTitle(animation) {
             if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
-            if (live && (animation.id == FlashlightAnimation.id || animation.id == Flashlight2Animation.id)) FlashlightControls(viewModel)
+            if (live && followsPhone(animation)) TrackerControls(viewModel)
+            if (live && animation is TouchAnimation) TouchHint(animation.touchHint)
         }
     }
 }
 
+/** The original Flashlight and every animation that uses the phone tracker: they need the camera. */
+private fun followsPhone(animation: LedAnimation): Boolean =
+    animation.id == FlashlightAnimation.id || animation.usesPhonePose
+
+/**
+ * Reports a finger going down on this element (true) and lifting (false). A finger that moves
+ * off as a swipe (changing pages, opening the parameters) counts as lifted. It only watches, so
+ * the swipes still work.
+ */
+private fun Modifier.pressAndHold(key: Any, onPress: (Boolean) -> Unit): Modifier =
+    pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            onPress(true)
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if ((change.position - down.position).getDistance() > 2 * viewConfiguration.touchSlop) break
+                }
+            } finally {
+                onPress(false)
+            }
+        }
+    }
+
 @Composable
-private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
+private fun TouchHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = 0.8f),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.testTag("touch_hint")
+    )
+}
+
+@Composable
+private fun TreeView(cloud: LedCloud, rgb: ByteArray?, touch: Modifier = Modifier) {
     Tree3DPreviewCanvas(
         cloud = cloud,
         colorMode = TreePreviewColorMode.LIVE_RGB,
@@ -287,7 +327,7 @@ private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
         showControls = false,
         interactive = false,
         diorama = true,
-        modifier = Modifier.fillMaxSize().testTag("tree_canvas")
+        modifier = Modifier.fillMaxSize().then(touch).testTag("tree_canvas")
     )
 }
 
@@ -436,7 +476,7 @@ private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Un
             color = Color.White.copy(alpha = 0.7f),
             textAlign = TextAlign.Center
         )
-        if (animation.id == FlashlightAnimation.id || animation.id == Flashlight2Animation.id) CameraAccessNote()
+        if (followsPhone(animation)) CameraAccessNote()
         extras()
     }
 }
@@ -448,7 +488,6 @@ private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Un
 @Composable
 private fun ProjectionControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
-    CameraAccessNote()
     Button(
         onClick = viewModel::lockView,
         enabled = !state.playback.isLocking,
@@ -468,12 +507,12 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
 }
 
 /**
- * The flashlight finds the phone by itself while it plays: the camera watches the dimly lit tree.
- * This shows what the tracker is doing; debug builds can record what it sees, to replay offline,
- * and score its search on the GPU.
+ * The phone tracker (the flashlight's, or the shared one) finds the phone by itself while the
+ * animation plays: the camera watches the lit tree. This shows what the tracker is doing; debug
+ * builds can record what it sees, to replay offline, and score its search on the GPU.
  */
 @Composable
-private fun FlashlightControls(viewModel: PlayViewModel) {
+private fun TrackerControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
     val pb = state.playback
     val status = pb.aimStatus
