@@ -9,7 +9,7 @@ import java.io.File
  * (and, with --both, the original Flashlight side by side) or under other animations' content
  * (--content).
  *
- * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif]"`
+ * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-colour] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
  */
 object TrackSimMain {
     @JvmStatic

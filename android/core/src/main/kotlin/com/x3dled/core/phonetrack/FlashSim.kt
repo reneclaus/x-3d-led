@@ -2,7 +2,9 @@ package com.x3dled.core.phonetrack
 
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.DepthSliceAnimation
+import com.x3dled.core.anim.HideAndSeekAnimation
 import com.x3dled.core.anim.ProjectionAnimation
+import com.x3dled.core.anim.TargetPracticeAnimation
 import com.x3dled.core.anim.FlashlightAim
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.colorscan.ColorScanSession
@@ -17,6 +19,7 @@ import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
@@ -366,9 +369,17 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
     fun run(): Report {
         val t0Ns = T0_NS
+        // The games play with their own beam widths.
+        val cone = when (config.content) {
+            "target" -> TargetPracticeAnimation.defaults.flashlightConeDeg
+            "seek" -> HideAndSeekAnimation.defaults.flashlightConeDeg
+            else -> config.coneDeg
+        }
         val params = AnimationParams(
-            brightness = config.brightness, flashlightConeDeg = config.coneDeg, flashlightAmbient = config.ambient
+            brightness = config.brightness, flashlightConeDeg = cone, flashlightAmbient = config.ambient
         )
+        TargetPracticeAnimation.reset()
+        HideAndSeekAnimation.reset()
         // Content other than the beam, with its animation's own visibility policy.
         val visibility = when (config.content) {
             "slice" -> TrackingVisibility(DepthSliceAnimation.visibility.policy)
@@ -440,6 +451,12 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                     "gif" -> {
                         ProjectionAnimation.renderFor(pose?.eye, cloud, t, params, rgb)
                         visibility.apply(cloud, rgb, params.brightness.toDouble(), now, signal)
+                    }
+                    "target" -> TargetPracticeAnimation.renderFor(cloud, t, params, rgb, pose, true, visibility.level(now, signal))
+                    "seek" -> {
+                        // A tap every few seconds: shockwaves, finds and hides.
+                        if (floor(t / SEEK_TAP_SEC) > floor((t - dtRender) / SEEK_TAP_SEC)) HideAndSeekAnimation.onTap()
+                        HideAndSeekAnimation.renderFor(cloud, t, params, rgb, pose, true, visibility.level(now, signal))
                     }
                     else -> FlashlightAnimation.renderBeam(cloud, params, aim, 0.0, rgb)
                 }
@@ -620,6 +637,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
     private companion object {
         const val SLICE_PERIOD_SEC = 6.0
+        const val SEEK_TAP_SEC = 4.0
         const val T0_NS = 1_000_000_000L
         val DEBUG = System.getenv("FS_DEBUG") != null
     }

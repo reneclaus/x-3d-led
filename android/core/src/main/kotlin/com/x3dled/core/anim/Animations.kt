@@ -61,13 +61,16 @@ interface LedAnimation {
 
 /**
  * An animation played by touching the tree on the Play page: [onPress] is called with true when
- * a finger goes down on the 3D view and false when it lifts (or the touch becomes a swipe).
+ * a finger goes down on the 3D view and false when it lifts (or the touch becomes a swipe), and
+ * [onTap] after a short touch that lifted without moving.
  */
 interface TouchAnimation {
     /** What the Play page tells the user about touching. */
     val touchHint: String
 
-    fun onPress(down: Boolean)
+    fun onPress(down: Boolean) {}
+
+    fun onTap() {}
 }
 
 internal fun writeScaledRgb(

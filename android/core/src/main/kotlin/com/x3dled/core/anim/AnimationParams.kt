@@ -28,7 +28,13 @@ data class AnimationParams(
     /** Depth Slice: the slice's thickness (m), how fast a press pushes it (m/s) and the glow on the rest. */
     val sliceThickness: Float = 0.12f,
     val sliceSpeed: Float = 0.35f,
-    val sliceGlow: Float = 0.08f
+    val sliceGlow: Float = 0.08f,
+    /** Target Practice and Hide and Seek: the target's radius (m). */
+    val targetSize: Float = 0.12f,
+    /** Target Practice: how long the beam must stay on a target to burst it (s). */
+    val targetAimSec: Float = 2.5f,
+    /** Hide and Seek: how far from the target (m) the beam starts to warm. */
+    val seekRange: Float = 0.4f
 ) {
     /** Reads the value addressed by [key] (see [ParamSpec.key]); toggles read as 0 or 1. */
     fun get(key: String): Float =
@@ -50,6 +56,9 @@ data class AnimationParams(
             "sliceThickness" -> sliceThickness
             "sliceSpeed" -> sliceSpeed
             "sliceGlow" -> sliceGlow
+            "targetSize" -> targetSize
+            "targetAimSec" -> targetAimSec
+            "seekRange" -> seekRange
             else -> 0f
         }
 
@@ -74,6 +83,9 @@ data class AnimationParams(
             "sliceThickness" -> copy(sliceThickness = v)
             "sliceSpeed" -> copy(sliceSpeed = v)
             "sliceGlow" -> copy(sliceGlow = v)
+            "targetSize" -> copy(targetSize = v)
+            "targetAimSec" -> copy(targetAimSec = v)
+            "seekRange" -> copy(seekRange = v)
             else -> this
         }
     }

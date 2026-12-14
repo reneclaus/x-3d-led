@@ -10,6 +10,7 @@ enum class ParamDisplay(val format: String, val scale: Float = 1f) {
     PLAIN("%.2f"),
     INTEGER("%.0f"),
     SECONDS("%.0f s"),
+    TENTHS_OF_SECONDS("%.1f s"),
     DEGREES("%.0f°"),
     PER_SECOND("%.1f /s"),
     CENTIMETRES("%.0f cm", 100f),

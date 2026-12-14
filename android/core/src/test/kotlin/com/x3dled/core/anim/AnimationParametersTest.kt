@@ -51,7 +51,10 @@ class AnimationParametersTest {
                 "snowGustStrength" to (0.25f to 1f),
                 "sliceThickness" to (0.05f to 0.4f),
                 "sliceSpeed" to (0.15f to 0.9f),
-                "sliceGlow" to (0f to 0.3f)
+                "sliceGlow" to (0f to 0.3f),
+                "targetSize" to (0.08f to 0.25f),
+                "targetAimSec" to (0.8f to 5f),
+                "seekRange" to (0.2f to 0.9f)
             ).forEach { (key, v) -> put(key, base.with(key, v.first) to base.with(key, v.second)) }
         }
 

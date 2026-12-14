@@ -175,6 +175,11 @@ class PlaybackController(
         (AnimationRegistry.byId(_state.value.selectedAnimationId) as? TouchAnimation)?.onPress(down)
     }
 
+    /** A short touch on the Play page's 3D view that lifted without moving: passed to the selected animation if it is played by touch. */
+    fun tap() {
+        (AnimationRegistry.byId(_state.value.selectedAnimationId) as? TouchAnimation)?.onTap()
+    }
+
     /**
      * Finds where the phone is: plays the lock sweep on the tree while the camera watches it. The
      * projection then shows its picture for that viewpoint; the flashlight starts its beam from

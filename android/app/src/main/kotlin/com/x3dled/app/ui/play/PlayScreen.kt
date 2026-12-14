@@ -267,7 +267,7 @@ private fun AnimationPanel(
     Box(modifier = Modifier.fillMaxSize()) {
         if (live) {
             val rgb by viewModel.liveRgb.collectAsStateWithLifecycle()
-            val touch = if (animation is TouchAnimation) Modifier.pressAndHold(animation.id, viewModel::setTouch) else Modifier
+            val touch = if (animation is TouchAnimation) Modifier.pressAndHold(animation.id, viewModel::setTouch, viewModel::tap) else Modifier
             TreeView(cloud, rgb, touch)
         } else {
             TreeView(cloud, still)
@@ -285,24 +285,30 @@ private fun followsPhone(animation: LedAnimation): Boolean =
     animation.id == FlashlightAnimation.id || animation.usesPhonePose
 
 /**
- * Reports a finger going down on this element (true) and lifting (false). A finger that moves
- * off as a swipe (changing pages, opening the parameters) counts as lifted. It only watches, so
- * the swipes still work.
+ * Reports a finger going down on this element (true) and lifting (false), and a tap ([onTap],
+ * after the lift) for a touch that lifted within the long-press time without moving. A finger
+ * that moves off as a swipe (changing pages, opening the parameters) counts as lifted, not as a
+ * tap. It only watches, so the swipes still work.
  */
-private fun Modifier.pressAndHold(key: Any, onPress: (Boolean) -> Unit): Modifier =
+private fun Modifier.pressAndHold(key: Any, onPress: (Boolean) -> Unit, onTap: () -> Unit): Modifier =
     pointerInput(key) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             onPress(true)
+            var tapped = false
             try {
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) break
+                    if (!change.pressed) {
+                        tapped = change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+                        break
+                    }
                     if ((change.position - down.position).getDistance() > 2 * viewConfiguration.touchSlop) break
                 }
             } finally {
                 onPress(false)
+                if (tapped) onTap()
             }
         }
     }
