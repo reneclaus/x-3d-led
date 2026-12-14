@@ -47,7 +47,7 @@ interface LedAnimation {
 
     /**
      * Renders for the phone's 3D view, seen from [viewer] (the view's camera in the tree frame,
-     * metres). Most animations look the same from anywhere; one drawn for a viewpoint (the
+     * meters). Most animations look the same from anywhere; one drawn for a viewpoint (the
      * projected GIF) is drawn for the view's camera instead of the real viewer.
      */
     fun renderPreview(

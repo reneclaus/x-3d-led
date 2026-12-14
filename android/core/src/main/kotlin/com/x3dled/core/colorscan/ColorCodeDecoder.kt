@@ -280,8 +280,8 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     /**
      * Decodes a track against a short list of LEDs that geometry allows at its place
      * (DECISIONS.md S6): the live map knows the camera pose of a keyframe the track is in,
-     * where the lit localised LEDs are and roughly where each unlocalised LED must be (within
-     * wire reach of its placed strand neighbours). With a handful of candidates instead of every
+     * where the lit localized LEDs are and roughly where each unlocalized LED must be (within
+     * wire reach of its placed strand neighbors). With a handful of candidates instead of every
      * LED, fewer steps tell them apart.
      *
      * The track's last [Config.gateMinSteps]..[Config.gateMaxSteps] steps are scored against every

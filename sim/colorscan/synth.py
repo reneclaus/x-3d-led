@@ -65,12 +65,12 @@ def synth_take(cfg: SynthConfig | None = None) -> tuple[Take, np.ndarray]:
     model = ColorModel()
     chol = np.linalg.cholesky(model.cov)
     K = np.array([[cfg.fx, 0, 960.0], [0, cfg.fx, 540.0], [0, 0, 1]])
-    centre = np.array([0.0, 0.0, 0.9])
+    center = np.array([0.0, 0.0, 0.9])
     blobs = []
     for f in range(n_frames):
         a = np.radians(cfg.arc_deg) * f / n_frames
         eye = np.array([cfg.radius_m * np.cos(a), cfg.radius_m * np.sin(a), cfg.height_m])
-        R, t = look_at(eye, centre)
+        R, t = look_at(eye, center)
         Y = P @ R.T + t
         uv = (Y[:, :2] / Y[:, 2:3]) * cfg.fx + K[:2, 2]
         vis = compute_led_visibility(eye, tree, cfg.occlusion, rng)

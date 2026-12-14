@@ -15,7 +15,7 @@ import org.ejml.dense.row.factory.LinearSolverFactory_DDRM
  * Rodrigues rotation are kept here because EJML's core has no geometry utilities.
  */
 object CsMath {
-    /** Unit vector minimising |A x| for A (rows x n), from the SVD's smallest singular value. */
+    /** Unit vector minimizing |A x| for A (rows x n), from the SVD's smallest singular value. */
     fun nullVector(a: DoubleArray, rows: Int, n: Int): DoubleArray {
         val m = DMatrixRMaj.wrap(rows, n, a.copyOf(rows * n))
         // A thin SVD needs rows >= n; pad with zero rows (they do not change the null space).

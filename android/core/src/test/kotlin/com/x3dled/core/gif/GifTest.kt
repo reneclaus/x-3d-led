@@ -51,7 +51,7 @@ class GifTest {
         assertEquals(10, gif.height)
         assertEquals(2, gif.argb.size)
         assertEquals(70, gif.delaysMs[0])
-        // 5 fully-colored pixels survive quantisation to the palette within a few levels.
+        // 5 fully-colored pixels survive quantization to the palette within a few levels.
         fun near(a: Int, b: Int) = (0..2).all { Math.abs(((a shr (8 * it)) and 0xFF) - ((b shr (8 * it)) and 0xFF)) < 12 }
         assertEquals(true, near(gif.argb[0][2], 0xFF0000))
         assertEquals(true, near(gif.argb[0][15], 0x0000FF))

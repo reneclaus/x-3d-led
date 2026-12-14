@@ -119,7 +119,7 @@ class LockDecoderTest {
         val dec = LockDecoder(cloud, CameraGeometry(cam), w, h)
         var t = 0.0
         while (t < LockSweep.TOTAL_SEC) {
-            // The hand shakes: rotate the camera about its centre by a small random amount.
+            // The hand shakes: rotate the camera about its center by a small random amount.
             val jr = maxOf(jitterDeg, 1e-9) * PI / 180
             val rotJ = CsMath.rodrigues(doubleArrayOf(rnd.nextDouble(-jr, jr), rnd.nextDouble(-jr, jr), rnd.nextDouble(-jr, jr)))
             val r = CsMath.mul3(rotJ, base.r)

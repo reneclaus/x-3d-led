@@ -4,7 +4,7 @@ import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import kotlin.math.hypot
 
-/** Extent of the located LEDs of a tree (metres, z up, trunk on x = y = 0) and its radius by height. */
+/** Extent of the located LEDs of a tree (meters, z up, trunk on x = y = 0) and its radius by height. */
 internal class TreeBounds(cloud: LedCloud) {
     val zMax: Double
     val rMax: Double
@@ -27,7 +27,7 @@ internal class TreeBounds(cloud: LedCloud) {
             val rr = hypot(led.x, led.y)
             if (rr > profile[bin]) profile[bin] = rr
         }
-        // Fill empty bins from their neighbours so the profile is continuous.
+        // Fill empty bins from their neighbors so the profile is continuous.
         for (i in 1 until BINS) if (profile[i] == 0.0) profile[i] = profile[i - 1]
         for (i in BINS - 2 downTo 0) if (profile[i] == 0.0) profile[i] = profile[i + 1]
     }

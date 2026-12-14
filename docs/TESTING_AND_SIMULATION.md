@@ -35,7 +35,7 @@ cd android && ./gradlew :core:runColorScan --args="<take> [<take> ...] --out pts
 cd android && ./gradlew :core:runColorScan --args="<takeA> --keyframes-out a.kfs"
 cd android && ./gradlew :core:runColorScan --args="<takeB> --keyframes-in a.kfs --tree-out ab.json"
 
-# Live map as on the phone: per-update cost, lag, when and where each LED was localised; the final
+# Live map as on the phone: per-update cost, lag, when and where each LED was localized; the final
 # solve is seeded from it
 cd android && ./gradlew :core:runColorScan --args="<take> --live-out live.json --tree-out cloud.json"
 
@@ -45,7 +45,7 @@ cd android && ./gradlew :core:runColorScan --args="<take> --keyframes-in tree.kf
 # Pin the decoder's display latency (diagnosis)
 cd android && ./gradlew :core:runColorScan --args="<take> --latency-ms 27"
 
-# Simulate localised LEDs going dark (every 4th kept as an anchor)
+# Simulate localized LEDs going dark (every 4th kept as an anchor)
 cd android && ./gradlew :core:runColorScan --args="<take> --simulate-off --anchor-stride 4 --live-out live.json"
 # Live map with and without geometry-gated decoding (A/B)
 cd android && ./gradlew :core:runColorScan --args="<take> --live [--no-gate] --dump diag.json"
@@ -148,7 +148,7 @@ error and beam error, over several takes and all simulator scenarios.
 - `PlayScreenshotTest`: renders every animation's page with real graphics into
   `app/build/screenshots/` for eyeballing.
 - `ScanScreenTest`: without camera permission or WLED, Start is disabled and the screen points
-  to Connect; the raw-recording switch persists; a rescan shows its banner and can be cancelled.
+  to Connect; the raw-recording switch persists; a rescan shows its banner and can be canceled.
 - `ScanResultPageTest`: a rescan's result offers Update or Save as new and its legend counts the
   changes; a first scan offers Save, and Discard asks to confirm.
 - `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored

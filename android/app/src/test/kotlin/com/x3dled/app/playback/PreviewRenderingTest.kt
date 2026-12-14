@@ -99,7 +99,7 @@ class PreviewRenderingTest {
         val cloud = store.activeProfile.value.cloud
         val eye = TreeDiorama.cameraEye(cloud)
         val zMid = cloud.leds.map { it.z }.average()
-        // Seven metres from the tree's middle, at the diorama's bearing, a little above it.
+        // Seven meters from the tree's middle, at the diorama's bearing, a little above it.
         val horiz = hypot(eye[0], eye[1])
         assertEquals(TreeDiorama.CAMERA_DISTANCE, hypot(horiz, eye[2] - zMid), 1e-9)
         assertEquals(TreeDiorama.CAMERA_DISTANCE * sin(-TreeDiorama.ELEVATION), eye[2] - zMid, 1e-9)

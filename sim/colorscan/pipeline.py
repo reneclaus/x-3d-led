@@ -68,7 +68,7 @@ def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColorModel | N
 
 def keyframes(dec: TakeDecode, per_second: float = 10.0, offset: int = 0) -> dict:
     """Per keyframe: brightest identified blob per LED (coded glow on foliage is dimmer than the
-    LED itself), undistorted to normalised coordinates."""
+    LED itself), undistorted to normalized coordinates."""
     tk = dec.take
     fps = len(tk.frame_t_ns) / max(1e-9, (tk.frame_t_ns[-1] - tk.frame_t_ns[0]) / 1e9)
     stride = max(1, int(round(fps / per_second)))

@@ -96,7 +96,7 @@ object SnowdriftAnimation : LedAnimation {
         cloudRef = null
     }
 
-    /** Height of the settled drift in metres (for tests and the UI). */
+    /** Height of the settled drift in meters (for tests and the UI). */
     @Synchronized
     fun pileHeight(): Double = pile
 

@@ -68,7 +68,7 @@ class ScanScreenTest {
     }
 
     @Test
-    fun rescanOfASavedTreeShowsItsProgressAndCanBeCancelled() {
+    fun rescanOfASavedTreeShowsItsProgressAndCanBeCanceled() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val cloud =

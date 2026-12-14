@@ -125,7 +125,7 @@ fun PlayScreen(
     val pagerState = rememberPagerState(initialPage = n * (LOOP_COPIES / 2) + selectedIndex) { n * LOOP_COPIES }
     var showParams by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    // While a dot jump swings in, the neighbouring page shows the target animation.
+    // While a dot jump swings in, the neighboring page shows the target animation.
     var jumpSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     fun indexAt(page: Int): Int = jumpSlot?.takeIf { it.first == page }?.second ?: page.mod(n)
 
@@ -151,12 +151,12 @@ fun PlayScreen(
         val current = pagerState.currentPage
         val delta = target - indexAt(current)
         if (delta == 0 || jumpSlot != null) return
-        val neighbour = current + if (delta > 0) 1 else -1
+        val neighbor = current + if (delta > 0) 1 else -1
         scope.launch {
-            jumpSlot = neighbour to target
+            jumpSlot = neighbor to target
             viewModel.selectAnimation(animations[target].id)
             try {
-                pagerState.animateScrollToPage(neighbour)
+                pagerState.animateScrollToPage(neighbor)
                 // Same picture on the target's own page, so the swap is invisible.
                 pagerState.scrollToPage(current + delta)
             } finally {
@@ -190,7 +190,7 @@ fun PlayScreen(
                             onDragEnd = { total = 0f },
                             onVerticalDrag = { _, dy ->
                                 total += dy
-                                // Open as soon as the finger has travelled far enough up.
+                                // Open as soon as the finger has traveled far enough up.
                                 if (total < -SWIPE_UP_PX) {
                                     total = 0f
                                     showParams = true

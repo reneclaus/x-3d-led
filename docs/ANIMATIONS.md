@@ -66,7 +66,7 @@ that sweeps, the GIF seen from in front.
   whitish shell out from where the beam meets the tree; if the ball was in the beam it flickers
   into view (white-violet) when the shell reaches it. Tap again to hide it somewhere new.
 - The beam games share `BeamGame`: the cone, where its axis meets the tree, target placement (an
-  LED with neighbours, away from the bottom and top, at least 45 cm from the last) and a
+  LED with neighbors, away from the bottom and top, at least 45 cm from the last) and a
   fixed-step 1/30 s clock.
 
 Each of these keeps the tree visible enough to track with its own `TrackingVisibility` policy
@@ -90,7 +90,7 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   starting in the middle). Dots under it jump straight to an animation without passing through the
   ones between. Swipe up for the selected animation's parameters.
 - **View**: the diorama (`TreeDiorama`: a small room, the tree's translucent cone, its LEDs)
-  drawn in a Compose `Canvas`. The live panel shows the running frames; the neighbours show
+  drawn in a Compose `Canvas`. The live panel shows the running frames; the neighbors show
   stills (`PlaybackController.previewStill`). The view renders at full brightness and applies
   `PreviewBoost` (each LED's brightest channel `m` lifted to `255 · (m/255)^0.45`, hue kept); lit
   LEDs get a glow and bright core drawn over the cone.

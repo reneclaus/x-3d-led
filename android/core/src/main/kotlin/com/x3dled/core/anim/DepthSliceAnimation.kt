@@ -38,7 +38,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
             "How thick the slice of light is.",
             min = 0.03f,
             max = 0.6f,
-            display = ParamDisplay.CENTIMETRES
+            display = ParamDisplay.CENTIMETERS
         )
     val SLIDE_SPEED =
         ParamSpec(

@@ -6,7 +6,7 @@ import kotlin.math.floor
  * Frame-to-frame tracking of always-lit LED blobs (reference: `sim/colorscan/tracker.py`).
  *
  * Each frame's motion is estimated as one global image shift: the median displacement of mutual
- * nearest neighbours within [rCoarse] between consecutive frames. Live tracks are predicted along
+ * nearest neighbors within [rCoarse] between consecutive frames. Live tracks are predicted along
  * the shift accumulated since they were last seen and take the closest blob within [rTight]
  * (closest pairs first, one blob per track). A track survives [maxGap] frames without a blob.
  */
@@ -153,7 +153,7 @@ class BlobTracker(
         aFrame = aFrame.copyOf(cap)
     }
 
-    /** Uniform hash grid over points for radius-limited nearest-neighbour queries. */
+    /** Uniform hash grid over points for radius-limited nearest-neighbor queries. */
     private class Grid(private val xs: FloatArray, private val ys: FloatArray, n: Int, cell: Float) {
         private val inv = 1f / cell
         private val map = HashMap<Long, IntArrayList>(n * 2)

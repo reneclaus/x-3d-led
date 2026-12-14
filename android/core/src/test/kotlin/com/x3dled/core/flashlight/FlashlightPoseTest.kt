@@ -28,7 +28,7 @@ class FlashlightPoseTest {
         val spanVert = 1.8 / (2 * cam.tanHalfX * dist)
         val offDown = (0.9 - 1.0) / (2 * cam.tanHalfX * dist) * -1.0
         val spanHoriz = 1.2 / (2 * cam.tanHalfY * dist)
-        // Sensor orientation 90: device vertical = buffer x; the tree centre is 0.1 m below the axis.
+        // Sensor orientation 90: device vertical = buffer x; the tree center is 0.1 m below the axis.
         val blob =
             TreeBlob(cx = offDown, cy = 0.0, spanX = spanVert, spanY = spanHoriz, touchesEdge = false)
         var aim = pose.update(facingPlusY, null)

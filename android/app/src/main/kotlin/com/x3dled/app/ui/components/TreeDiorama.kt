@@ -12,7 +12,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Perspective camera shared by the tree viewer and the diorama: world metres (z up) to canvas
+ * Perspective camera shared by the tree viewer and the diorama: world meters (z up) to canvas
  * pixels, plus the camera-space depth in `out[2]`.
  */
 internal class Projector(
@@ -144,7 +144,7 @@ internal class TreeDiorama(
             quadWall(p, wall, Color(0xFF202735), -room, room, 0.0, 0.55)
             quadWall(p, wall, Color(0xFF7F796D), -room, room, 0.52, 0.58)
             quadWall(p, wall, Color(0xFF7F796D), -room, room, 0.0, 0.09)
-            // Crown moulding.
+            // Crown molding.
             quadWall(p, wall, Color(0xFF7F796D), -room, room, h - 0.07, h)
         }
         // Corner seam.
@@ -521,7 +521,7 @@ internal class TreeDiorama(
         const val CAMERA_DISTANCE = 7.0
 
         /**
-         * Where the diorama's camera is in the tree's own frame (metres, LED coordinates), as
+         * Where the diorama's camera is in the tree's own frame (meters, LED coordinates), as
          * `Tree3DPreviewCanvas` places it when it is not being dragged: what a picture projected
          * for the screen should face.
          */

@@ -11,12 +11,12 @@ import kotlin.random.Random
  */
 class CamPose(val r: DoubleArray, val t: DoubleArray) {
     /** The camera's position in the tree frame: -R^T t. */
-    fun centre(): DoubleArray {
+    fun center(): DoubleArray {
         val c = CsMath.mulVec3(CsMath.transpose3(r), t)
         return doubleArrayOf(-c[0], -c[1], -c[2])
     }
 
-    /** The image of [p] in normalised camera coordinates (x/z, y/z), or null behind the camera. */
+    /** The image of [p] in normalized camera coordinates (x/z, y/z), or null behind the camera. */
     fun project(p: DoubleArray): DoubleArray? {
         val c = CsMath.mulVec3(r, p)
         val z = c[2] + t[2]
@@ -27,7 +27,7 @@ class CamPose(val r: DoubleArray, val t: DoubleArray) {
 
 /**
  * Perspective-n-point: the camera pose from known 3D points and where they appear in the image
- * (normalised camera coordinates, i.e. already divided by the focal length). DLT inside RANSAC,
+ * (normalized camera coordinates, i.e. already divided by the focal length). DLT inside RANSAC,
  * then Gauss-Newton with a Huber loss on the inliers. The same method the scan solver uses for
  * registering keyframes, kept separate so the lock can call it on its own.
  */
@@ -37,7 +37,7 @@ object Pnp {
     /**
      * @param obj tree-frame points, one `DoubleArray(3)` each.
      * @param img matching image points, `2 * obj.size` values (x, y).
-     * @param thr inlier radius in normalised units (pixels / focal length in pixels).
+     * @param thr inlier radius in normalized units (pixels / focal length in pixels).
      */
     fun solve(
         obj: Array<DoubleArray>,
@@ -105,7 +105,7 @@ object Pnp {
         }
     }
 
-    /** DLT camera from >= 6 points (object points centred and scaled for conditioning). */
+    /** DLT camera from >= 6 points (object points centered and scaled for conditioning). */
     private fun dltPose(obj: Array<DoubleArray>, img: DoubleArray, idx: IntArray): CamPose? {
         val c = DoubleArray(3)
         for (i in idx) for (k in 0 until 3) c[k] += obj[i][k] / idx.size

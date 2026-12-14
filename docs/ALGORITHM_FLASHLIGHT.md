@@ -41,7 +41,7 @@ flowchart TD
 
 ## 1. What is known and what is solved for
 
-- **Known**: the tree map (every LED's position, metres, z up; DECISIONS.md G5), which LEDs were
+- **Known**: the tree map (every LED's position, meters, z up; DECISIONS.md G5), which LEDs were
   lit and how brightly (the playback loop records every frame it sends in `SentFrames`), and the
   rotation sensor's orientation of the phone.
 - **Not known**: the phone's position, and the sensor's heading. The game rotation vector's
@@ -55,7 +55,7 @@ flowchart TD
 An LED's projection depends on all four unknowns at once, and with up to 600 LEDs lit, a spot's
 nearest projected LED is usually the wrong one unless the pose is already within a few pixels.
 So the search goes coarse to fine: seeds from a vote, a grid polish with a gate, then
-nearest-neighbour refinement.
+nearest-neighbor refinement.
 
 ## 2. Camera and exposure
 
@@ -75,7 +75,7 @@ off. `FlashlightTracker` controls the exposure (DECISIONS.md P10):
 1. A light blur (about one pixel).
 2. The Hessian at each pixel: both eigenvalues strongly negative (the weaker at least 5 brightness
    units per pixel²) and alike (weaker/stronger ≥ 0.4). Edges and bars curve one way only.
-3. Isolation: the ring 3 px out stays at least 30% of the contrast below the centre (drops bar
+3. Isolation: the ring 3 px out stays at least 30% of the contrast below the center (drops bar
    ends and bead strings).
 4. A local maximum within 2 px, at least 8% of the frame's 98th-percentile strength.
 5. At most 1,000 spots, strongest first.
@@ -150,7 +150,7 @@ with a 5 px gate; then the same around the best cell at half the steps and a 3.5
 seeds' grids are scored in one batch per round, each pose with its own seed's gate (5.9).
 
 Without the polish, refining straight from the seeds failed with every LED lit: matching from tens
-of pixels off locks onto the wrong neighbours (HISTORY 6.34).
+of pixels off locks onto the wrong neighbors (HISTORY 6.34).
 
 ### 5.6 Refine
 

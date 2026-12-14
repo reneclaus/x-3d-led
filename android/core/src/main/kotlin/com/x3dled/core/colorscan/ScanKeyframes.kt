@@ -13,7 +13,7 @@ import java.util.zip.GZIPOutputStream
  * solved jointly with the earlier views rather than merged as point clouds (DECISIONS.md S11).
  *
  * Keyframe ids are `take * TAKE_ID_STRIDE + id within the take`. Observations are undistorted
- * normalised camera coordinates, as [ColorScanSession.keyframes] gives them, so takes with
+ * normalized camera coordinates, as [ColorScanSession.keyframes] gives them, so takes with
  * different focus or intrinsics mix freely.
  */
 class ScanKeyframes(
@@ -30,7 +30,7 @@ class ScanKeyframes(
     class Keyframe(
         val id: Long,
         val leds: IntArray,
-        /** (x, y) per LED, normalised camera coordinates. */
+        /** (x, y) per LED, normalized camera coordinates. */
         val xn: DoubleArray,
         /** Measured up (unit, camera coordinates) from the game rotation vector, if any. */
         val gravityUpCam: DoubleArray?
@@ -46,7 +46,7 @@ class ScanKeyframes(
 
     /**
      * These keyframes plus one more take. When the total would exceed [maxKeyframes], the earlier
-     * takes are thinned evenly (every new keyframe is kept): neighbouring keyframes 100 ms apart
+     * takes are thinned evenly (every new keyframe is kept): neighboring keyframes 100 ms apart
      * see nearly the same thing, so this mostly costs solve time, not coverage.
      */
     fun plusTake(
@@ -155,7 +155,7 @@ class ScanKeyframes(
 class TreeSolve(
     val result: ColorScanSolve.Result,
     val alignment: ColorScanTreeFrame.Alignment?,
-    /** Tree-frame cloud (metres, z up, gaps filled) when the solve succeeded. */
+    /** Tree-frame cloud (meters, z up, gaps filled) when the solve succeeded. */
     val cloud: LedCloud?,
     /** The input keyframes with [ScanKeyframes.needViews] set from this solve. */
     val keyframes: ScanKeyframes
@@ -164,7 +164,7 @@ class TreeSolve(
         /** SfM on all of [kfs], then gravity up, LED-spacing scale and gap filling. */
         fun solve(
             kfs: ScanKeyframes,
-            neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M,
+            neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
             config: ColorScanSfm.Config = ColorScanSfm.Config(),
             seed: ColorScanSolve.Seed? = null,
             /** A seeded solve placing fewer LEDs than this is redone from scratch. */
@@ -186,7 +186,7 @@ class TreeSolve(
             val need = (0 until kfs.ledCount).filter { it !in r.points || it in r.strandAssisted }.toSet()
             if (!r.ok || r.points.size < 10) return TreeSolve(r, null, null, kfs.withNeedViews(need))
             val upCam = doubleArrayOf(if (kfs.sensorOrientation == 270) 1.0 else -1.0, 0.0, 0.0)
-            val al = ColorScanTreeFrame.align(r, upCam, neighbourSpacingM, kfs.gravity())
+            val al = ColorScanTreeFrame.align(r, upCam, neighborSpacingM, kfs.gravity())
             val cloud = ColorScanTreeFrame.toLedCloud(r, al, kfs.ledCount, "colorscan")
             return TreeSolve(r, al, cloud, kfs.withNeedViews(need))
         }

@@ -14,7 +14,7 @@ class ScanKeyframesTest {
     private val n = 200
     private val fx = 1400.0
 
-    /** A strand wound up a cone, about 9 cm between neighbours. */
+    /** A strand wound up a cone, about 9 cm between neighbors. */
     private val tree: List<DoubleArray> =
         run {
             val rnd = Random(3)

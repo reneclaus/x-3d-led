@@ -27,7 +27,7 @@ data class LedPoint(
     fun position(): Vec3 = Vec3(x, y, z)
 }
 
-/** A tree map: one point per LED in the tree frame (metres, z up, trunk at x = y = 0). */
+/** A tree map: one point per LED in the tree frame (meters, z up, trunk at x = y = 0). */
 @Serializable
 data class LedCloud(
     val schemaVersion: Int = 1,

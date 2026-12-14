@@ -23,9 +23,9 @@ import kotlin.math.sqrt
  *
  * Spots keep their LED from frame to frame ([BlobTracker] tracks, the scan's frame-to-frame
  * tracker): a spot that was LED 312 stays LED 312 while that LED projects anywhere near it, so a
- * prediction that is off by more than the LEDs' spacing cannot swap neighbours. New spots pair
+ * prediction that is off by more than the LEDs' spacing cannot swap neighbors. New spots pair
  * with the nearest projected LED only when that is clearly the nearest (and, once the
- * [ColorGate] has learnt the camera's colors, the right color).
+ * [ColorGate] has learned the camera's colors, the right color).
  *
  * A fix must explain enough of the spots on the tree, clearly more than chance, and stay close to
  * the prediction (orientation within [Config.maxRotDeg], position within a jump that grows with
@@ -92,7 +92,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     private val ids: IntArray = cloud.leds.indices.filter { cloud.leds[it].status != LedStatus.UNSEEN }.toIntArray()
     private val pos: Array<DoubleArray> = Array(cloud.leds.size) { cloud.leds[it].let { l -> doubleArrayOf(l.x, l.y, l.z) } }
     private val cone = TreeCone(ids.map { pos[it] }.toTypedArray())
-    private val centre = DoubleArray(3) { a -> ids.sumOf { pos[it][a] } / ids.size.coerceAtLeast(1) }
+    private val center = DoubleArray(3) { a -> ids.sumOf { pos[it][a] } / ids.size.coerceAtLeast(1) }
     val ledCount = cloud.ledCount
 
     private val blobs = BlobTracker(rTight = 6f, rCoarse = 60f, maxGap = 3)
@@ -119,7 +119,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     private var prevRotNs = 0L
     private val omega = DoubleArray(3)
 
-    // Each LED's recent image residual (observed minus projected, normalised units) and when.
+    // Each LED's recent image residual (observed minus projected, normalized units) and when.
     private val resX = DoubleArray(cloud.leds.size)
     private val resY = DoubleArray(cloud.leds.size)
     private val resNs = LongArray(cloud.leds.size)
@@ -133,7 +133,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     fun adopt(pose: CamPose, rot: DoubleArray, timeNs: Long) {
         val m = geometry.axes(rot)
         corr = CsMath.mul3(CsMath.transpose3(pose.r), CsMath.transpose3(m))
-        eye = pose.centre()
+        eye = pose.center()
         vel.fill(0.0)
         lastFixNs = timeNs
         failures = 0
@@ -175,8 +175,8 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
         if (trackSeen.size > 4000) prune()
         updateTurnRate(f)
         val pose0 = predict(f.rot, f.timeNs) ?: return fail("no pose", f)
-        val e0 = pose0.centre()
-        val d0 = dist(e0, centre).coerceAtLeast(0.3)
+        val e0 = pose0.center()
+        val d0 = dist(e0, center).coerceAtLeast(0.3)
         val inlierRad = config.baseRad + config.mapErrM / d0
         val dtFix = ((f.timeNs - lastFixNs) / 1e9).coerceAtLeast(0.0)
         val predRad = minOf(
@@ -190,7 +190,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
         val hx = f.width / 2.0 / f.fxPx * 1.05
         val hy = f.height / 2.0 / f.fxPx * 1.05
 
-        // Rolling shutter: each lit LED's image velocity (normalised units/s) under the predicted
+        // Rolling shutter: each lit LED's image velocity (normalized units/s) under the predicted
         // motion; a spot exposed dt from mid-frame shows its LED moved by velocity * dt.
         val skewS = if (config.rollingShutter) f.rollingSkewNs / 1e9 else 0.0
         val flowX = DoubleArray(litIds.size)
@@ -331,7 +331,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
         if (pairs.n < 6) return fail("too few pairs", f)
         var pose = refine(pose0, pairs, maxOf(inlierRad, predRad / 3))
         // Carried identities keep priority after refining too: a spot's own history is better
-        // evidence than which LED happens to project nearest when the map is a few millimetres
+        // evidence than which LED happens to project nearest when the map is a few millimeters
         // off (tried: nearest-only gave 25% fewer fixes in the simulator, no fewer gross errors).
         pairs = pair(project(pose), maxOf(inlierRad * 2, minOf(predRad, inlierRad * 3)), carriedFirst = true, distinct = false)
         if (pairs.n < 6) return fail("too few pairs", f)
@@ -373,7 +373,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
         val area = ((minOf(u1 + mu, hx) - maxOf(u0 - mu, -hx)).coerceAtLeast(0.0)) * ((minOf(v1 + mv, hy) - maxOf(v0 - mv, -hy)).coerceAtLeast(0.0))
         val chance = if (area <= 1e-9) 0.0 else inTree * minOf(1.0, pr.n * PI * inlierRad * inlierRad / area)
         val rms = if (inl > 0) sqrt(s2 / inl) * f.fxPx else Double.MAX_VALUE
-        val eyeNew = pose.centre()
+        val eyeNew = pose.center()
         val rotDeg = Math.toDegrees(Rot3.angle(pose.r, pose0.r))
         val jump = dist(eyeNew, e0)
         val horiz = hypot(eyeNew[0], eyeNew[1])
@@ -468,13 +468,13 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     /** The pose [dt] seconds from [p], turning at [omega] and moving at [vel]. */
     private fun poseAt(p: CamPose, dt: Double): CamPose {
         val r = CsMath.mul3(p.r, Rot3.exp(doubleArrayOf(-omega[0] * dt, -omega[1] * dt, -omega[2] * dt)))
-        val e = p.centre()
+        val e = p.center()
         val ed = doubleArrayOf(e[0] + vel[0] * dt, e[1] + vel[1] * dt, e[2] + vel[2] * dt)
         val t = CsMath.mulVec3(r, ed)
         return CamPose(r, doubleArrayOf(-t[0], -t[1], -t[2]))
     }
 
-    /** Each LED's image velocity (normalised units per second) at pose [p] under the current motion. */
+    /** Each LED's image velocity (normalized units per second) at pose [p] under the current motion. */
     private fun imageVelocities(p: CamPose, leds: IntArray, vx: DoubleArray, vy: DoubleArray) {
         val h = 0.005
         val a = poseAt(p, -h)
@@ -488,7 +488,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     }
 
     /**
-     * The shift (normalised units, prediction minus spot) most spot-LED pairs within [range]
+     * The shift (normalized units, prediction minus spot) most spot-LED pairs within [range]
      * agree on, to within [bin]; null without a clear one.
      */
     private fun shiftVote(f: SpotFrame, pr: Proj, range: Double, bin: Double): DoubleArray? {
@@ -515,7 +515,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
             }
         }
         if (best < 0 || bestV < config.minInliers) return null
-        // Centre of mass of the best 3x3.
+        // Center of mass of the best 3x3.
         var sx = 0.0
         var sy = 0.0
         var sw = 0.0
@@ -578,7 +578,7 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
     }
 }
 
-/** Uniform grid over points for radius-limited nearest-neighbour queries. */
+/** Uniform grid over points for radius-limited nearest-neighbor queries. */
 internal class PointGrid(@PublishedApi internal val xs: DoubleArray, @PublishedApi internal val ys: DoubleArray, n: Int, @PublishedApi internal val cell: Double) {
     @PublishedApi internal val map = HashMap<Long, IntArray>()
 

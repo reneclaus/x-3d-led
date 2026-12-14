@@ -12,7 +12,7 @@ class LiveMapperTest {
     private val n = 200
     private val fx = 1400.0
 
-    /** A strand wound up a cone, about 9 cm between neighbours. */
+    /** A strand wound up a cone, about 9 cm between neighbors. */
     private val tree: List<DoubleArray> =
         run {
             val rnd = Random(3)
@@ -24,13 +24,13 @@ class LiveMapperTest {
             }
         }
 
-    /** LED [FALSE_LED] is consistently seen at the wrong place (a mislabelled track). */
+    /** LED [FALSE_LED] is consistently seen at the wrong place (a mislabeled track). */
     private val falsePoint = doubleArrayOf(tree[FALSE_LED][0] + 0.3, tree[FALSE_LED][1] - 0.2, tree[FALSE_LED][2] + 0.25)
 
     /**
      * A walk round the tree, 0.5 px noise, 25% of LEDs missing per view. With [darkAfter], from
      * that keyframe on only every 4th LED (anchors) and LEDs in [stillLit] are seen, as when
-     * localised LEDs go dark.
+     * localized LEDs go dark.
      */
     private fun keyframes(
         count: Int = 150,
@@ -40,8 +40,8 @@ class LiveMapperTest {
         seed: Int = 5,
         /** Share of the anchors seen per view once dark (a real walk saw 13-50 LEDs per view). */
         darkSeen: Double = 1.0,
-        /** Share of observations labelled with the wrong LED (false identifications). */
-        mislabelled: Double = 0.0
+        /** Share of observations labeled with the wrong LED (false identifications). */
+        mislabeled: Double = 0.0
     ): List<LiveMapper.Keyframe> {
         val rnd = Random(seed)
         return List(count) { k ->
@@ -57,7 +57,7 @@ class LiveMapperTest {
             for (i in 0 until n) {
                 if (rnd.nextDouble() < 0.25) continue
                 if (k >= darkAfter && i !in stillLit && (i % 4 != 0 || rnd.nextDouble() > darkSeen)) continue
-                val src = if (rnd.nextDouble() < mislabelled) tree[rnd.nextInt(n)] else tree[i]
+                val src = if (rnd.nextDouble() < mislabeled) tree[rnd.nextInt(n)] else tree[i]
                 val c = CsMath.mulVec3(r, if (falseLed && i == FALSE_LED) falsePoint else src)
                 leds.add(i)
                 xn.add((c[0] + t[0]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
@@ -73,7 +73,7 @@ class LiveMapperTest {
     }
 
     @Test
-    fun localisesLedsAsTheWalkGoesAndKeepsAnchorsLit() {
+    fun localizesLedsAsTheWalkGoesAndKeepsAnchorsLit() {
         val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 4))
         val kfs = keyframes()
         var halfway = 0
@@ -83,15 +83,15 @@ class LiveMapperTest {
             if (k == kfs.size / 2) halfway = m.localizedCount
         }
         assertTrue(m.registeredCount >= 140, "registered ${m.registeredCount}")
-        assertTrue(halfway > 50, "localised by halfway: $halfway")
-        assertTrue(m.localizedCount >= 180, "localised ${m.localizedCount}")
-        assertFalse(m.localized[FALSE_LED], "a mislabelled LED far from its strand neighbours is not localised")
-        // Localised positions are accurate: in metres (live scale) after a similarity fit to truth.
+        assertTrue(halfway > 50, "localized by halfway: $halfway")
+        assertTrue(m.localizedCount >= 180, "localized ${m.localizedCount}")
+        assertFalse(m.localized[FALSE_LED], "a mislabeled LED far from its strand neighbors is not localized")
+        // Localized positions are accurate: in meters (live scale) after a similarity fit to truth.
         val ids = (0 until n).filter { m.localized[it] }
         val errs = CsTestMath.alignedErrors(ids.map { m.point(it)!! }, ids.map { tree[it] })
         assertTrue(errs.sorted()[errs.size / 2] < 0.005, "median ${errs.sorted()[errs.size / 2]}")
         assertTrue(errs.max() < 0.03, "max ${errs.max()}")
-        // Anchors stay lit; everything else localised goes dark.
+        // Anchors stay lit; everything else localized goes dark.
         val mask = m.offMask()
         for (i in 0 until n) assertEquals(m.localized[i] && i % 4 != 0, mask[i], "LED $i")
         assertTrue(m.offSinceNs[4] == Long.MAX_VALUE)
@@ -102,8 +102,8 @@ class LiveMapperTest {
     @Test
     fun gateListsTheFewLedsThatCanBeAtAnUnidentifiedBlob() {
         // LED 101 is never identified by its code: it only shows up as unidentified blobs (short
-        // tracks). Once the map has its strand neighbours, its blobs get short candidate lists
-        // containing it, and the gated observations localise it.
+        // tracks). Once the map has its strand neighbors, its blobs get short candidate lists
+        // containing it, and the gated observations localize it.
         val hidden = 101
         val kfs = keyframes(falseLed = false).map { kf ->
             val i = kf.leds.indexOf(hidden)
@@ -121,7 +121,7 @@ class LiveMapperTest {
         for (kf in kfs) {
             m.addKeyframe(kf)
             m.update(kf.timeNs)
-            // once localised the LED is dark on the tree; here its blobs keep coming and get
+            // once localized the LED is dark on the tree; here its blobs keep coming and get
             // lists of the anchors near where it projects
             val open = !m.localized[hidden]
             val reqs = m.gateRequests()
@@ -138,7 +138,7 @@ class LiveMapperTest {
         assertTrue(requests >= 10, "requests $requests")
         assertTrue(withHidden >= 0.95 * requests, "$withHidden of $requests lists hold the LED")
         assertTrue(maxCandidates <= 6)
-        assertTrue(m.localized[hidden], "LED $hidden localised from gated observations")
+        assertTrue(m.localized[hidden], "LED $hidden localized from gated observations")
         val p = m.point(hidden)!!
         val ids = (0 until n).filter { m.localized[it] && it != hidden }
         val errs = CsTestMath.alignedErrors(ids.map { m.point(it)!! } + listOf(p), ids.map { tree[it] } + listOf(tree[hidden]))
@@ -164,10 +164,10 @@ class LiveMapperTest {
     }
 
     @Test
-    fun finalSolveDropsLedsOutOfWireReachOfTheirNeighbours() {
+    fun finalSolveDropsLedsOutOfWireReachOfTheirNeighbors() {
         val input = keyframes().map { Triple(it.id, it.leds, it.xn) }
         val r = ColorScanSolve.solve(input, fx)
-        assertFalse(FALSE_LED in r.points, "the mislabelled LED is not placed")
+        assertFalse(FALSE_LED in r.points, "the mislabeled LED is not placed")
         assertTrue(FALSE_LED in r.strandOutliers)
         assertTrue(r.points.size >= 195, "placed ${r.points.size}")
     }
@@ -178,7 +178,7 @@ class LiveMapperTest {
         // 60, a few false labels. A subset adjustment that ignored the fixed keyframes' views
         // diverged on the real 2026-12-10 13:22 scan (HISTORY.md 6.30); this synthetic walk is
         // better conditioned and does not reproduce that, but guards the scenario.
-        val kfs = keyframes(count = 400, darkAfter = 60, falseLed = false, darkSeen = 0.3, mislabelled = 0.02)
+        val kfs = keyframes(count = 400, darkAfter = 60, falseLed = false, darkSeen = 0.3, mislabeled = 0.02)
         val r = ColorScanSolve.solve(kfs.map { Triple(it.id, it.leds, it.xn) }, fx)
         assertTrue(r.ok)
         assertTrue(r.points.size >= 195, "placed ${r.points.size}")
@@ -191,7 +191,7 @@ class LiveMapperTest {
     @Test
     fun rescanLiveMapStartsFromTheTreesMap() {
         // The tree's map (a similarity of the truth, as a stored tree frame would be) without
-        // LEDs 60..69, which this walk should localise; the rest are dark except anchors.
+        // LEDs 60..69, which this walk should localize; the rest are dark except anchors.
         val need = (60 until 70).toSet()
         fun mapFrame(i: Int) = doubleArrayOf(0.5 * tree[i][1] + 1.0, -0.5 * tree[i][0], 0.5 * tree[i][2] - 0.3)
         val known = (0 until n).filter { it !in need }.associateWith { mapFrame(it) }
@@ -206,9 +206,9 @@ class LiveMapperTest {
             m.update(kf.timeNs)
         }
         assertTrue(m.registeredCount >= 55, "registered ${m.registeredCount}")
-        assertTrue(need.count { m.localized[it] } >= 8, "localised ${need.filter { m.localized[it] }}")
+        assertTrue(need.count { m.localized[it] } >= 8, "localized ${need.filter { m.localized[it] }}")
         val ids = need.filter { m.localized[it] }
-        // Placed in the tree map's own frame (no alignment): within 1 cm (0.5 map units per metre).
+        // Placed in the tree map's own frame (no alignment): within 1 cm (0.5 map units per meter).
         val errs = ids.map { i -> CsMath.norm(DoubleArray(3) { m.point(i)!![it] - mapFrame(i)[it] }) / 0.5 }
         assertTrue(errs.max() < 0.01, "max ${errs.max()} m")
         // Points the walk did not see stay in the seed for the final solve.

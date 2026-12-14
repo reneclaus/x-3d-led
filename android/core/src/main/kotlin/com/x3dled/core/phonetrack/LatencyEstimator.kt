@@ -13,9 +13,9 @@ import kotlin.math.sqrt
  * then [latencyNs] is the default (the scan measured 23-35 ms through WLED).
  *
  * Changes over time, not brightness across LEDs, are compared: across LEDs a spot's brightness
- * depends on its distance and saturates near the beam's centre, and while the beam moves
+ * depends on its distance and saturates near the beam's center, and while the beam moves
  * slowly the LEDs lit now were also lit a long time ago, which made a cross-LED correlation
- * favour long latencies.
+ * favor long latencies.
  */
 class LatencyEstimator(
     private val defaultNs: Long = 35_000_000L,
@@ -53,7 +53,7 @@ class LatencyEstimator(
             lastPeak = FloatArray(ledCount)
         }
         // Every frame's observations are kept, so each change spans one frame (sharp in
-        // latency), but only every few frames are learnt from.
+        // latency), but only every few frames are learned from.
         if (calls++ % every != 0) {
             for (i in 0 until n) {
                 val led = leds[i]

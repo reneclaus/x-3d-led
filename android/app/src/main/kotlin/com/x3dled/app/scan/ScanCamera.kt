@@ -19,7 +19,7 @@ import com.x3dled.core.colorscan.ColorScanSettings
 /**
  * Camera2 control for the color scan: the back camera in a standard session at the scan's
  * frame rate with manual exposure and ISO, continuous autofocus, daylight white balance and no
- * stabilisation, feeding one surface (the GPU pipeline). What the camera actually did is in
+ * stabilization, feeding one surface (the GPU pipeline). What the camera actually did is in
  * each capture result.
  */
 class ScanCamera(context: Context) {

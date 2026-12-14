@@ -45,7 +45,7 @@ object TargetPracticeAnimation : LedAnimation {
             display = ParamDisplay.DEGREES
         )
     val TARGET_SIZE =
-        ParamSpec("targetSize", "Target Size", "How big the ball is.", min = 0.06f, max = 0.3f, display = ParamDisplay.CENTIMETRES)
+        ParamSpec("targetSize", "Target Size", "How big the ball is.", min = 0.06f, max = 0.3f, display = ParamDisplay.CENTIMETERS)
     val AIM_TIME =
         ParamSpec(
             "targetAimSec",
@@ -69,14 +69,14 @@ object TargetPracticeAnimation : LedAnimation {
     private var cloudRef: LedCloud? = null
     private var lastT = Double.NaN
     private var phase = Phase.LIVE
-    private var centre: DoubleArray? = null
+    private var center: DoubleArray? = null
     private var hue = 0.0
     private var bornT = 0.0
     private var charge = 0.0
     private var pulse = 0.0
     private var burstT = 0.0
     private var burstSeed = 0L
-    private var burstCentre = doubleArrayOf(0.0, 0.0, 0.0)
+    private var burstCenter = doubleArrayOf(0.0, 0.0, 0.0)
     private var burstSize = 0.12
 
     /** Seconds the beam has been on the ball, as a share of the aim time (0..1); for tests and the sim. */
@@ -88,7 +88,7 @@ object TargetPracticeAnimation : LedAnimation {
         private set
 
     /** Where the ball is now (null between a burst and the next ball); for tests and the sim. */
-    fun target(): DoubleArray? = synchronized(lock) { if (phase == Phase.LIVE) centre?.copyOf() else null }
+    fun target(): DoubleArray? = synchronized(lock) { if (phase == Phase.LIVE) center?.copyOf() else null }
 
     override fun reset() {
         synchronized(lock) {
@@ -134,12 +134,12 @@ object TargetPracticeAnimation : LedAnimation {
         rnd = Random(SEED)
         bursts = 0
         hue = rnd.nextDouble()
-        centre = null
+        center = null
         newTarget(cloud, b, t, params)
     }
 
     private fun newTarget(cloud: LedCloud, b: TreeBounds, t: Double, params: AnimationParams) {
-        centre = BeamGame.place(cloud, b, rnd, radius(params), centre)
+        center = BeamGame.place(cloud, b, rnd, radius(params), center)
         hue = (hue + 0.3 + 0.4 * rnd.nextDouble()).mod(1.0)
         phase = Phase.LIVE
         bornT = t
@@ -153,7 +153,7 @@ object TargetPracticeAnimation : LedAnimation {
     private fun step(cloud: LedCloud, b: TreeBounds, t: Double, dt: Double, params: AnimationParams, aim: FlashlightAim?) {
         when (phase) {
             Phase.LIVE -> {
-                val c = centre ?: return newTarget(cloud, b, t, params)
+                val c = center ?: return newTarget(cloud, b, t, params)
                 val aimSec = params.targetAimSec.toDouble().coerceIn(0.2, 20.0)
                 val on = if (aim == null) 0.0 else aimed(aim, c, params)
                 // The ball can be charged while it fades in; it drains at half the rate.
@@ -163,7 +163,7 @@ object TargetPracticeAnimation : LedAnimation {
                     phase = Phase.BURST
                     burstT = t
                     burstSeed = rnd.nextLong()
-                    burstCentre = c
+                    burstCenter = c
                     burstSize = radius(params)
                     bursts++
                 }
@@ -188,7 +188,7 @@ object TargetPracticeAnimation : LedAnimation {
      */
     private fun demoAim(b: TreeBounds, t: Double): FlashlightAim {
         val w = BeamGame.wander(b, t)
-        val c = centre
+        val c = center
         if (phase != Phase.LIVE || c == null) return BeamGame.aimAt(b, w)
         return BeamGame.aimAt(b, BeamGame.lerp(w, c, BeamGame.smooth((t - bornT - 1.0) / 1.5)))
     }
@@ -202,7 +202,7 @@ object TargetPracticeAnimation : LedAnimation {
 
         // The ball: brighter and pulsing harder as it charges, swelling a little with each pulse,
         // whitening near the burst.
-        val c = centre
+        val c = center
         val live = phase == Phase.LIVE && c != null
         val beat = 0.5 + 0.5 * sin(pulse)
         val q = charge
@@ -258,7 +258,7 @@ object TargetPracticeAnimation : LedAnimation {
         val pr = DoubleArray(n)
         val pg = DoubleArray(n)
         val pb = DoubleArray(n)
-        val c = burstCentre
+        val c = burstCenter
         val reach = sqrt(burstSize / 0.12).coerceIn(0.7, 1.6)
         val drift = (1 - exp(-DRAG * age)) / DRAG
         val fall = GRAVITY * (age / DRAG - (1 - exp(-DRAG * age)) / (DRAG * DRAG))

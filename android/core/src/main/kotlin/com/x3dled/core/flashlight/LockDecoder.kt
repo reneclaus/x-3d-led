@@ -34,8 +34,8 @@ class LockResult(
  * Reads a [LockSweep] from camera frames and solves where the phone is.
  *
  * Frames arrive with their time since the lock began and, when available, the rotation sensor's
- * reading, which stabilises the image against hand shake (rotation only; the phone is metres from
- * the tree, so a few centimetres of drift hardly show). Per pixel and pass it keeps when the
+ * reading, which stabilizes the image against hand shake (rotation only; the phone is meters from
+ * the tree, so a few centimeters of drift hardly show). Per pixel and pass it keeps when the
  * brightness peaked. [solve] then:
  * 1. finds the lit spots (local maxima of the peak brightness) and reads each one's azimuth and
  *    height from its peak times, correcting the strip-to-camera delay from the forward/back pairs;
@@ -79,7 +79,7 @@ class LockDecoder(
     private var refDir: DoubleArray? = null
     private val passes = Array(LockSweep.PASSES) { PassPeaks(n) }
 
-    /** Frames taken in the lock's lead-in, passes, and the number that were stabilised. */
+    /** Frames taken in the lock's lead-in, passes, and the number that were stabilized. */
     var frames = 0
         private set
 
@@ -107,7 +107,7 @@ class LockDecoder(
             }
         }
 
-        /** The time pixel [i] peaked, refined between frames with a parabola through its neighbours. */
+        /** The time pixel [i] peaked, refined between frames with a parabola through its neighbors. */
         fun peakTime(i: Int): Double {
             val f = bestFrame[i]
             val t0 = times[f]
@@ -127,7 +127,7 @@ class LockDecoder(
      */
     fun addFrame(t: Double, luma: ByteArray, rowStride: Int, rot: DoubleArray?) {
         downsample(luma, rowStride)
-        val cur = stabilise(rot)
+        val cur = stabilize(rot)
         frames++
         if (t < LockSweep.LEAD_SEC) {
             baselineCount++
@@ -157,7 +157,7 @@ class LockDecoder(
     }
 
     /** [small] resampled into the first frame's orientation (or as is without a sensor). */
-    private fun stabilise(rot: DoubleArray?): FloatArray {
+    private fun stabilize(rot: DoubleArray?): FloatArray {
         if (rot == null) return small.copyOf()
         val ref = refRot
         if (ref == null) {
@@ -286,7 +286,7 @@ class LockDecoder(
             rms = Pnp.rms(pose, oa, ia, all) * focalPx
         }
         if (matched < config.minInliers || rms > 4.0) return null
-        return LockResult(pose, pose.centre(), spots.size, matched, rms, latency, yawOf(pose))
+        return LockResult(pose, pose.center(), spots.size, matched, rms, latency, yawOf(pose))
     }
 
     /** The turn about the vertical that carries the sensor's world frame onto the tree's. */

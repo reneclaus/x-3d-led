@@ -18,17 +18,17 @@ import java.util.concurrent.Executors
 interface PoseScorer {
     /**
      * Sets the frame to score against.
-     * @param leds lit LED positions, `3 * nLeds` values (tree frame, metres).
+     * @param leds lit LED positions, `3 * nLeds` values (tree frame, meters).
      * @param labels `lw * lh` labels (-1 for none, else [label]), row-major.
      * @param nSpots spots in the frame; labels are below this, and at most [MAX_SPOTS].
-     * @param intr fx, fy, cx, cy mapping normalised camera coordinates to label cells.
+     * @param intr fx, fy, cx, cy mapping normalized camera coordinates to label cells.
      */
     fun setScene(leds: FloatArray, nLeds: Int, labels: IntArray, lw: Int, lh: Int, nSpots: Int, intr: FloatArray)
 
     /**
      * Scores [nPoses] poses, 12 values each in [poses] (R row-major, then t; `x_cam = R X + t`),
      * into [out]. With [gates], pose k counts only cells whose distance code (see [label]) is at
-     * most `gates[k]`; without, every labelled cell.
+     * most `gates[k]`; without, every labeled cell.
      */
     fun score(poses: FloatArray, nPoses: Int, out: IntArray, gates: IntArray? = null)
 

@@ -6,7 +6,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Runs [ColorScanSfm] on decoded keyframes (one or several sessions) and summarises the result.
+ * Runs [ColorScanSfm] on decoded keyframes (one or several sessions) and summarizes the result.
  * Points are in the SfM frame: first keyframe's camera at the origin, arbitrary scale.
  */
 object ColorScanSolve {
@@ -22,9 +22,9 @@ object ColorScanSolve {
         val residualP50Px: Double,
         val residualP90Px: Double,
         val seconds: Double,
-        /** LEDs placed or moved with the help of their strand neighbours. */
+        /** LEDs placed or moved with the help of their strand neighbors. */
         val strandAssisted: Set<Int> = emptySet(),
-        /** LEDs dropped for being out of wire reach of all their placed strand neighbours. */
+        /** LEDs dropped for being out of wire reach of all their placed strand neighbors. */
         val strandOutliers: Set<Int> = emptySet()
     ) {
         fun summary(): String =
@@ -59,7 +59,7 @@ object ColorScanSolve {
             }
     }
 
-    /** An earlier solution (e.g. the [LiveMapper]'s) to start from instead of initialising. */
+    /** An earlier solution (e.g. the [LiveMapper]'s) to start from instead of initializing. */
     class Seed(val poses: Map<Long, ColorScanSfm.Pose>, val points: Map<Int, DoubleArray>)
 
     /** [keyframes] as [ColorScanSession.keyframes] returns them (ids unique across sessions). */

@@ -1,8 +1,8 @@
 """Incremental structure from motion with known correspondences (decoded LED IDs).
 
-Input: keyframes ``{kf: (led_ids (m,), xn (m, 2))}`` in undistorted normalised camera
+Input: keyframes ``{kf: (led_ids (m,), xn (m, 2))}`` in undistorted normalized camera
 coordinates (several takes can be merged by giving their keyframes distinct ids; pairs for the
-initialisation are only taken within ``init_max_kf_gap``). Steps:
+initialization are only taken within ``init_max_kf_gap``). Steps:
 
 1. Initial pair: the pair with the most essential-matrix inliers times the median triangulation
    angle (capped at 8 deg).
@@ -48,7 +48,7 @@ class SfmResult:
     residual_px: np.ndarray = None
     keyframes: int = 0
 
-    def centre(self, kf):
+    def center(self, kf):
         rv, tv = self.poses[kf]
         return -cv2.Rodrigues(rv)[0].T @ tv
 
@@ -78,7 +78,7 @@ def ray_angle_deg(c1, c2, X):
 
 def bundle_adjust(poses, points, obs, huber, fix=None, max_nfev=60):
     """obs: list of (kf, led, xn). Updates poses/points in place; returns residual norms of the
-    observations used (normalised units)."""
+    observations used (normalized units)."""
     kfs = sorted(poses)
     leds = sorted(points)
     kmap = {k: i for i, k in enumerate(kfs)}
@@ -173,12 +173,12 @@ def reconstruct(per_kf: dict, fx: float, cfg: SfmConfig | None = None,
             for led, x in zip(*per_kf[f], strict=True):
                 if int(led) not in pts:
                     seen.setdefault(int(led), []).append((f, x))
-        centres = {f: out.centre(f) for f in poses}
+        centers = {f: out.center(f) for f in poses}
         for led, lst in seen.items():
             if len(lst) < 2:
                 continue
             fs = [f for f, _ in lst]
-            C = np.array([centres[f] for f in fs])
+            C = np.array([centers[f] for f in fs])
             dd = np.linalg.norm(C[:, None] - C[None], axis=2)
             i, j = np.unravel_index(np.argmax(dd), dd.shape)
             (fi, xi), (fj, xj) = lst[i], lst[j]

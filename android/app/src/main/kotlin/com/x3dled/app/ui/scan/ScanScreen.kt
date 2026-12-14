@@ -398,7 +398,7 @@ private fun LedOverlay(state: ScanUiState, modifier: Modifier) {
                 )
             )
         }
-        // Not yet captured LEDs, placed between their identified strand neighbours: yellow rings.
+        // Not yet captured LEDs, placed between their identified strand neighbors: yellow rings.
         val pxScale = size.width / 1080f
         for (h in state.hintDots) {
             drawCircle(

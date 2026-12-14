@@ -3,7 +3,7 @@ package com.x3dled.core.phonetrack
 import com.x3dled.core.anim.FlashlightAim
 
 /**
- * Where the phone is and which way it faces, in the tree frame (metres, z up), as of when the tree
+ * Where the phone is and which way it faces, in the tree frame (meters, z up), as of when the tree
  * will show a frame rendered now: the phone tracker leads it by the tree's measured latency, so an
  * animation that draws from it lines up with the phone when its frame appears.
  *

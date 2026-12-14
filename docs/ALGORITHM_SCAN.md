@@ -58,7 +58,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   (a wrong latency candidate) would match a shifted word, which is another LED's word, and LEDs
   whose words are mostly one symbol would trip the steady-light filter.
 - **Dual code at the end**: once at most 240 LEDs are lit (a rescan from the start, or a scan
-  once most localised LEDs are dark), the lit LEDs move to words of the dual subcode [11,5,6]
+  once most localized LEDs are dark), the lit LEDs move to words of the dual subcode [11,5,6]
   (243 words, at least 6 apart). An LED already on a dual word keeps it.
 - **Random code**: a pseudo-random symbol per (seed, step, LED). Takes before 6.32 used it, and
   strings with more than 729 LEDs still do. `meta.json` records the code (`code`), and replay
@@ -85,7 +85,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 ## 4. Tracking and Color Classification
 
 - `BlobTracker`: each frame's motion is one global image shift (median displacement of mutual
-  nearest neighbours). Tracks are predicted along it and take the closest blob within a few
+  nearest neighbors). Tracks are predicted along it and take the closest blob within a few
   pixels; a track survives 3 missed frames.
 - `ColorModel`: a Gaussian per color on the halo chromaticity (r, g) / (r + g + b) gives each
   blob a log-posterior for red, green and blue.
@@ -108,16 +108,16 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 
 ### Geometry-gated decoding (HISTORY 6.32)
 
-Once the live map has a keyframe's pose, it knows where the lit localised LEDs (the anchors)
-appear in that keyframe. It also knows roughly where each LED not yet localised must be: within
-wire reach of its nearest placed strand neighbour on each side (1.25 spacings per step plus
-3 cm, neighbours up to 8 steps away). For every blob of the keyframe that is not identified,
+Once the live map has a keyframe's pose, it knows where the lit localized LEDs (the anchors)
+appear in that keyframe. It also knows roughly where each LED not yet localized must be: within
+wire reach of its nearest placed strand neighbor on each side (1.25 spacings per step plus
+3 cm, neighbors up to 8 steps away). For every blob of the keyframe that is not identified,
 `LiveMapper.gateRequests` lists:
 
 - the anchors projecting within 15 px of the blob;
-- the unlocalised LEDs whose region the blob's viewing ray passes through.
+- the unlocalized LEDs whose region the blob's viewing ray passes through.
 
-Lists longer than 6 LEDs are dropped. An unlocalised LED with no placed neighbour in reach can
+Lists longer than 6 LEDs are dropped. An unlocalized LED with no placed neighbor in reach can
 be anywhere and joins every list, so early in a scan nothing is gated.
 
 The worker then decodes the blob's track against its list (`ColorCodeDecoder.decodeGated`),
@@ -128,7 +128,7 @@ scoring its last 8–16 steps against every LED as a window is. It accepts when:
   LED that is not on the list, or a light that is no LED, is not pinned on a candidate;
 - at most 1 step in 8 disagrees with its code.
 
-Tracks not yet identified keep their steps for 6 s for this. A gated track is labelled like a
+Tracks not yet identified keep their steps for 6 s for this. A gated track is labeled like a
 decoded one, and its observations go into the keyframes the map already has
 (`ColorScanSfm.addObservations`).
 
@@ -137,35 +137,35 @@ real color data, a track seen for 8 steps was identified 74–94% of the time wi
 without). Replayed on five real scans:
 
 - 190–430 extra tracks were identified per scan.
-- 5–11 more LEDs were localised during the walk.
+- 5–11 more LEDs were localized during the walk.
 - Fewer LEDs needed views in three of the five scans.
 - Against the reference map, 0–2 gated tracks per scan were wrong, and those look like
   reflections of the right LED.
 
 ## 6. Keyframes and Coverage
 
-`ColorScanSession` stores a keyframe every 100 ms: the identified LEDs in undistorted normalised
+`ColorScanSession` stores a keyframe every 100 ms: the identified LEDs in undistorted normalized
 camera coordinates, plus the camera orientation from the game rotation vector.
 
 Coverage, shown live as counts and yellow rings:
 
 - Per LED, the widest angle between its world viewing rays (rotation from the IMU, direction from
   the image). This is parallax: panning while standing still does not add to it.
-- **Captured** = localised by the live map (section 7) once that map is running. Before that,
+- **Captured** = localized by the live map (section 7) once that map is running. Before that,
   and if the map fails: identified in at least 5 keyframes with a spread of at least 12°
   (without IMU data: 5 keyframes over 2 s). Under about 3° an LED is not placed; 3–10° gives
   the 3–6 cm errors (HISTORY 6.25).
 - Yellow rings mark not-yet-captured LEDs in the image, interpolated between identified strand
-  neighbours.
+  neighbors.
 
 ## 7. Structure from Motion
 
 `ColorScanSfm`, with known correspondences (the decoded LED ids):
 
-1. **Initial pair**: 8-point essential matrix in RANSAC; the pair maximising inliers x median
+1. **Initial pair**: 8-point essential matrix in RANSAC; the pair maximizing inliers x median
    triangulation angle (capped at 8°) wins.
 2. **Registration**: PnP (DLT in RANSAC, then Gauss-Newton) for keyframes with at least 8 known
-   LEDs. RANSAC is skipped when the neighbouring keyframe's pose already explains 80% of the
+   LEDs. RANSAC is skipped when the neighboring keyframe's pose already explains 80% of the
    points.
 3. **Triangulation**: random view pairs at 2° or more; the point that at least half the views
    agree with (within 4 px) is kept, so a few wrong observations cannot veto an LED.
@@ -176,11 +176,11 @@ Coverage, shown live as counts and yellow rings:
    LEDs went dark (HISTORY 6.30).
 5. **Strand-assisted placement**: consecutive LEDs are never more than 1.1 median spacings apart
    (except at the joins between 50-LED strings). LEDs seen from a narrow range of directions are
-   re-estimated with a prior at the position interpolated from their neighbours. LEDs whose views
-   split into two consistent positions take the one next to a neighbour (HISTORY 6.25).
-6. **Strand outliers**: an LED with at least two placed strand neighbours within 2 steps, none of
+   re-estimated with a prior at the position interpolated from their neighbors. LEDs whose views
+   split into two consistent positions take the one next to a neighbor (HISTORY 6.25).
+6. **Strand outliers**: an LED with at least two placed strand neighbors within 2 steps, none of
    them within 1.4 median spacings per step, is dropped. It is interpolated and listed as needing
-   views. These are consistently mislabelled tracks (HISTORY 6.30).
+   views. These are consistently mislabeled tracks (HISTORY 6.30).
 
 ### Live map (HISTORY 6.28)
 
@@ -189,26 +189,26 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
 
 - A keyframe joins the map 1 s after capture, once its tracks have been decoded (labels arrive
   about 0.5 s after a track's first frame).
-- The map initialises after 20 keyframes, then registers each new keyframe by PnP from its
-  neighbour's pose and triangulates LEDs with new views. Each LED is re-triangulated robustly
+- The map initializes after 20 keyframes, then registers each new keyframe by PnP from its
+  neighbor's pose and triangulates LEDs with new views. Each LED is re-triangulated robustly
   from all of its views whenever its view count doubles, so an early two-view point cannot stick.
 - A local bundle adjustment every 5 registrations: the last 15 keyframes are free, with up to 30
   earlier keyframes fixed. A global adjustment every 150 registrations: 60 keyframes, 5
   iterations.
-- **Localised** LEDs:
+- **Localized** LEDs:
   - At least 8 views agree within 4 px, and they are at least 60% of the LED's views.
   - The views span at least 15°.
   - The RMS 3D uncertainty is at most 1 cm (1 px noise, poses taken as exact), converted to
-    metres with the median strand spacing.
-  - At least one strand neighbour within 2 steps passes the same checks and is no further than
-    1.4 × 9.3 cm per step. This rejects tracks that are consistently mislabelled.
+    meters with the median strand spacing.
+  - At least one strand neighbor within 2 steps passes the same checks and is no further than
+    1.4 × 9.3 cm per step. This rejects tracks that are consistently mislabeled.
 - On stop, a first scan's final solve starts from the live poses and the points most of whose
-  views agree, if at least half the keyframes registered live. It does not initialise again:
+  views agree, if at least half the keyframes registered live. It does not initialize again:
   about 1–2 s instead of 6–9 s on the desktop (10 s on the phone). When LEDs went dark during the
   walk it is also more complete than a solve from scratch. If it places fewer than 95% of the
-  live-localised LEDs, the solve is redone from scratch.
+  live-localized LEDs, the solve is redone from scratch.
 - In a rescan the live map starts from the tree's measured positions. New keyframes register
-  against the lit anchors from the first second, and the LEDs that need views are localised in
+  against the lit anchors from the first second, and the LEDs that need views are localized in
   that frame. The final joint solve is seeded from this map too, with a from-scratch fallback
   (section 9; a from-scratch-only rescan solve was unstable once most LEDs were dark, HISTORY
   6.31).
@@ -216,15 +216,15 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
   79–114 s scans. Per update the median is 0.5 ms and the 95th percentile about 10 ms; global
   adjustments peak at 350 ms. That is a few percent of one core, so the phone's background
   thread keeps up without the GPU.
-- Accuracy at the moment of localisation: median 0.3 cm, 95th percentile 1.0 cm, worst 5.2 cm
+- Accuracy at the moment of localization: median 0.3 cm, 95th percentile 1.0 cm, worst 5.2 cm
   against the reference.
 
 ### LEDs off, anchors stay lit (HISTORY 6.29, 6.31)
 
-Once an LED is localised it only matters as a tracking feature:
+Once an LED is localized it only matters as a tracking feature:
 
 - Every 4th LED along the strand stays lit as an anchor, at the full code level.
-- The other localised LEDs go dark: the driver sends symbol 0, which the decoder already scores
+- The other localized LEDs go dark: the driver sends symbol 0, which the decoder already scores
   as "off".
 - In a rescan, LEDs the earlier scans placed start out dark, except anchors.
 - Anchors were dimmed to 40% at first so that the LEDs still to scan would stand out. On the
@@ -235,9 +235,9 @@ Replay simulation (`runColorScan --simulate-off`):
 
 - A first pass labels every blob.
 - A second pass removes the blobs of LEDs that are off, from one step plus the display latency
-  after the decision, together with unlabelled glow within 30 px.
+  after the decision, together with unlabeled glow within 30 px.
 - Results:
-  - Anchor stride 2–6: 589–591 LEDs localised on take 1.
+  - Anchor stride 2–6: 589–591 LEDs localized on take 1.
   - Stride 8: registration breaks down (556 LEDs placed).
 
 ### Steady lights (HISTORY 6.31)
@@ -252,23 +252,23 @@ thousand windows per take, and no real LED lost its identification.
 
 ## 8. Tree Frame
 
-`ColorScanTreeFrame` turns the arbitrary SfM frame into metres with z up:
+`ColorScanTreeFrame` turns the arbitrary SfM frame into meters with z up:
 
 - **Up**: gravity from the game rotation vector at each keyframe, rotated into the world frame by
   the keyframe's pose and averaged (within 1° of the reference). Without IMU data, the normal of
-  the plane through the camera centres, signed by the phone's portrait-up.
-- **Scale**: the median distance between neighbouring LEDs on the strand equals the string's LED
+  the plane through the camera centers, signed by the phone's portrait-up.
+- **Scale**: the median distance between neighboring LEDs on the strand equals the string's LED
   spacing (9.3 cm on our string).
 - **Gap filling** (`fillGaps`): LEDs not placed lie on a Catmull-Rom curve through their measured
-  neighbours (gaps up to 8) or on a line between them, marked `INTERPOLATED`. Up to 16 steps past
+  neighbors (gaps up to 8) or on a line between them, marked `INTERPOLATED`. Up to 16 steps past
   either end are extrapolated along the last step; beyond that they are `UNSEEN`.
-- **`TreeNormalizer`**: z = 0 at the 2nd percentile height, x/y centred on the median of the
+- **`TreeNormalizer`**: z = 0 at the 2nd percentile height, x/y centered on the median of the
   upper 70% of LEDs, and cylindrical coordinates (`r`, `theta`, `zNorm`) for the animations.
 
 ## 9. Rescan
 
 A saved tree keeps the decoded keyframes of its scans (`ScanKeyframes`, `<id>.kfs` next to the
-profile: LED ids, normalised image coordinates and gravity per keyframe, about 0.7 MB per scan).
+profile: LED ids, normalized image coordinates and gravity per keyframe, about 0.7 MB per scan).
 "Rescan" on the Trees tab makes the next scan add to them:
 
 - LEDs the earlier solve placed from their own views count as captured from the start, so the
@@ -278,7 +278,7 @@ profile: LED ids, normalised image coordinates and gravity per keyframe, about 0
   keyframes even though most LEDs are dark.
 - On stop, the SfM runs on the old and new keyframes together (`TreeSolve`), exactly like a
   multi-take desktop solve, seeded from the live map (HISTORY 6.31). If the seeded solve places fewer
-  than 95% of the live-localised LEDs or registers under 80% of the keyframes, it is redone
+  than 95% of the live-localized LEDs or registers under 80% of the keyframes, it is redone
   from scratch and the better of the two is kept. Both walks see mostly the same LEDs, so they
   register into one frame without any point-cloud alignment. The result replaces the tree's map and its keyframes.
 - The solve runs under a foreground service (`ScanSolveService`, HISTORY 6.32), so it keeps going at

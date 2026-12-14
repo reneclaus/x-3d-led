@@ -43,7 +43,7 @@ import kotlin.random.Random
  * Truth: each keyframe of a scan dump (`ColorScanMain --dump`) is registered to the tree map by
  * PnP over the LEDs the scan identified in it; the tracker's position on that frame is compared
  * with it. Distortions test robustness: `--drop` spots, `--clutter` false spots per frame,
- * `--map-err` metres of noise added to the map, `--every` k-th frame only, `--tilt` degrees of
+ * `--map-err` meters of noise added to the map, `--every` k-th frame only, `--tilt` degrees of
  * sensor tilt error.
  *
  * Usage: `<takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k]
@@ -162,7 +162,7 @@ object TrackScanMain {
                 if (tr != null && acc) {
                     truthFixed++
                     val pose = out.track!!.pose!!
-                    val e = pose.centre()
+                    val e = pose.center()
                     val d = sqrt((0 until 3).sumOf { (e[it] - tr[it]) * (e[it] - tr[it]) })
                     errs.add(d * 100)
                     if (d > 0.25) wrong++
@@ -344,7 +344,7 @@ object TrackScanMain {
     }
 
     /**
-     * Registers each dump keyframe to the tree: PnP over its identified LEDs (normalised
+     * Registers each dump keyframe to the tree: PnP over its identified LEDs (normalized
      * observations) against the map. Keeps the eye and rotation (12 values) by frame timestamp.
      */
     private fun loadTruth(f: File, cloud: LedCloud, out: MutableMap<Long, DoubleArray>) {
@@ -363,7 +363,7 @@ object TrackScanMain {
             val res = Pnp.solve(obj, img, 3.0 / 1400) ?: continue
             if (res.inliers.size < 30 || res.rmsNorm * 1400 > 2.0) continue
             val p: CamPose = res.pose
-            out[t] = p.centre() + p.r
+            out[t] = p.center() + p.r
             kept++
         }
         if (kfs is JsonArray) System.err.println("truth: $kept of ${kfs.size} keyframes registered")

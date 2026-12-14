@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** A flashlight in the tree frame (metres, z up): where it is and the direction it points (unit). */
+/** A flashlight in the tree frame (meters, z up): where it is and the direction it points (unit). */
 data class FlashlightAim(
     val ox: Double,
     val oy: Double,

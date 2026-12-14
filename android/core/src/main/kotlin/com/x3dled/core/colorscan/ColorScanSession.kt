@@ -51,7 +51,7 @@ class ColorScanSession(
         companion object {
             /**
              * Stream intrinsics from Camera2 LENS_INTRINSIC_CALIBRATION (active-array pixels), for a
-             * stream that is a centred crop of the active array at the stream's aspect ratio,
+             * stream that is a centered crop of the active array at the stream's aspect ratio,
              * uniformly scaled. [androidDist] is LENS_DISTORTION (k1, k2, k3, p1, p2), or null.
              */
             fun fromActiveArray(
@@ -194,7 +194,7 @@ class ColorScanSession(
     fun viewSpreadDeg(led: Int): Double = ledSpreadDeg[led]
 
     /**
-     * LEDs localised by the live map ([LiveMapper.localized]); once set, coverage follows it
+     * LEDs localized by the live map ([LiveMapper.localized]); once set, coverage follows it
      * rather than the view-count heuristic. Written by the mapper thread, read here.
      */
     @Volatile var liveLocalized: BooleanArray? = null
@@ -225,10 +225,10 @@ class ColorScanSession(
     }
 
     /**
-     * Where not-yet-captured LEDs should be in this frame, from their strand neighbours that are
-     * identified in it: (u, v, radius px) triples. An LED between identified neighbours a < m < b
+     * Where not-yet-captured LEDs should be in this frame, from their strand neighbors that are
+     * identified in it: (u, v, radius px) triples. An LED between identified neighbors a < m < b
      * (gap at most [maxGap]) is interpolated by index; one beyond two consecutive identified
-     * neighbours on one side is extrapolated by one step. The radius is the local pixel spacing.
+     * neighbors on one side is extrapolated by one step. The radius is the local pixel spacing.
      */
     fun coverageHints(f: Frame, leds: IntArray, maxGap: Int = 3): FloatArray {
         val pos = HashMap<Int, Int>()
@@ -256,7 +256,7 @@ class ColorScanSession(
                 v = f.v[ia] + t * (f.v[ib] - f.v[ia])
                 step = kotlin.math.hypot(f.u[ib] - f.u[ia], f.v[ib] - f.v[ia]) / (b - a)
             } else {
-                // one step beyond a pair of consecutive identified neighbours
+                // one step beyond a pair of consecutive identified neighbors
                 val (p1, p2) = when {
                     pos.containsKey(m - 1) && pos.containsKey(m - 2) -> pos[m - 1]!! to pos[m - 2]!!
                     pos.containsKey(m + 1) && pos.containsKey(m + 2) -> pos[m + 1]!! to pos[m + 2]!!
@@ -266,7 +266,7 @@ class ColorScanSession(
                 v = 2 * f.v[p1] - f.v[p2]
                 step = kotlin.math.hypot(f.u[p1] - f.u[p2], f.v[p1] - f.v[p2])
             }
-            if (step > 200f) continue // neighbours far apart in the image: not a useful hint
+            if (step > 200f) continue // neighbors far apart in the image: not a useful hint
             out.add(u)
             out.add(v)
             out.add(maxOf(12f, 0.7f * step))
@@ -362,7 +362,7 @@ class ColorScanSession(
     fun keyframeTimes(): Map<Long, Long> = stored.associate { it.id to it.timeNs }
 
     /**
-     * Keyframes with identified LEDs in undistorted normalised coordinates; per LED the brightest
+     * Keyframes with identified LEDs in undistorted normalized coordinates; per LED the brightest
      * blob (coded glow on nearby foliage is dimmer than the LED itself).
      */
     fun keyframes(trackOut: MutableMap<Long, IntArray>? = null): List<Triple<Long, IntArray, DoubleArray>> =
@@ -395,9 +395,9 @@ class ColorScanSession(
 
     /**
      * The [index]-th keyframe's blobs whose tracks are not identified (yet): track ids and
-     * undistorted normalised coordinates, for geometry-gated decoding ([gate]).
+     * undistorted normalized coordinates, for geometry-gated decoding ([gate]).
      */
-    fun unlabelledBlobs(index: Int): Pair<IntArray, DoubleArray> {
+    fun unlabeledBlobs(index: Int): Pair<IntArray, DoubleArray> {
         val kf = stored[index]
         val ids = ArrayList<Int>()
         val xn = ArrayList<Double>()
@@ -440,7 +440,7 @@ class ColorScanSession(
         const val WEAK = 1
         const val CAPTURED = 2
 
-        /** Pixel -> undistorted normalised coordinates (fixed-point inverse of Brown-Conrady). */
+        /** Pixel -> undistorted normalized coordinates (fixed-point inverse of Brown-Conrady). */
         fun undistort(u: Double, v: Double, k: Intrinsics): Pair<Double, Double> {
             val xd = (u - k.cx) / k.fx
             val yd = (v - k.cy) / k.fy

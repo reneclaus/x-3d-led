@@ -45,7 +45,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             "How far from the ball the beam starts to warm; smaller is harder.",
             min = 0.15f,
             max = 1.0f,
-            display = ParamDisplay.CENTIMETRES
+            display = ParamDisplay.CENTIMETERS
         )
 
     override val parameters: List<ParamSpec> =
@@ -77,7 +77,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     private var cloudRef: LedCloud? = null
     private var lastT = Double.NaN
     private var phase = Phase.HIDDEN
-    private var centre = doubleArrayOf(0.0, 0.0, 0.0)
+    private var center = doubleArrayOf(0.0, 0.0, 0.0)
     private var revealAt = Double.NaN
     private var foundT = 0.0
     private var hideT = 0.0
@@ -89,7 +89,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     fun state(): Phase = synchronized(lock) { phase }
 
     /** Where the ball is hidden; for tests and the sim. */
-    fun target(): DoubleArray = synchronized(lock) { centre.copyOf() }
+    fun target(): DoubleArray = synchronized(lock) { center.copyOf() }
 
     override fun onTap() {
         synchronized(lock) { taps++ }
@@ -157,7 +157,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     }
 
     private fun hide(cloud: LedCloud, b: TreeBounds, params: AnimationParams, first: Boolean = false) {
-        centre = BeamGame.place(cloud, b, rnd, radius(params), if (first) null else centre)
+        center = BeamGame.place(cloud, b, rnd, radius(params), if (first) null else center)
         phase = Phase.HIDDEN
         revealAt = Double.NaN
     }
@@ -177,8 +177,8 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
                 val at = BeamGame.hitPoint(cloud, aim, b)
                 shocks.add(Shock(at, t, heatColor(heat(aim, params))))
                 val (half, _) = BeamGame.cone(params)
-                if (revealAt.isNaN() && BeamGame.offAxis(aim, centre, radius(params)) <= half) {
-                    revealAt = t + (BeamGame.dist(at, centre) - radius(params)).coerceAtLeast(0.0) / SHOCK_SPEED
+                if (revealAt.isNaN() && BeamGame.offAxis(aim, center, radius(params)) <= half) {
+                    revealAt = t + (BeamGame.dist(at, center) - radius(params)).coerceAtLeast(0.0) / SHOCK_SPEED
                 }
             }
         }
@@ -194,10 +194,10 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         shocks.removeAll { t - it.t0 > SHOCK_SEC }
     }
 
-    /** How close the beam points to the ball, 0 (far) to 1 (its axis through the ball's centre). */
+    /** How close the beam points to the ball, 0 (far) to 1 (its axis through the ball's center). */
     private fun heat(aim: FlashlightAim, params: AnimationParams): Double {
         val range = params.seekRange.toDouble().coerceIn(0.05, 3.0)
-        return exp(-BeamGame.axisDistance(aim, centre) / range)
+        return exp(-BeamGame.axisDistance(aim, center) / range)
     }
 
     /** The beam's color at [heat]: blue when cold, through cyan, green, yellow and orange, to red. */
@@ -227,7 +227,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     private fun demoAim(b: TreeBounds, t: Double): FlashlightAim {
         val ph = t.mod(DEMO_CYCLE)
         val w = BeamGame.wander(b, t)
-        return BeamGame.aimAt(b, BeamGame.lerp(w, centre, BeamGame.smooth((ph - 0.5) / 2.3)))
+        return BeamGame.aimAt(b, BeamGame.lerp(w, center, BeamGame.smooth((ph - 0.5) / 2.3)))
     }
 
     private fun draw(cloud: LedCloud, t: Double, params: AnimationParams, out: RgbBuffer, aim: FlashlightAim?, find: Double) {
@@ -264,7 +264,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
                 cb = maxOf(cb, (0.6 * 255 + 0.4 * s.rgb[2]) * k)
             }
             if (shown > 0) {
-                val d = sqrt((led.x - centre[0]).pow(2) + (led.y - centre[1]).pow(2) + (led.z - centre[2]).pow(2))
+                val d = sqrt((led.x - center[0]).pow(2) + (led.y - center[1]).pow(2) + (led.z - center[2]).pow(2))
                 val k = BeamGame.sphereWeight(d, r) * shown
                 if (k > 0) {
                     cr = maxOf(cr, BALL_R * k)

@@ -32,7 +32,7 @@ import kotlin.random.Random
  * animation rendered at 60 Hz from wherever the tracker aims the beam and shown on the tree after
  * a network and display latency, and a camera that sees the lit LEDs through a distorted lens with
  * a rolling shutter: occlusion by the tree, brightness falling off with distance under a simple
- * auto-exposure, color crosstalk and saturation, a map that is a few millimetres off, room
+ * auto-exposure, color crosstalk and saturation, a map that is a few millimeters off, room
  * lights and flicker.
  *
  * It runs either Flashlight2 ([TrackingEngine] and [PoseFilter], searches handed back after
@@ -136,7 +136,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
     }
     private val treeTop = mapped.maxOf { cloud.leds[it].z }
     private val treeBottom = mapped.minOf { cloud.leds[it].z }
-    private val centre = doubleArrayOf(0.0, 0.0, (treeTop + treeBottom) / 2)
+    private val center = doubleArrayOf(0.0, 0.0, (treeTop + treeBottom) / 2)
     private val heading = rnd.nextDouble(-PI, PI)
     private val lights: Array<DoubleArray> = Array(config.clutter) {
         val a = rnd.nextDouble(0.0, 2 * PI)
@@ -202,7 +202,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val eye = doubleArrayOf(d * cos(az), d * sin(az), eh)
         // Sideways from the eye's view of the trunk, and up.
         val right = doubleArrayOf(-sin(az), cos(az), 0.0)
-        val target = doubleArrayOf(centre[0] + right[0] * sx * h / 1.6, centre[1] + right[1] * sx * h / 1.6, centre[2] + sz * h / 1.6)
+        val target = doubleArrayOf(center[0] + right[0] * sx * h / 1.6, center[1] + right[1] * sx * h / 1.6, center[2] + sz * h / 1.6)
         val fwd = unit(doubleArrayOf(target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]))
         val roll = 0.12 * sin(2 * PI * 0.2 * t)
         // Portrait phone: device y up, z towards the user (the camera looks along -z).
@@ -469,7 +469,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                         // The tree shows this frame a latency later: compare with where the phone points then.
                         val (eye, dRot) = truth(t + config.latencyMs / 1000)
                         val d = CsMath.mulVec3(camOf(dRot), doubleArrayOf(0.0, 0.0, 1.0))
-                        val dist = sqrt((eye[0] - centre[0]).pow(2) + (eye[1] - centre[1]).pow(2) + (eye[2] - centre[2]).pow(2))
+                        val dist = sqrt((eye[0] - center[0]).pow(2) + (eye[1] - center[1]).pow(2) + (eye[2] - center[2]).pow(2))
                         val pe = doubleArrayOf(aim.ox + aim.dx * dist, aim.oy + aim.dy * dist, aim.oz + aim.dz * dist)
                         misses.add(Math.toDegrees(Rot3.vecAngle(doubleArrayOf(pe[0] - eye[0], pe[1] - eye[1], pe[2] - eye[2]), d)))
                         if (t - lastFixT > 0.5) lostTicks++
@@ -516,7 +516,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                             idTot++
                             val tl = ss.trueLed[tr.spots[k]]
                             if (tl != tr.leds[k]) {
-                                // Under the map's error a neighbour a few pixels away is often the
+                                // Under the map's error a neighbor a few pixels away is often the
                                 // nearer LED; gross errors are a clutter spot or an LED far off.
                                 val (ey, dr) = truth(t)
                                 val rr = CsMath.transpose3(camOf(dr))

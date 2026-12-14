@@ -117,7 +117,7 @@ def blob_leds(tid: np.ndarray, step: np.ndarray, windows: np.ndarray,
 
 def calibrate_latency(tid, frame_t_ns, v, skew_ns, exposure_ns, logp, send_ns, symbols,
                       cfg: DecodeConfig, grid_ms=None) -> tuple[float, list]:
-    """Latency that maximises the number of accepted windows (ties: larger median margin)."""
+    """Latency that maximizes the number of accepted windows (ties: larger median margin)."""
     grid_ms = np.arange(10.0, 42.0, 2.0) if grid_ms is None else grid_ms
     st = sample_start_ns(frame_t_ns, v, skew_ns, cfg)
     scores = []

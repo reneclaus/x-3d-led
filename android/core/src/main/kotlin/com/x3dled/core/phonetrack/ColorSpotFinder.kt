@@ -55,7 +55,7 @@ class ColorSpotFinder(config: SpotFinder.Config = SpotFinder.Config()) {
         const val STEP = 2
 
         /**
-         * The color of the spot centred at ([cx], [cy]) (buffer pixels), as the GPU shader measures
+         * The color of the spot centered at ([cx], [cy]) (buffer pixels), as the GPU shader measures
          * it, into [out] (0..255).
          */
         fun spotColor(rgb: ByteArray, w: Int, h: Int, cx: Float, cy: Float, out: FloatArray) {

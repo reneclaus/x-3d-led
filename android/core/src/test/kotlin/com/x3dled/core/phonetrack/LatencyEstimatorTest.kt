@@ -7,7 +7,7 @@ import kotlin.random.Random
 class LatencyEstimatorTest {
     /**
      * A beam sweeping over LEDs that also dims as the phone walks closer (the spots brighten):
-     * a cross-LED correlation favoured long latencies here; per-LED changes against the others
+     * a cross-LED correlation favored long latencies here; per-LED changes against the others
      * find the true one.
      */
     @Test

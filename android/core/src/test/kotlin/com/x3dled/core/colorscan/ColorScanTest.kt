@@ -233,7 +233,7 @@ class ColorScanTest {
     ): Pair<Array<DoubleArray>, ColorScanSfm> {
         val rnd = Random(5)
         val n = 200
-        // A strand wound up a cone (about 9 cm between neighbours), with some depth jitter.
+        // A strand wound up a cone (about 9 cm between neighbors), with some depth jitter.
         val pts = ArrayList<DoubleArray>()
         var a = 0.0
         for (i in 0 until n) {
@@ -245,11 +245,11 @@ class ColorScanTest {
         }
         val fx = 1400.0
         val sfm = ColorScanSfm(fx, config)
-        val centre = doubleArrayOf(0.0, 0.0, 0.9)
+        val center = doubleArrayOf(0.0, 0.0, 0.9)
         for (k in 0 until 120) {
             val ang = Math.toRadians(150.0 * k / 120)
             val eye = doubleArrayOf(2.3 * cos(ang), 2.3 * sin(ang), 1.1)
-            val (r, t) = lookAt(eye, centre)
+            val (r, t) = lookAt(eye, center)
             val leds = ArrayList<Int>()
             val xn = ArrayList<Double>()
             for (i in 0 until n) {
@@ -489,7 +489,7 @@ class ColorScanTest {
     }
 
     @Test
-    fun coverageHintsInterpolateBetweenStrandNeighbours() {
+    fun coverageHintsInterpolateBetweenStrandNeighbors() {
         val session = ColorScanSession(20)
         // Identified in this frame: LEDs 4 and 6 (5 missing), and 10, 11 (12 extrapolated).
         val u = floatArrayOf(100f, 140f, 300f, 320f)

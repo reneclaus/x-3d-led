@@ -3,7 +3,7 @@ package com.x3dled.core.flashlight
 import kotlin.math.sqrt
 
 /**
- * Converts between the image buffer's normalised coordinates (x/z, y/z with x right and y down in
+ * Converts between the image buffer's normalized coordinates (x/z, y/z with x right and y down in
  * the buffer) and world directions, given the phone's rotation sensor reading. Shared by the
  * flashlight tracker and the lock: both turn camera pixels into directions in the gyro's frame.
  */

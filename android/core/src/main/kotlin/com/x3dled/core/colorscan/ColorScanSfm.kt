@@ -11,8 +11,8 @@ import kotlin.random.Random
  * Incremental structure from motion with known correspondences (decoded LED ids), the Kotlin
  * counterpart of `sim/colorscan/sfm.py`.
  *
- * Keyframes hold identified LEDs in undistorted normalised camera coordinates. [solve]:
- * 1. Initial pair: 8-point essential matrix in RANSAC; the pair maximising inliers x median
+ * Keyframes hold identified LEDs in undistorted normalized camera coordinates. [solve]:
+ * 1. Initial pair: 8-point essential matrix in RANSAC; the pair maximizing inliers x median
  *    triangulation angle (capped at 8 deg) wins.
  * 2. Until nothing registers: PnP (DLT in RANSAC, then Gauss-Newton) for keyframes with >= 8
  *    known LEDs, accepted with >= max(8, 50%) inliers; triangulate LEDs seen by >= 2 registered
@@ -21,7 +21,7 @@ import kotlin.random.Random
  * 3. Final bundle adjustment, drop LEDs with median residual > finalPx and single observations
  *    > 2 x finalPx, adjust again.
  * 4. [Config.strandAssist]: re-place narrow-view and split-view LEDs with a prior from their
- *    strand neighbours (DECISIONS.md S7).
+ *    strand neighbors (DECISIONS.md S7).
  *
  * Convention: x_cam = R X + t. Scale and frame are arbitrary (first keyframe of the initial pair
  * at the origin, its baseline to the second = 1). Not thread-safe.
@@ -45,13 +45,13 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         val huberPx: Double = 4.0,
         val baIterations: Int = 15,
         val maxBaKeyframes: Int = 150,
-        /** Place weakly triangulated / ambiguous LEDs with the help of their strand neighbours. */
+        /** Place weakly triangulated / ambiguous LEDs with the help of their strand neighbors. */
         val strandAssist: Boolean = true,
         /** An LED whose views span less than this is depth-uncertain (strand-assisted). */
         val strandGoodAngleDeg: Double = 8.0,
-        /** Most distance between consecutive LEDs, in median neighbour spacings. */
+        /** Most distance between consecutive LEDs, in median neighbor spacings. */
         val strandMaxLink: Double = 1.25,
-        /** Strand prediction's standard deviation, in median neighbour spacings (per sqrt(gap)). */
+        /** Strand prediction's standard deviation, in median neighbor spacings (per sqrt(gap)). */
         val strandSigma: Double = 0.3,
         /** Free keyframes and stopping tolerance for the adjustments while registering. */
         val maxIncrementalBaKeyframes: Int = 80,
@@ -76,8 +76,8 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     }
 
     class Pose(val r: DoubleArray, val t: DoubleArray) {
-        /** Camera centre in world coordinates. */
-        fun centre(): DoubleArray {
+        /** Camera center in world coordinates. */
+        fun center(): DoubleArray {
             val c = CsMath.mulVec3(CsMath.transpose3(r), t)
             return doubleArrayOf(-c[0], -c[1], -c[2])
         }
@@ -103,7 +103,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
 
     /**
      * Starts from an earlier solution of (some of) these keyframes, e.g. the live map: poses of
-     * keyframes that are present and the points. [solve] then skips initialisation.
+     * keyframes that are present and the points. [solve] then skips initialization.
      */
     fun seed(seedPoses: Map<Long, Pose>, seedPoints: Map<Int, DoubleArray>) {
         for ((id, p) in seedPoses) if (byId.containsKey(id)) poses[id] = Pose(p.r.copyOf(), p.t.copyOf())
@@ -111,9 +111,9 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         originId = poses.keys.minOrNull() ?: -1L
     }
 
-    /** Runs initialisation (if needed), registration and adjustment until nothing changes. */
+    /** Runs initialization (if needed), registration and adjustment until nothing changes. */
     fun solve(finalAdjust: Boolean = true): Boolean {
-        if (poses.isEmpty() && !initialise()) return false
+        if (poses.isEmpty() && !initialize()) return false
         register()
         if (finalAdjust) {
             finalBundle()
@@ -124,13 +124,13 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     }
 
     /**
-     * Removes LEDs that cannot be where they are: at least two strand neighbours within 2 steps
+     * Removes LEDs that cannot be where they are: at least two strand neighbors within 2 steps
      * are placed, yet none is within wire reach (1.4 median spacings per step). Such a point
-     * comes from a consistently mislabelled track (2026-12-10: LEDs 320 and 529, 60-98 cm from
-     * all neighbours); without it the LED is interpolated and asked for again.
+     * comes from a consistently mislabeled track (2026-12-10: LEDs 320 and 529, 60-98 cm from
+     * all neighbors); without it the LED is interpolated and asked for again.
      */
     private fun dropStrandOutliers() {
-        val u = medianNeighbourDistance()
+        val u = medianNeighborDistance()
         if (u.isNaN()) return
         val drop = points.keys.filter { led ->
             val x = points[led]!!
@@ -244,8 +244,8 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     class LedQuality(val views: Int, val inliers: Int, val spreadDeg: Double, val sigma: Double)
 
     /**
-     * One live step on the keyframes added so far (time order): initialise once there is enough
-     * parallax, register new keyframes by PnP seeded with their neighbour's pose, triangulate
+     * One live step on the keyframes added so far (time order): initialize once there is enough
+     * parallax, register new keyframes by PnP seeded with their neighbor's pose, triangulate
      * LEDs with new views, and adjust a window of recent keyframes against a fixed surrounding
      * (every [Config.liveLocalBaEvery] registrations) or a spread of all keyframes (every
      * [Config.liveGlobalBaEvery]). Returns the LEDs whose views or position changed.
@@ -263,7 +263,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         } else if (poses.isEmpty()) {
             if (keyframes.size < config.liveInitMinKeyframes || keyframes.size - lastInitTry < config.liveInitRetryKeyframes) return changed
             lastInitTry = keyframes.size
-            if (!initialise(config.liveInitCandidates)) return changed
+            if (!initialize(config.liveInitCandidates)) return changed
         }
         val newly = ArrayList<Long>()
         for (id in poses.keys) if (indexed.add(id)) newly.add(id)
@@ -388,7 +388,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             }
             for (a in 0 until 3) for (b in 0 until 3) h[3 * a + b] += j[a] * j[b] + j[3 + a] * j[3 + b]
             if (dirs.size < 40 || inl % max(1, lst.size / 40) == 0) {
-                val c = p.centre()
+                val c = p.center()
                 val d = sub(c, x)
                 val n = CsMath.norm(d)
                 dirs.add(doubleArrayOf(d[0] / n, d[1] / n, d[2] / n))
@@ -410,16 +410,16 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     }
 
     /** Median distance between consecutive LEDs (SfM units), or NaN with too few pairs. */
-    fun medianNeighbourDistance(): Double {
+    fun medianNeighborDistance(): Double {
         val d = points.keys.mapNotNull { i -> points[i + 1]?.let { CsMath.norm(sub(points[i]!!, it)) } }
         return if (d.size < 10) Double.NaN else median(d.toDoubleArray())
     }
 
     val registeredCount: Int get() = poses.size
 
-    // ------------------------------------------------------------------ initialisation
+    // ------------------------------------------------------------------ initialization
 
-    private fun initialise(maxCandidates: Int = config.initCandidates): Boolean {
+    private fun initialize(maxCandidates: Int = config.initCandidates): Boolean {
         val kfs = keyframes.sortedBy { it.id }
         val cands = ArrayList<Pair<Int, Int>>()
         for (i in kfs.indices) {
@@ -492,7 +492,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         if (good.size < 25) return null
         val pts = HashMap<Int, DoubleArray>()
         val angles = DoubleArray(good.size)
-        val c2 = Pose(r, t).centre()
+        val c2 = Pose(r, t).center()
         for ((k, gi) in good.withIndex()) {
             val x = triangulate(IDENTITY_POSE, Pose(r, t), p1[2 * gi], p1[2 * gi + 1], p2[2 * gi], p2[2 * gi + 1])
             pts[common[gi]] = x
@@ -621,7 +621,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
                 best = p
             }
         }
-        // a neighbouring keyframe's pose that already explains most points needs no RANSAC
+        // a neighboring keyframe's pose that already explains most points needs no RANSAC
         if (bestIn < 0.8 * m.size) repeat(config.ransacIterations) {
             sample(m.size, idx)
             val p = dltPose(obj, img, idx) ?: return@repeat
@@ -653,7 +653,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
     private fun countInliers(p: Pose, obj: Array<DoubleArray>, img: DoubleArray, thr: Double) =
         obj.indices.count { reprojErr(p, obj[it], img[2 * it], img[2 * it + 1]) < thr }
 
-    /** DLT camera from >= 6 points (object points centred and scaled for conditioning). */
+    /** DLT camera from >= 6 points (object points centered and scaled for conditioning). */
     private fun dltPose(obj: Array<DoubleArray>, img: DoubleArray, idx: IntArray): Pose? {
         val c = DoubleArray(3)
         for (i in idx) for (k in 0 until 3) c[k] += obj[i][k] / idx.size
@@ -757,13 +757,13 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
 
     /**
      * Triangulates one LED from its observations: the widest-baseline pair first, then random
-     * pairs (RANSAC) so that a minority of wrong observations (a mislabelled track, glow on a
+     * pairs (RANSAC) so that a minority of wrong observations (a mislabeled track, glow on a
      * branch) cannot veto an LED that most views agree on. Accepts the point with the most
      * inliers when they are at least [Config.minTriInliers] and a [Config.minTriInlierShare].
      */
     private fun triangulateRobust(lst: List<Pair<Keyframe, Int>>): DoubleArray? {
         val n = lst.size
-        val cs = lst.map { poses[it.first.id]!!.centre() }
+        val cs = lst.map { poses[it.first.id]!!.center() }
         val ps = lst.map { poses[it.first.id]!! }
         val thr = config.triPx * px
         fun tri(i: Int, j: Int): DoubleArray? {
@@ -839,11 +839,11 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
      * apart, except at the joins between strings) to place LEDs the views alone cannot:
      * - An LED seen only from a narrow range of directions (< [Config.strandGoodAngleDeg]) is
      *   well fixed across its rays but not along them. Its position is re-estimated from its rays
-     *   plus a Gaussian prior at the position interpolated from well-placed neighbours, which also
+     *   plus a Gaussian prior at the position interpolated from well-placed neighbors, which also
      *   places LEDs seen from a single direction.
      * - An LED whose views split into several consistent positions (a reflection, a glow spot or
-     *   a mislabelled track also shows its code), so that it was left out or took a position
-     *   that fits neither neighbour, takes the position that fits between its neighbours, when
+     *   a mislabeled track also shows its code), so that it was left out or took a position
+     *   that fits neither neighbor, takes the position that fits between its neighbors, when
      *   one does and it is clearly better supported than the rest.
      * Scan 2026-12-10 (HISTORY.md 6.25): 7-10 more LEDs placed per take, worst error 6 -> 3 cm.
      */
@@ -876,7 +876,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             val vs = views[led]!!
             val pred = predict(led)
             val current = points[led]
-            // A well-triangulated LED that fits neither neighbour may have taken a reflection's
+            // A well-triangulated LED that fits neither neighbor may have taken a reflection's
             // position (its views split, the wrong side had the majority).
             val misfit = led in good && pred != null && links(led, current!!) == 0
             if (led in good && !misfit) continue
@@ -909,7 +909,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         if (vs.size < 2) return 0.0
         val step = max(1, vs.size / 60)
         val d = vs.indices.step(step).map { k ->
-            val c = vs[k].pose.centre()
+            val c = vs[k].pose.center()
             val v = sub(c, x)
             val n = CsMath.norm(v)
             doubleArrayOf(v[0] / n, v[1] / n, v[2] / n)

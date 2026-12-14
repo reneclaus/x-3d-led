@@ -21,12 +21,12 @@ import kotlinx.serialization.json.jsonPrimitive
  * `./gradlew :core:runColorScan --args="<take_dir> [<take_dir> ...] --out positions.json [--tree-out cloud.json] [--dump diag.json]
  * [--keyframes-in tree.kfs] [--keyframes-out tree.kfs] [--max-keyframes N] [--live] [--live-out live.json] [--anchor-stride N]"`
  * (`--dump` writes keyframe observations, poses, track ids and accepted windows for offline
- * diagnosis; `--tree-out` writes the tree-frame [com.x3dled.core.model.LedCloud]: metres, z up, gaps filled;
+ * diagnosis; `--tree-out` writes the tree-frame [com.x3dled.core.model.LedCloud]: meters, z up, gaps filled;
  * `--keyframes-in` adds the takes to a tree's stored [ScanKeyframes] like a rescan on the phone,
  * and `--keyframes-out` writes the combined keyframes; `--live` runs the [LiveMapper] during the
  * replay as the phone does, reports its cost and lag and seeds the final solve from it, and
- * `--live-out` writes when and where each LED was localised; `--simulate-off` replays the take as if
- * localised LEDs other than every `--anchor-stride`-th had been turned off; `--prior-cloud tree.json`
+ * `--live-out` writes when and where each LED was localized; `--simulate-off` replays the take as if
+ * localized LEDs other than every `--anchor-stride`-th had been turned off; `--prior-cloud tree.json`
  * starts a rescan's live map from the tree's map as the phone does; `--no-gate` turns off geometry-gated
  * decoding in the live map)
  */
@@ -219,7 +219,7 @@ object ColorScanMain {
             }
         )
         if (dump != null) {
-            // Keyframe observations (normalised coordinates), poses and points, for offline diagnosis.
+            // Keyframe observations (normalized coordinates), poses and points, for offline diagnosis.
             dump.printWriter().use { w ->
                 w.print("{\"fx\": ${all.fxPixels}, \"keyframes\": [")
                 keyframes.forEachIndexed { k, (id, leds, xn) ->
@@ -333,7 +333,7 @@ private class LiveStats {
         println(
             "$name live: ${updateMs.size} updates, ms p50 %.1f p95 %.1f max %.1f, total %.1f s over %.1f s scan; ".format(
                 q(u, 0.5), q(u, 0.95), u.lastOrNull() ?: Double.NaN, u.sum() / 1e3, dur
-            ) + "first pose at %.1f s, keyframe lag p50 %.0f ms p95 %.0f ms; registered %d/%d, localised %d".format(
+            ) + "first pose at %.1f s, keyframe lag p50 %.0f ms p95 %.0f ms; registered %d/%d, localized %d".format(
                 (firstPoseNs - startNs) / 1e9, q(l, 0.5), q(l, 0.95), mapper.registeredCount, mapper.keyframeCount, mapper.localizedCount
             )
         )
@@ -341,11 +341,11 @@ private class LiveStats {
             val t = f * dur
             "%.0f s: %d".format(t, countAt.lastOrNull { it.first <= t }?.second ?: 0)
         }
-        println("  localised over time: ${marks.joinToString(", ")}")
+        println("  localized over time: ${marks.joinToString(", ")}")
     }
 
     fun json(name: String, mapper: LiveMapper) =
-        "{\"take\": \"$name\", \"metresPerUnit\": ${mapper.metresPerUnit}, \"events\": [${events.joinToString(",")}], " +
+        "{\"take\": \"$name\", \"metersPerUnit\": ${mapper.metersPerUnit}, \"events\": [${events.joinToString(",")}], " +
             "\"updateMs\": ${updateMs.joinToString(",", "[", "]")}}"
 }
 
@@ -368,7 +368,7 @@ private class OffSimulation(
             val l = lab[i]
             l >= 0 && mapper.offSinceNs[l] != Long.MAX_VALUE && f.timeNs >= mapper.offSinceNs[l] + delay
         }
-        // An off LED's glow on nearby foliage (unlabelled blobs) goes dark with it.
+        // An off LED's glow on nearby foliage (unlabeled blobs) goes dark with it.
         val glowR2 = GLOW_PX * GLOW_PX
         val keep = (0 until f.n).filter { i ->
             !dark[i] && (lab[i] >= 0 || (0 until f.n).none { j -> dark[j] && sq(f.u[i] - f.u[j]) + sq(f.v[i] - f.v[j]) < glowR2 })

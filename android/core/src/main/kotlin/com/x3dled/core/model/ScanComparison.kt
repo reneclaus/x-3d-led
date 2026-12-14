@@ -13,7 +13,7 @@ enum class LedChange {
     /** Measured before and now, but at a different place. */
     MOVED,
 
-    /** Not measured now (an estimate from its neighbours, or not seen at all). */
+    /** Not measured now (an estimate from its neighbors, or not seen at all). */
     MISSING
 }
 
@@ -24,7 +24,7 @@ class ScanComparison(val changes: List<LedChange>, val hadPrevious: Boolean) {
     val missing: Int get() = count(LedChange.MISSING)
 
     companion object {
-        /** Distance (metres) above which a re-measured LED counts as moved. */
+        /** Distance (meters) above which a re-measured LED counts as moved. */
         const val MOVED_THRESHOLD_M = 0.05
 
         /**

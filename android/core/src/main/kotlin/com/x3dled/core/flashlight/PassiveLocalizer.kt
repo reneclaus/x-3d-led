@@ -100,7 +100,7 @@ class PassiveLocalizer(
         /** Also seed from the whole-tree-in-view guess (scored by [scorer]); 0 for none. */
         val medianSeeds: Int = 6,
         /** A Hough cell is compared with this many heading cells on each side of it. */
-        val houghNeighbourBins: Int = 14,
+        val houghNeighborBins: Int = 14,
         /** With a heading hint (the session's heading), only headings this close are searched and accepted. */
         val yawHintTolDeg: Double = 15.0,
         /**
@@ -184,7 +184,7 @@ class PassiveLocalizer(
 
     private val mapped = cloud.leds.indices.filter { cloud.leds[it].status != LedStatus.UNSEEN }.toIntArray()
     private val allPts = Array(mapped.size) { k -> cloud.leds[mapped[k]].let { doubleArrayOf(it.x, it.y, it.z) } }
-    private val centre = DoubleArray(3) { a -> allPts.sumOf { it[a] } / allPts.size.coerceAtLeast(1) }
+    private val center = DoubleArray(3) { a -> allPts.sumOf { it[a] } / allPts.size.coerceAtLeast(1) }
     private val cone = TreeCone(allPts)
     private val treeRadius = allPts.maxOfOrNull { cone.radiusAt(it[2]) } ?: 0.0
     private val treeHeight = (allPts.maxOfOrNull { it[2] } ?: 0.0) - (allPts.minOfOrNull { it[2] } ?: 0.0)
@@ -200,7 +200,7 @@ class PassiveLocalizer(
     private var touched = IntArray(1 shl 14)
     private var touchedCount = 0
 
-    // Per call: the lit LEDs and the spots (normalised camera coordinates).
+    // Per call: the lit LEDs and the spots (normalized camera coordinates).
     private var pts: Array<DoubleArray> = allPts
     private var nSpots = 0
     private var sx = DoubleArray(0)
@@ -280,7 +280,7 @@ class PassiveLocalizer(
          * Around each seed, a grid over azimuth, distance, height and heading (two rounds, the
          * second at half the steps and a tighter gate); returns the best of the seed's grid, or with
          * [keep] > 1 the best of that many distinct first-round cells (the first round's wide gate
-         * can favour a wrong cell when the tree is densely lit).
+         * can favor a wrong cell when the tree is densely lit).
          */
         fun polishMany(seed: Hyp, keep: Int): List<Pair<Hyp, Int>> {
             val scale = gateScale(seed.eye())
@@ -402,7 +402,7 @@ class PassiveLocalizer(
             if (DEBUG) {
                 println(
                     "  track: seed=${seed.eye().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(seed.yaw * 180 / PI)} " +
-                        "-> inl=${c.ev.inliers}/${c.ev.inTree} eye=${c.pose.centre().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(yawOf(m, c.pose) * 180 / PI)}"
+                        "-> inl=${c.ev.inliers}/${c.ev.inTree} eye=${c.pose.center().joinToString { "%.2f".format(it) }} yaw=${"%.1f".format(yawOf(m, c.pose) * 180 / PI)}"
                 )
             }
             if (accepts(c.ev, runnerUp = 0)) {
@@ -435,10 +435,10 @@ class PassiveLocalizer(
                 cands.filter { hint == null || kotlin.math.abs(wrap(yawOf(m, it.pose) - hint)) <= tol }
                     .maxWithOrNull(compareBy<Cand> { it.ev.inliers }.thenByDescending { it.ev.rmsPx })
                     ?: return null
-            val eye = best.pose.centre()
+            val eye = best.pose.center()
             val runnerUp =
                 maxOf(
-                    cands.filter { c -> dist(c.pose.centre(), eye) > config.distinctM }.maxOfOrNull { it.ev.inliers } ?: 0,
+                    cands.filter { c -> dist(c.pose.center(), eye) > config.distinctM }.maxOfOrNull { it.ev.inliers } ?: 0,
                     polished.drop(config.refineK).filter { (h, _) -> dist(h.eye(), eye) > config.distinctM }.maxOfOrNull { it.second } ?: 0
                 )
             val ok = accepts(best.ev, runnerUp)
@@ -454,7 +454,7 @@ class PassiveLocalizer(
 
         var localMiss: Outcome? = null
         if (near != null && config.hough && config.localSearch) {
-            // The phone moved too far for tracking: search the neighbourhood of the last fix.
+            // The phone moved too far for tracking: search the neighborhood of the last fix.
             val e = near.eye
             val az = atan2(e[1], e[0])
             val d = hypot(e[0], e[1])
@@ -495,7 +495,7 @@ class PassiveLocalizer(
             val hyps = hypotheses(m).filter { yawHint == null || kotlin.math.abs(wrap(it.yaw - yawHint)) <= tolRad }
             if (DEBUG) println("  hypotheses: ${ms(tM)} ms, ${hyps.size}")
             val scores = score(hyps, config.scoreGatePx)
-            // The best few, at most one per azimuth neighbourhood.
+            // The best few, at most one per azimuth neighborhood.
             val order = hyps.indices.sortedByDescending { scores[it] }
             val picked = ArrayList<Int>()
             for (k in order) {
@@ -520,7 +520,7 @@ class PassiveLocalizer(
                 if (DEBUG) {
                     println(
                         "  cand polished=${h.eye().joinToString { "%.2f".format(it) }} score=$sc -> inl=${it.ev.inliers} " +
-                            "eye=${it.pose.centre().joinToString { "%.2f".format(it) }}"
+                            "eye=${it.pose.center().joinToString { "%.2f".format(it) }}"
                     )
                 }
             }
@@ -529,7 +529,7 @@ class PassiveLocalizer(
         var found = decide(cands, polished, yawHint, tolRad, prior != null, true, "found")
         if (found?.fix == null) {
             val more = tiltRetry(polished)
-            if (DEBUG) for (c in more) println("  tilt cand -> inl=${c.ev.inliers} eye=${c.pose.centre().joinToString { "%.2f".format(it) }}")
+            if (DEBUG) for (c in more) println("  tilt cand -> inl=${c.ev.inliers} eye=${c.pose.center().joinToString { "%.2f".format(it) }}")
             found = decide(cands + more, polished, yawHint, tolRad, prior != null, true, "found", retried = more) ?: found
         }
         return found
@@ -625,9 +625,9 @@ class PassiveLocalizer(
      * looks at the same point of the tree (on its axis, at the tree's distance).
      */
     private fun fixOf(m: DoubleArray, rawM: DoubleArray, pose: CamPose, ev: Eval): Fix {
-        val c = pose.centre()
+        val c = pose.center()
         val yaw = yawOf(m, pose)
-        val dist = sqrt((centre[0] - c[0]) * (centre[0] - c[0]) + (centre[1] - c[1]) * (centre[1] - c[1]) + (centre[2] - c[2]) * (centre[2] - c[2]))
+        val dist = sqrt((center[0] - c[0]) * (center[0] - c[0]) + (center[1] - c[1]) * (center[1] - c[1]) + (center[2] - c[2]) * (center[2] - c[2]))
         // Camera axis in the tree frame: the third row of R (R^T z).
         val target = DoubleArray(3) { c[it] + dist * pose.r[6 + it] }
         val rh = poseFrom(m, yaw, c).r
@@ -741,7 +741,7 @@ class PassiveLocalizer(
      * elevation (known from the sensor's tilt, whatever the heading) fixes the height,
      * `h = z_j - rho_j tan(el_i)`, and the bearings fix the heading, `yaw = br_j - br_i`. Every
      * pair votes; at the right (az, d) the true pairs pile up in one (h, yaw) cell. Returns the
-     * best cell of each (az, d) as a hypothesis, strongest first, one per neighbourhood.
+     * best cell of each (az, d) as a hypothesis, strongest first, one per neighborhood.
      */
     private class Peak(val az: Double, val d: Double, val h: Double, val yaw: Double, val votes: Int)
 
@@ -765,7 +765,7 @@ class PassiveLocalizer(
 
     /**
      * @param tolRad with a [yawHint], the heading window's half-width.
-     * @param azCentre with [azHalf], only azimuths this close are searched (else all).
+     * @param azCenter with [azHalf], only azimuths this close are searched (else all).
      * @param dMin with [dMax], the distances searched (else [Config.houghDistMin]..[Config.houghDistMax]).
      */
     private fun houghHypotheses(
@@ -773,7 +773,7 @@ class PassiveLocalizer(
         yawHint: Double?,
         voters: Array<DoubleArray>,
         tolRad: Double,
-        azCentre: Double = 0.0,
+        azCenter: Double = 0.0,
         azHalf: Double = PI,
         dMin: Double = config.houghDistMin,
         dMax: Double = config.houghDistMax,
@@ -816,7 +816,7 @@ class PassiveLocalizer(
             k0Az = 0
             nAz = nAzAll
         } else {
-            val kc = kotlin.math.round(azCentre / azStep).toInt()
+            val kc = kotlin.math.round(azCenter / azStep).toInt()
             val kh = minOf(nAzAll / 2, kotlin.math.ceil(azHalf / azStep).toInt())
             k0Az = kc - kh
             nAz = minOf(nAzAll, 2 * kh + 1)
@@ -861,7 +861,7 @@ class PassiveLocalizer(
             ns, te, bs, leds.size, DoubleArray(3 * leds.size) { leds[it / 3][it % 3] },
             DoubleArray(nAz) { (k0Az + it) * azStep }, dists.toDoubleArray(), firstRow,
             nRows, c.houghHMin, c.houghHStep, nY, yawStep, hintBin, if (yawHint == null) nY else tolBins,
-            c.houghNeighbourBins, c.houghBackM
+            c.houghNeighborBins, c.houghBackM
         )
         val res = houghResult.also { it.ensure(job.cells) }
         val gpu = scorer.hough
@@ -1031,7 +1031,7 @@ class PassiveLocalizer(
     private fun refine(start: CamPose, gatesPx: DoubleArray): CamPose {
         var pose = start
         for (g in gatesPx) {
-            val (si, lj) = match(pose, g, unique = g <= 8.0 * gateScale(pose.centre()))
+            val (si, lj) = match(pose, g, unique = g <= 8.0 * gateScale(pose.center()))
             if (si.size < 6) return pose
             val obj = Array(si.size) { pts[lj[it]] }
             val img = DoubleArray(2 * si.size)
@@ -1049,12 +1049,12 @@ class PassiveLocalizer(
      * [Config.mapErrM], which is more pixels the closer the camera is.
      */
     private fun gateScale(eye: DoubleArray): Double {
-        val d = sqrt((eye[0] - centre[0]) * (eye[0] - centre[0]) + (eye[1] - centre[1]) * (eye[1] - centre[1]) + (eye[2] - centre[2]) * (eye[2] - centre[2]))
+        val d = sqrt((eye[0] - center[0]) * (eye[0] - center[0]) + (eye[1] - center[1]) * (eye[1] - center[1]) + (eye[2] - center[2]) * (eye[2] - center[2]))
         return (fx * config.mapErrM / d.coerceAtLeast(0.3) / config.inlierPx).coerceIn(1.0, config.maxGateScale)
     }
 
     private fun evaluate(pose: CamPose): Eval {
-        val gate = config.inlierPx * gateScale(pose.centre())
+        val gate = config.inlierPx * gateScale(pose.center())
         val (si, lj) = match(pose, gate, unique = true)
         var s = 0.0
         for (k in si.indices) {
@@ -1092,7 +1092,7 @@ class PassiveLocalizer(
             if (kotlin.math.abs(q[0]) <= hx && kotlin.math.abs(q[1]) <= hy) inView++
         }
         val chance = if (bw * bh < 1.0) 0.0 else inTree * minOf(1.0, inView * PI * gate * gate / (bw * bh))
-        val c = pose.centre()
+        val c = pose.center()
         return Eval(si.size, inTree, rms, hypot(c[0], c[1]), c[2], chance, gate)
     }
 

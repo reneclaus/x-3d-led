@@ -148,7 +148,7 @@ object FlashlightReplayMain {
             }
             // ...against where this frame's own fix says the camera looks.
             val seen = step.outcome.fix?.pose?.let { p ->
-                val c = p.centre()
+                val c = p.center()
                 val dist = kotlin.math.sqrt(c[0] * c[0] + c[1] * c[1] + (c[2] - 0.9) * (c[2] - 0.9))
                 DoubleArray(3) { c[it] + dist * p.r[6 + it] }
             }
@@ -165,7 +165,7 @@ object FlashlightReplayMain {
                     val hy = seen[1] - e[1]
                     val hn = kotlin.math.hypot(hx, hy).coerceAtLeast(1e-6)
                     val side = ((beamBefore[0] - seen[0]) * -hy + (beamBefore[1] - seen[1]) * hx) / hn
-                    val c = step.outcome.fix!!.pose.centre()
+                    val c = step.outcome.fix!!.pose.center()
                     println(
                         "beamlog %.2f err=%.2f up=%+.2f side=%+.2f tilt=%+.2f,%+.2f d=%.2f h=%.2f yaw=%.2f turn=%.1f camh=%.2f camd=%.2f".format(
                             (f.timeNs - t0) / 1e9, errDeg, Math.toDegrees((beamBefore[2] - seen[2]) / dist), Math.toDegrees(side / dist),

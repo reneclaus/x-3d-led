@@ -39,7 +39,7 @@ class PassiveLocalizerTest {
         val look = lookAt(eye, target)
         val roll = CsMath.rodrigues(doubleArrayOf(0.0, 0.0, rnd.nextDouble(-0.15, 0.15)))
         val r = CsMath.mul3(roll, look.r)
-        val pose = withCentre(r, eye)
+        val pose = withCenter(r, eye)
         val gyro = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(0.0, 0.0, -gyroYaw)), sensorRot(pose, cam.sensorOrientation))
         return Scene(pose, eye, gyro, gyroYaw)
     }
@@ -128,7 +128,7 @@ class PassiveLocalizerTest {
         // The phone turned a little and moved 5 cm since the last fix.
         val turn = CsMath.rodrigues(doubleArrayOf(0.02, -0.06, 0.03))
         val eye2 = doubleArrayOf(s.eye[0] + 0.03, s.eye[1] - 0.04, s.eye[2])
-        val pose2 = withCentre(CsMath.mul3(turn, s.pose.r), eye2)
+        val pose2 = withCenter(CsMath.mul3(turn, s.pose.r), eye2)
         val rot2 = CsMath.mul3(CsMath.rodrigues(doubleArrayOf(0.0, 0.0, -s.yaw)), sensorRot(pose2, 0))
         val s2 = Scene(pose2, eye2, rot2, s.yaw)
         val out = loc.locate(spots(s2, cam0, null, rnd), s2.rot, null, PassiveLocalizer.Prior(s.eye, s.yaw))
@@ -212,7 +212,7 @@ class PassiveLocalizerTest {
                 hypot((q[0] / (2 * cam0.tanHalfX) + 0.5) * w - sp.x[i], (q[1] / (2 * cam0.tanHalfY) + 0.5) * h - sp.y[i])
             }.minOrNull() ?: 99.0
         }.sorted()
-        // Spots sit on LEDs (merged neighbours land between them).
+        // Spots sit on LEDs (merged neighbors land between them).
         assertTrue(dists[dists.size / 2] < 0.5)
         assertTrue(sp.count > 150)
         val out = PassiveLocalizer(cloud, CameraGeometry(cam0), w, h).locate(sp, s.rot, null)
@@ -267,10 +267,10 @@ class PassiveLocalizerTest {
             val right = norm(CsMath.cross(f, doubleArrayOf(0.0, 0.0, 1.0)))
             val down = CsMath.cross(f, right)
             val r = doubleArrayOf(right[0], right[1], right[2], down[0], down[1], down[2], f[0], f[1], f[2])
-            return withCentre(r, c)
+            return withCenter(r, c)
         }
 
-        fun withCentre(r: DoubleArray, c: DoubleArray): CamPose {
+        fun withCenter(r: DoubleArray, c: DoubleArray): CamPose {
             val rc = CsMath.mulVec3(r, c)
             return CamPose(r, doubleArrayOf(-rc[0], -rc[1], -rc[2]))
         }

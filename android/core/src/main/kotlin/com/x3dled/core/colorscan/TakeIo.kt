@@ -32,7 +32,7 @@ object TakeIo {
     const val VERSION = 1
 
     /**
-     * Per-blob float fields in order; u/v are pixel-centre coordinates in sensor orientation,
+     * Per-blob float fields in order; u/v are pixel-center coordinates in sensor orientation,
      * r/g/b the intensity-weighted color and hr/hg/hb the mean color of the unsaturated
      * above-half-level pixels ("halo" color, 0 when all are saturated; DECISIONS.md S4).
      * Takes before 2026-12-10 have only the first 10 (floatsPerBlob in the header says which).

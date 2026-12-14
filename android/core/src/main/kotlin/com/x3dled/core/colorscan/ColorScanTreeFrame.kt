@@ -10,19 +10,19 @@ import kotlin.math.sqrt
 
 /**
  * Puts a color-scan reconstruction (arbitrary SfM frame and scale) into the app's tree frame:
- * metres, z up, then gap filling along the strand and [TreeNormalizer].
+ * meters, z up, then gap filling along the strand and [TreeNormalizer].
  *
  * - **Up**: preferably gravity (game rotation vector) at each keyframe, turned into world
- *   coordinates by the keyframe's pose and averaged. Without IMU data: the camera centres of a
+ *   coordinates by the keyframe's pose and averaged. Without IMU data: the camera centers of a
  *   walk around the tree lie roughly on a horizontal circle, so their plane's normal is
  *   vertical; the phone's own "up" (portrait top) averaged over the keyframes gives its sign,
  *   and is the fallback when the walk is too short to span a plane.
- * - **Scale**: the median distance between neighbouring LEDs on the strand, which the user's
+ * - **Scale**: the median distance between neighboring LEDs on the strand, which the user's
  *   string fixes (Tree6: 9.3 cm, HISTORY.md 6.23).
  */
 object ColorScanTreeFrame {
     /** Median distance between consecutive LEDs on the Tree6 string (Tree6 truth, 545 pairs). */
-    const val DEFAULT_NEIGHBOUR_SPACING_M = 0.093
+    const val DEFAULT_NEIGHBOR_SPACING_M = 0.093
 
     class Alignment(
         /** World (SfM) up, unit. */
@@ -30,7 +30,7 @@ object ColorScanTreeFrame {
         val upMethod: String,
         /** Angle between the path-plane normal and the mean phone-up (deg), NaN if not used. */
         val upDisagreementDeg: Double,
-        /** Metres per SfM unit. */
+        /** Meters per SfM unit. */
         val scale: Double,
         val scaleMethod: String,
         /** SfM -> tree rotation (row-major 3x3), applied before [scale]. */
@@ -50,27 +50,27 @@ object ColorScanTreeFrame {
     fun align(
         result: ColorScanSolve.Result,
         upCam: DoubleArray,
-        neighbourSpacingM: Double = DEFAULT_NEIGHBOUR_SPACING_M,
+        neighborSpacingM: Double = DEFAULT_NEIGHBOR_SPACING_M,
         /** Measured up (unit, camera coordinates) per keyframe id, e.g. from [gravityUpCamera]. */
         gravityUpCam: Map<Long, DoubleArray> = emptyMap()
     ): Alignment {
         // Mean phone-up in world coordinates.
         val meanUp = DoubleArray(3)
-        val centres = ArrayList<DoubleArray>()
+        val centers = ArrayList<DoubleArray>()
         for (p in result.poses.values) {
             val u = CsMath.mulVec3(CsMath.transpose3(p.r), upCam)
             for (k in 0 until 3) meanUp[k] += u[k]
-            centres.add(p.centre())
+            centers.add(p.center())
         }
         val up0 = unit(meanUp) ?: doubleArrayOf(0.0, 0.0, 1.0)
         var up = up0
         var method = "phone-up"
         var disagreement = Double.NaN
-        if (centres.size >= 10) {
+        if (centers.size >= 10) {
             val m = DoubleArray(3)
-            for (c in centres) for (k in 0 until 3) m[k] += c[k] / centres.size
+            for (c in centers) for (k in 0 until 3) m[k] += c[k] / centers.size
             val cov = DoubleArray(9)
-            for (c in centres) {
+            for (c in centers) {
                 for (r in 0 until 3) for (q in 0 until 3) cov[r * 3 + q] += (c[r] - m[r]) * (c[q] - m[q])
             }
             val (u, s, _) = CsMath.svd3(cov)
@@ -102,7 +102,7 @@ object ColorScanTreeFrame {
         }
         val rot = rotationTo(up, doubleArrayOf(0.0, 0.0, 1.0))
 
-        // Scale from neighbouring LEDs.
+        // Scale from neighboring LEDs.
         val d = ArrayList<Double>()
         for ((i, p) in result.points) {
             val q = result.points[i + 1] ?: continue
@@ -111,20 +111,20 @@ object ColorScanTreeFrame {
         val scale: Double
         val scaleMethod: String
         if (d.size >= 10) {
-            scale = neighbourSpacingM / d.sorted()[d.size / 2]
-            scaleMethod = "neighbour-spacing ${d.size} pairs"
+            scale = neighborSpacingM / d.sorted()[d.size / 2]
+            scaleMethod = "neighbor-spacing ${d.size} pairs"
         } else {
             // Fallback: the camera walked about 2 m from the LEDs.
             val pc = DoubleArray(3)
             for (p in result.points.values) for (k in 0 until 3) pc[k] += p[k] / result.points.size
-            val r = centres.map { dist(it, pc) }.sorted()
+            val r = centers.map { dist(it, pc) }.sorted()
             scale = if (r.isEmpty()) 1.0 else 2.0 / r[r.size / 2]
             scaleMethod = "camera-distance-2m"
         }
         return Alignment(up, method, disagreement, scale, scaleMethod, rot)
     }
 
-    /** Tree-frame [LedCloud]: measured LEDs plus [fillGaps] interpolation, normalised. */
+    /** Tree-frame [LedCloud]: measured LEDs plus [fillGaps] interpolation, normalized. */
     fun toLedCloud(
         result: ColorScanSolve.Result,
         alignment: Alignment,
@@ -149,7 +149,7 @@ object ColorScanTreeFrame {
     }
 
     /**
-     * Places LEDs that were not measured along the strand: between measured neighbours a < i < b
+     * Places LEDs that were not measured along the strand: between measured neighbors a < i < b
      * by Catmull-Rom through the next measured LEDs on each side (gaps up to 8) or linearly;
      * up to [MAX_EXTRAPOLATION] steps past either end along the last measured step; UNSEEN
      * beyond that (a WLED LED count larger than the string).

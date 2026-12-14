@@ -39,7 +39,7 @@ interface LockSource {
 /**
  * Plays the [LockSweep] on the tree and watches it with the back camera: the camera looks at the
  * tree, the sweep tells which LED is which (see [LockDecoder]), and PnP gives the phone's position,
- * which the projection uses as the viewer's eye and the flashlight as its origin. The rotation sensor stabilises the
+ * which the projection uses as the viewer's eye and the flashlight as its origin. The rotation sensor stabilizes the
  * image against hand shake.
  */
 class LockTracker(private val context: Context) : LockSource {

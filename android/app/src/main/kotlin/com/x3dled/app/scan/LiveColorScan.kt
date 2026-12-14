@@ -30,7 +30,7 @@ import kotlin.math.abs
  *
  * Keyframes go, about a second after capture (once their labels have settled), to a
  * [LiveMapper] on a second thread that builds the 3D map as the user walks (DECISIONS.md S8);
- * LEDs it has localised are turned off except tracking anchors ([ledStates], DECISIONS.md S9). Once a
+ * LEDs it has localized are turned off except tracking anchors ([ledStates], DECISIONS.md S9). Once a
  * keyframe has a pose, the map lists for each of its unidentified blobs the few LEDs that can be
  * there, and the worker decodes the blob's track against just those (geometry-gated decoding,
  * DECISIONS.md S6). [solve] runs the final SfM once the take has stopped, starting from the live map.
@@ -69,7 +69,7 @@ class LiveColorScan(
         val unseen: Int = 0,
         /** Where not-yet-captured LEDs should be in the latest frame: (u, v, radius) triples. */
         val hints: FloatArray = FloatArray(0),
-        /** Live map: keyframes registered of those handed over, LEDs localised, LEDs turned off. */
+        /** Live map: keyframes registered of those handed over, LEDs localized, LEDs turned off. */
         val mapRegistered: Int = 0,
         val mapKeyframes: Int = 0,
         val localized: Int = 0,
@@ -127,7 +127,7 @@ class LiveColorScan(
         val updateMs: Double = 0.0
     )
 
-    /** Per-LED drive states for the LED driver (read every step); null until any LED is localised. */
+    /** Per-LED drive states for the LED driver (read every step); null until any LED is localized. */
     @Volatile private var ledStatesNow: ByteArray? = null
 
     fun ledStates(): ByteArray? = ledStatesNow
@@ -322,7 +322,7 @@ class LiveColorScan(
         // Coverage every 6th frame (10 Hz is plenty for the overlay).
         val prev = snapshot
         val cov = if (frames % 6 == 1L) session.coverageCounts() else null
-        // Strand neighbours of an unlocalised LED may be dark: interpolate across anchors.
+        // Strand neighbors of an unlocalized LED may be dark: interpolate across anchors.
         val hints = if (cov != null) session.coverageHints(frame, res.leds, maxOf(3, anchorStride)) else prev.hints
         snapshot =
             Snapshot(
@@ -409,7 +409,7 @@ class LiveColorScan(
         }
     }
 
-    /** Publishes the mapper's localised LEDs to coverage and its off mask to the LED driver. */
+    /** Publishes the mapper's localized LEDs to coverage and its off mask to the LED driver. */
     private fun publish(m: LiveMapper) {
         if (m.registeredCount > 0 || prior.isNotEmpty()) session.liveLocalized = m.localized
         val states = m.driveStates()
@@ -431,7 +431,7 @@ class LiveColorScan(
      * seconds on the phone, more for a rescan).
      */
     fun solve(
-        neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M
+        neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
     ): TreeSolve {
         val fx = if (fxCount > 0) fxSum / fxCount else 1.43 * streamW / 2
         val gravity = HashMap<Long, DoubleArray>()
@@ -462,7 +462,7 @@ class LiveColorScan(
         // from the tree's map): seconds instead of minutes, and registration from scratch is
         // unreliable once LEDs have gone dark (HISTORY.md 6.31).
         val m = mapper?.takeIf { !mapFailed }
-        return TreeSolve.solve(kfs, neighbourSpacingM, seed = m?.seedOrNull(), seedMinPoints = m?.expectedPoints ?: 0)
+        return TreeSolve.solve(kfs, neighborSpacingM, seed = m?.seedOrNull(), seedMinPoints = m?.expectedPoints ?: 0)
     }
 
     /** Decoder statistics for the take's colorscan.json. */

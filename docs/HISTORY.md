@@ -168,7 +168,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Rationale**: Decoupling expansion duration (`speed`) from launch frequency (`fireworkFrequency`) with jittered slots lets multiple fireworks ignite simultaneously, while `fireworkMaxSize` caps burst radius and `fireworkFadeWithSize` toggles between a high-intensity initial pop `(1 - age)^2.4` and steady plateau brightness as shells expand.
 
 ### 6.6 `AnimationPlaybackService` / `PlaybackController` Re-entrancy Guard (`notifyService = false`)
-- **Finding on Pixel 8a**: While connected to WLED, `PlaybackController.pause()` sent `ACTION_PAUSE` to `AnimationPlaybackService.onStartCommand()`, which called `controller.pause()` back, re-sending `ACTION_PAUSE` in an infinite loop (~160 starts/sec) and immediately cancelling any subsequent `play()`.
+- **Finding on Pixel 8a**: While connected to WLED, `PlaybackController.pause()` sent `ACTION_PAUSE` to `AnimationPlaybackService.onStartCommand()`, which called `controller.pause()` back, re-sending `ACTION_PAUSE` in an infinite loop (~160 starts/sec) and immediately canceling any subsequent `play()`.
 - **Decision**: Added `notifyService: Boolean = true` to `PlaybackController.play/pause/stop`, set `isPlaying` synchronously before launching the render loop, and passed `notifyService = false` when `AnimationPlaybackService.onStartCommand` delegates back to `PlaybackController`. Also switched the notification Play/Pause action to `PendingIntent.getForegroundService` on Android O+.
 
 ### 6.7 Rescan Missing-LED Emphasis, Dynamic Feedback & Branch-Shift-Tolerant Merge
@@ -253,7 +253,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Decisions**:
   1. `GlBlobExtractor` reads the shader's atomic counter (which keeps counting past capacity). If a frame overflowed, it grows the SSBO (power of two, 8,192 initial, 65,536 max) and re-runs only the NMS pass, so detection is complete and deterministic. Peak ties are ordered by `(v, u)` to mirror the CPU scan order. On-device check against the CPU detector: 99.98% of blobs identical (worst frame 99.3%, peak ties at the 280 cutoff).
   2. Rescans flash gap brackets (`RescanGuidance.selectGapBrackets`): the `MEASURED` LEDs just before and after every non-measured run. They use the anchor role but stay lit until individually saturated, not merely localizable. Farthest-point anchors become a top-up (`48 - brackets`, at least 24) to keep the first rotation near one group.
-  3. `CloudMerger` drops the interpolated-position gate and the merge-time chord rule. Agreeing LEDs (<= 10 cm) are fused. Conflicts keep the position that better fits the strand-length bound (`|p_i - p_j| <= spacing * |i - j| + tolerance`, spacing = 1.15 x p90 of consecutive measured distances, tolerance = max(5 cm, 3 x alignment RMS)) against the nearest two rescanned neighbours per side; ties go to the rescan. Rescan-only LEDs are accepted unless they break that bound with their nearest neighbour on every side or with most checked neighbours (worst offender removed first, iteratively). `StrandPriorProcessor` then only interpolates. `MergeResult.correctedBaseCount` reports replaced base positions.
+  3. `CloudMerger` drops the interpolated-position gate and the merge-time chord rule. Agreeing LEDs (<= 10 cm) are fused. Conflicts keep the position that better fits the strand-length bound (`|p_i - p_j| <= spacing * |i - j| + tolerance`, spacing = 1.15 x p90 of consecutive measured distances, tolerance = max(5 cm, 3 x alignment RMS)) against the nearest two rescanned neighbors per side; ties go to the rescan. Rescan-only LEDs are accepted unless they break that bound with their nearest neighbor on every side or with most checked neighbors (worst offender removed first, iteratively). `StrandPriorProcessor` then only interpolates. `MergeResult.correctedBaseCount` reports replaced base positions.
   4. `:core:test` now includes the JUnit vintage engine: `RescanGuidanceTest` and `AnimationEngineTest` use JUnit 4 annotations and had silently never run. One stale expectation in `freshScanDriftAnchorsAreSpatiallySpacedAndOtherSaturatedLedsTurnOff` was corrected (`totalLockedLeds` counts `TARGET_LOCKED`).
 - **Result (Tree6 rescan merged onto the phone-like fresh cloud, scored against the independent desktop reconstruction)**: measured 524 -> 550, LEDs within 10 cm 433 -> 454, LEDs off by > 20 cm 44 -> 43, newly measured LEDs within 10 cm 32 -> 50 (3 new ones > 20 cm off). Onto the clean 567-LED fresh cloud: 582 -> 584. This recording predates brackets, so their effect is covered only by unit tests until the next real rescan.
 
@@ -262,7 +262,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Decision (permanent)**: `ArCoreFramePoseSource` runs ARCore with `Session.Feature.SHARED_CAMERA`. The app opens the camera and capture session (following ARCore's shared-camera sample) and ARCore takes over the repeating request and auto-exposure once resumed. Every live frame records ARCore's `exposureTimeNs` / `sensitivityIso` in `ScanFrameMeta`, and `session.json` carries an `experiments` record.
 - **Experiments (opt-in switches on the Scan screen, persisted in `ScanExperimentSettings`)**. Each is self-contained so it can be deleted or made permanent:
   1. **LED brightness calibration** (`LedBrightnessCalibration.kt`; `ScanOrchestrator.runBrightnessCalibration`). Runs after the sync preamble, before encoding (~10–20 s; the user holds still). It waits for the live sync estimate and keeps the LEDs off for at least 600 ms so the sync window only sees the preamble. Then, for each flash color class (`WHITE` for the gray anchors, `ORANGE`, `MAGENTA`, `GREEN`) and two lit-LED densities (`SPARSE` = N/16, `DENSE` = min(240, N/3)), it alternates 240 ms all-OFF / subset-ON holds. Each ON window is measured as LED blobs in ON minus dilated-max OFF, with raw peak luma taken as the median over the ON frames. A bisection over a ½-stop ladder (1.0 … 0.06) finds the brightest level with ≤ 5% of blobs at ≥ 250 and p90 ≤ 240, rejecting levels that lose more than half the full-brightness blobs. A class's cap is the lowest conclusive level over its two densities. `BrightnessCaps` then dims each active flash color to its class cap; idle glows are unchanged. Every step (frame indices, peaks, saturation, median exposure/ISO, outcome) is stored in `session.brightnessCalibration`. Removal: delete the file, the orchestrator function and its two call sites, and the record.
-  2. **Short-exposure captures** (`ShortExposureCapturer.kt`, `ShortExposurePoses.kt`). Every 1 s, a `captureBurst()` of manual-exposure requests (−2 and −4 EV relative to ARCore's latest exposure × ISO product, ISO kept where possible) targets an app `ImageReader` only, never ARCore's surfaces. Crop region, focus distance, OIS and distortion-correction mode are copied from ARCore's latest result so ARCore's intrinsics still apply. Images are matched to requests by sensor timestamp. Frames are saved to `short_frames/` with their metadata in `session.shortExposureFrames`, and each gets a pose interpolated (slerp) between the neighbouring tracked ARCore frames. They are not yet used by reconstruction; inspect recordings first (each burst steals ARCore frames, so check ARCore frame gaps and tracking state around `burstId`s). Removal: delete the two files, the collector in `ScanOrchestrator`, `shortExposureFrames` on `FramePoseSource`/`ScanSession`, and the `ImageReader` setup in `ArCoreFramePoseSource`.
+  2. **Short-exposure captures** (`ShortExposureCapturer.kt`, `ShortExposurePoses.kt`). Every 1 s, a `captureBurst()` of manual-exposure requests (−2 and −4 EV relative to ARCore's latest exposure × ISO product, ISO kept where possible) targets an app `ImageReader` only, never ARCore's surfaces. Crop region, focus distance, OIS and distortion-correction mode are copied from ARCore's latest result so ARCore's intrinsics still apply. Images are matched to requests by sensor timestamp. Frames are saved to `short_frames/` with their metadata in `session.shortExposureFrames`, and each gets a pose interpolated (slerp) between the neighboring tracked ARCore frames. They are not yet used by reconstruction; inspect recordings first (each burst steals ARCore frames, so check ARCore frame gaps and tracking state around `burstId`s). Removal: delete the two files, the collector in `ScanOrchestrator`, `shortExposureFrames` on `FramePoseSource`/`ScanSession`, and the `ImageReader` setup in `ArCoreFramePoseSource`.
 
 ### 6.20 False-ID Decodes: Track Self-Residual Gate, Two-Cycle Live Confirmation, No Idle Glow
 - **Diagnosis (`Tree7` `scan_1796829395131` normal, `Tree8` `scan_1796829583037` with both 6.19 experiments; the tree is unchanged since `Tree6`, so Tree6's 567 measured LEDs, similarity-aligned, served as ground truth)**:
@@ -289,7 +289,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Context**: Tree6–Tree8 showed that the 30 fps / 33 ms auto-exposure ARCore camera sets the slot length. Frames are unreliable for about 40 ms around every LED change, so slots need about 95 ms. The long exposure saturates LEDs, which rules out color coding, and blurs them in motion. The proposed redesign drops ARCore: high-fps Camera2 color capture, LEDs that stay lit in one of several colors while coding (so they can be tracked frame to frame without poses), our own SfM on identified LEDs, adaptive LED density and retirement, and a tree-map scan UI. Phase 0 collects real data to test its assumptions before any rewrite. The Pixel 8a rear camera offers 1080p at 120/240 fps only as a constrained high-speed session (AE compensation and lock, no guaranteed manual exposure), 1080p60 with full manual control in a normal session, and sensor timestamps on the same clock as the IMU.
 - **Decision**: A separate **Lab** tab records takes without touching the existing scan:
   - Camera2 sends a preview output to a `SurfaceTexture` on a dedicated GL thread (`LabGlPipeline`). Each frame is copied to RGBA8 in sensor orientation (SurfaceTexture's transform also rotates to portrait, so only its crop is used). A 5x5 blurred `max(R,G,B)` image feeds 7x7 local-maximum detection gated on contrast over a radius-8 ring, then each blob gets its centroid, peak, background, mean color, area and saturated-pixel count in an SSBO. Readback uses fences, two frames late, so the GL thread never waits on the GPU. About 30 fps of frames are also drawn into the rotated portrait preview.
-  - While recording, the H.264 encoder's input surface is a second, direct camera output (PTS = sensor timestamp, MP4 rotation hint = sensor orientation). Measured on the Pixel 8a: in a high-speed session a preview-type output (`SurfaceTexture`) receives only about 90 of 120 fps (about 97 at 240 fps; 60 with the sensor timestamp base), and only the first frame of each batch (30 fps) once a video output is present. Only the encoder output receives every frame: a 25 s take decoded to 3016 frames at 119.2 fps with two gaps. So video is full rate and `blobs.bin` holds the live-processed subset (30 fps in HS modes, all frames at 60 fps). Full-rate blob extraction runs offline on the video, with `blobs.bin` as the compression-artefact check. Full-rate GPU processing on the phone would need an `ImageReader` (PRIVATE, video-encode usage) output imported into GL through JNI (`AHardwareBuffer` → `EGLImage`), not a `SurfaceTexture`.
+  - While recording, the H.264 encoder's input surface is a second, direct camera output (PTS = sensor timestamp, MP4 rotation hint = sensor orientation). Measured on the Pixel 8a: in a high-speed session a preview-type output (`SurfaceTexture`) receives only about 90 of 120 fps (about 97 at 240 fps; 60 with the sensor timestamp base), and only the first frame of each batch (30 fps) once a video output is present. Only the encoder output receives every frame: a 25 s take decoded to 3016 frames at 119.2 fps with two gaps. So video is full rate and `blobs.bin` holds the live-processed subset (30 fps in HS modes, all frames at 60 fps). Full-rate blob extraction runs offline on the video, with `blobs.bin` as the compression-artifact check. Full-rate GPU processing on the phone would need an `ImageReader` (PRIVATE, video-encode usage) output imported into GL through JNI (`AHardwareBuffer` → `EGLImage`), not a `SurfaceTexture`.
   - Files per take in `files/lab/<name>/`: `meta.json` (settings, camera characteristics with derived 1080p intrinsics, WLED `/json/info`, `state` and `cfg`), `blobs.bin` (every live-processed frame), `video.mp4`, `capture.csv` (per-frame exposure, ISO, frame duration, rolling-shutter skew, focus, OIS, AE/AF/AWB state, WB gains, intrinsics, crop), `imu.csv` (gyro, accel, game rotation vector at the fastest rate), `wled.bin` (exact RGB bytes and send times of every LED frame) and `events.csv` (AE lock, exposure steps, LED segments, Far/Mid/Close distance tags and marks). Formats are in `LabRecordIo` and are read by `sim/lab_read.py`.
   - `LabLedDriver` sends DDP from its own high-priority thread (sleep, then spin to each deadline) and plays `LabPatternGenerator` schedules: strip timing (whole strip off/R/off/G/off/B/off/W), color code RGB (always lit), RGB+off, binary white, and static colors. Each takes an active-LED fraction redrawn every 5 s. Presets cover strip timing at 15–60 Hz, a manual exposure sweep at 60 fps, color-code walks at 120 and 60 fps (far lap, then close lap), density steps, a binary comparison and a 240 fps check. Advanced settings expose every knob.
 - **Status**: Verified on the phone 2026-12-09; eight takes recorded against the real tree (results in 6.22).
@@ -298,7 +298,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Data**: eight Lab takes of the real tree (2026-12-09, unchanged since Tree6), pulled to `/wsl_storage/one-wire-hub/captures/lab-2026-12-09/` with the analysis scripts in `analysis/scripts`. Every video frame was re-detected offline with a NumPy copy of the GPU detector plus extra color features. On frames both saw, the offline blobs match the live `blobs.bin` blobs one for one (median 0.13 px), so H.264 compression does not disturb positions. Video timestamps align to sensor time within 0.1–0.6 ms. Correctness was judged three ways: whole-strip colors (strip-timing takes), self-consistency (short decode windows against the same track's long decode) and 3D (our reconstruction aligned to Tree6).
 - **Camera**:
   - High-speed sessions (120/240 fps) ignore the exposure request: auto exposure with −2 EV locks at the full frame time (8.05 ms at 120 fps, 4.0 ms at 240) and only lowers ISO. LEDs saturate (35–65% of bright blobs), glow spreads onto the foliage, and a walk detects about 450 blobs per frame for about 300 lit LEDs.
-  - A normal 1080p60 session honours manual exposure exactly (0.24–8 ms at ISO 400), and the live GPU pipeline processes every frame (59.97 fps).
+  - A normal 1080p60 session honors manual exposure exactly (0.24–8 ms at ISO 400), and the live GPU pipeline processes every frame (59.97 fps).
   - Rolling-shutter readout is 7.6 ms (HS 120) and 18.1 ms as reported (60 fps). The best timing fit uses 0.6× the reported 60 fps value.
   - White balance stayed locked at the same gains in every take.
 - **WLED timing**:
@@ -308,17 +308,17 @@ below. Both were committed as "DECISIONS 6.38".
 - **Color**:
   - Classification uses a Gaussian per color on the chromaticity of each blob's unsaturated above-half-level pixels ("halo" color); the intensity-weighted mean color the GPU reports now is about twice as error-prone.
   - Strip-timing takes (the whole strip one color): 0.28% error at 8 ms and 0.21% at 4 ms. Green LEDs read as green with a third blue (0.10/0.59/0.31), well apart from white (0.31/0.24/0.45).
-  - Per-LED codes in the still exposure sweep: the interior of a step is 0.4% wrong, and errors cluster within 4 ms of step edges. By exposure: 0.24 ms 0.9–1.3%, 0.5 ms 0.1–1.2%, 1 ms 0.6–2.3%, 2 ms 1.8–7.4%, 8 ms 5.5–12%. Longer exposures see more LEDs (148 → 361 labelled LEDs per frame) but spread more glow and crosstalk.
+  - Per-LED codes in the still exposure sweep: the interior of a step is 0.4% wrong, and errors cluster within 4 ms of step edges. By exposure: 0.24 ms 0.9–1.3%, 0.5 ms 0.1–1.2%, 1 ms 0.6–2.3%, 2 ms 1.8–7.4%, 8 ms 5.5–12%. Longer exposures see more LEDs (148 → 361 labeled LEDs per frame) but spread more glow and crosstalk.
 - **Decoding without poses**:
   - Blobs are tracked frame to frame with a global-shift prediction and 5 px matching, bridging up to 3 (60 fps) or 6 (120 fps) missed frames. Each track window of 16 clean steps is scored against all 600 sent symbol sequences, and the best LED is kept when it leads the runner-up by at least 10 nats of log-likelihood.
   - Against long-track labels, at a 10-nat margin: still 60 fps, 85–94% of windows kept with 0.02–0.09% wrong; walk at 60 fps, 2 ms, 20 Hz, 98% kept with 0.00% wrong; walk at HS 120, 30 Hz, 94% kept with 0.74% wrong.
   - Distinct LEDs identified: walk60 476 in 31 s, walk120 554 in 37 s, density120 (all LEDs lit) 553 in 13.5 s.
   - The binary white comparison (same tracker, on/off evidence) identified 81 LEDs in 17 s against 424 in the first 10 s of the color walk. Off steps break tracks, so binary codes need pose-guided association (today's design).
   - Decode yield falls with image speed. At 60 fps, the share of blobs decoded is 0.66 below 100 px/s, 0.43 at 200–300 px/s, 0.21 at 450–700 px/s and 0.13 above 700 px/s; about 300 px/s is 12°/s of rotation. HS 120 is lower at every speed (0.36 when slow), because of the glow clutter.
-- **3D from decoded IDs alone (no ARCore, no IMU)**: essential-matrix initialisation, PnP registration of keyframes (10/s), triangulation at 2° or more, and Huber bundle adjustment; the result is similarity-aligned to Tree6:
+- **3D from decoded IDs alone (no ARCore, no IMU)**: essential-matrix initialization, PnP registration of keyframes (10/s), triangulation at 2° or more, and Huber bundle adjustment; the result is similarity-aligned to Tree6:
   - walk60 (31 s): 455 LEDs, median error 0.5 cm, 91% within 3 cm, 97% within 8 cm.
   - walk120 (37 s): 454 LEDs, 0.7 cm median, 97% within 8 cm.
-  - All color takes merged (about 2 min of footage): 568 of 600 LEDs, 0.8 cm median, 96% within 8 cm. This includes the tip LEDs 34–45 that no ARCore scan has measured. Most of the 20 LEDs more than 8 cm off sit at the 9.2 cm strand spacing from their neighbours, while Tree6 puts them 15–20 cm from theirs, so Tree6 is the wrong one there. Real errors include LED 84 (96 cm) and LED 69.
+  - All color takes merged (about 2 min of footage): 568 of 600 LEDs, 0.8 cm median, 96% within 8 cm. This includes the tip LEDs 34–45 that no ARCore scan has measured. Most of the 20 LEDs more than 8 cm off sit at the 9.2 cm strand spacing from their neighbors, while Tree6 puts them 15–20 cm from theirs, so Tree6 is the wrong one there. Real errors include LED 84 (96 cm) and LED 69.
   - The close-up laps registered poorly: they moved fast (350–800 px/s), and foliage near the camera carries coded glow.
 - **Decision (approach going forward)**:
   - **Camera**: a normal Camera2 session at 1080p60 with manual exposure around 1 ms (0.5–2 ms), ISO 400, white balance and focus locked, and every frame processed on the GPU.
@@ -334,8 +334,8 @@ below. Both were committed as "DECISIONS 6.38".
 - **Phase 1 (offline reference)**: `sim/colorscan` (color model, tracker, decoder with latency self-calibration, incremental SfM with SciPy bundle adjustment, a synthetic take generator) with tests in `sim/tests/test_colorscan.py`. CLI: `python -m sim.colorscan TAKES… --truth truth.json`. On walk60 it gives 429 LEDs at 0.55 cm median against Tree6 from re-detected video blobs, and 404 LEDs at 0.72 cm from the live GPU blobs, which lack the halo color.
 - **Kotlin port (`core/colorscan`)**: `BlobTracker`, `ColorModel`, `ColorCodeDecoder` (streaming, five latency hypotheses, locked after 300 accepted windows), `ColorScanSfm`, `ColorScanSession`, `ColorScanSolve` and `ColorScanTreeFrame`. Linear algebra uses EJML (`org.ejml:ejml-ddense`, SVD/Cholesky/null space) rather than hand-written decompositions. Desktop parity on walk60 with live blobs: 452 LEDs identified, 409 reconstructed, 0.49 cm median against Tree6, 93% within 3 cm. Decoding takes 0.8 s and SfM 6 s for the 31 s take. `./gradlew :core:runColorScan --args="<take>… --out pts.json --tree-out cloud.json"` replays recorded takes.
 - **Tree frame**:
-  - Up is gravity from the game rotation vector at each keyframe, rotated into the world frame by the keyframe pose and averaged. On walk60 it lies 1.05° from Tree6's up. Without IMU data, the normal of the plane through the camera centres is used, signed by the phone's portrait-up: 3.9°. Phone-up alone is about 9° off.
-  - Scale comes from the median distance between neighbouring LEDs (9.3 cm on the Tree6 string; walk60 is then 2% off).
+  - Up is gravity from the game rotation vector at each keyframe, rotated into the world frame by the keyframe pose and averaged. On walk60 it lies 1.05° from Tree6's up. Without IMU data, the normal of the plane through the camera centers is used, signed by the phone's portrait-up: 3.9°. Phone-up alone is about 9° off.
+  - Scale comes from the median distance between neighboring LEDs (9.3 cm on the Tree6 string; walk60 is then 2% off).
   - The cloud then goes through `StrandPriorProcessor` and `TreeNormalizer`, like ARCore scans.
 - **Halo color on the GPU**: `DETECT_CS` now also writes hr/hg/hb, the mean color of the unsaturated above-half-level pixels (0 when all are saturated). Blob records grow from 10 to 13 floats; readers take the count from the header and `blobFields`, so older takes still load.
 - **Live Lab scan (Phase 3)**: the "Live color scan" preset runs 1080p60 with manual 1 ms exposure at ISO 400, continuous AF, all LEDs on the RGB code at 30 Hz, and no video. While recording:
@@ -369,7 +369,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Coverage feedback during the scan**:
   - An LED is *captured* once it has been identified in ≥5 keyframes spread over ≥2 s.
   - The banner shows captured, "need more views" and "not found" counts.
-  - Yellow rings mark not-yet-captured LEDs in the image, interpolated between their identified strand neighbours (or extrapolated one step past two of them).
+  - Yellow rings mark not-yet-captured LEDs in the image, interpolated between their identified strand neighbors (or extrapolated one step past two of them).
   - On this take the rule flagged 9 LEDs, which include 4 of the 5 still unplaced; the fifth, LED 48, fails on view consistency, not on coverage.
   - The solve message lists the LEDs not placed.
 
@@ -378,14 +378,14 @@ below. Both were committed as "DECISIONS 6.38".
 - **The two live scans agree better with each other than with Tree6**: aligned to each other, 92% of LEDs are within 1 cm and 99% within 3 cm, but both have the same 3.5% of LEDs more than 8 cm from Tree6. Tree6 is wrong there. The merged solve of both takes (598/600 LEDs) is the new reference: `merged_colorscan_cloud.json` (tree frame) next to the takes.
 - **What was still wrong**:
   - Views from a narrow range of directions (under about 8°) fix an LED across its rays but not along them: LEDs 372 (take 1), 376 and 498 (take 2) were 5–7 cm off, and LEDs seen only from under 2° (316, 320, 443, 466, 471) were left out.
-  - Views that split into two consistent positions, each with about half the views (LEDs 50, 83, 166, 246; one side is a reflection, glow spot or long mislabelled track showing the same code), failed the majority rule and were left out.
+  - Views that split into two consistent positions, each with about half the views (LEDs 50, 83, 166, 246; one side is a reflection, glow spot or long mislabeled track showing the same code), failed the majority rule and were left out.
   - Never seen or seen in only a few frames: 463, 508 and 584 in both takes (bottom, under branches), and 20, 336 and 529 in take 2.
 - **Strand-assisted placement** (`ColorScanSfm.strandAssist`, after the final bundle):
   - Consecutive LEDs on this tree are never more than 1.1 median spacings apart (99th percentile), except at the joins between 50-LED strings.
-  - Narrow-view and single-direction LEDs are re-estimated from their rays plus a Gaussian prior (0.3 spacings) at the position interpolated from well-placed neighbours.
-  - LEDs with split views take the split position that sits within 1.25 spacings of a neighbour, when it is clearly better supported than the other positions. A well-placed LED that fits neither neighbour gets the same check, in case a reflection had the majority.
+  - Narrow-view and single-direction LEDs are re-estimated from their rays plus a Gaussian prior (0.3 spacings) at the position interpolated from well-placed neighbors.
+  - LEDs with split views take the split position that sits within 1.25 spacings of a neighbor, when it is clearly better supported than the other positions. A well-placed LED that fits neither neighbor gets the same check, in case a reflection had the majority.
   - Replay against the merged reference: take 1 places 596 LEDs (was 595) with worst error 1.3 cm (was 6.6); take 2 places 594 (was 585) with worst error 2.9 cm (was 5.8). Results list the assisted LEDs (`strandAssisted` in colorscan.json).
-- **Solve speed**: PnP skips RANSAC when the neighbouring keyframe's pose already explains 80% of the points, and the bundle adjustments during registration use at most 80 free keyframes and stop at 1e-4 relative improvement. Desktop SfM went from 8.0 to 5.1 s with the same accuracy; the phone should drop from about 70 s to about 45 s (not yet measured).
+- **Solve speed**: PnP skips RANSAC when the neighboring keyframe's pose already explains 80% of the points, and the bundle adjustments during registration use at most 80 free keyframes and stop at 1e-4 relative improvement. Desktop SfM went from 8.0 to 5.1 s with the same accuracy; the phone should drop from about 70 s to about 45 s (not yet measured).
 - **Coverage from view spread**:
   - Each frame now carries the camera orientation from the game rotation vector (`ColorScanTreeFrame.worldFromCamera`). Per LED the session tracks the widest angle between its world viewing rays, which is parallax: panning while standing still does not add to it.
   - Captured now means at least 5 keyframes and a spread of at least 12°. The 2 s time span is only the fallback without IMU data.
@@ -415,7 +415,7 @@ below. Both were committed as "DECISIONS 6.38".
 
 ### 6.27 Rescan as a Joint Solve with Stored Keyframes (2026-12-10)
 - **Why not merge point clouds**: two color scans of the same tree, solved together, placed 598–599/600 LEDs with no alignment step, because both walks see mostly the same identified LEDs and register into one SfM frame. The old `CloudMerger` (6.4, 6.9, 6.18) needed gates against drift and branch shifts that this avoids.
-- **Stored with each scanned tree**: `ScanKeyframes` in `files/trees/<id>.kfs` (gzip). It holds each keyframe's LED ids, undistorted normalised coordinates and gravity-up, plus the LEDs that still need views (not placed, or placed by strand assist). Keyframe ids are `take * 1,000,000 + id`. About 0.7 MB per scan. Trees saved before this change have none, so Rescan is disabled for them.
+- **Stored with each scanned tree**: `ScanKeyframes` in `files/trees/<id>.kfs` (gzip). It holds each keyframe's LED ids, undistorted normalized coordinates and gravity-up, plus the LEDs that still need views (not placed, or placed by strand assist). Keyframe ids are `take * 1,000,000 + id`. About 0.7 MB per scan. Trees saved before this change have none, so Rescan is disabled for them.
 - **Flow**:
   - Trees tab, Rescan: the Scan tab shows a banner with the tree's measured count and the LEDs that still need views; "Scan a new tree instead" cancels.
   - During the scan, the LEDs the tree already has count as captured (`ColorScanSession.Config.priorCaptured`), so counts and yellow rings point at the rest.
@@ -428,17 +428,17 @@ below. Both were committed as "DECISIONS 6.38".
   - Adding take 2 (thinned to 2400 keyframes) also gives 599 LEDs with the same accuracy, in 9.4 s.
 - **Existing trees**: a keyframe file built from all three 2026-12-10 takes is at `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/three_takes.kfs` (599 LEDs). It can be copied next to a profile of that tree to make it rescannable.
 
-### 6.28 Real-Time 3D Localisation During the Scan (2026-12-10)
-- **Request**: localise in 3D while scanning, ideally on the GPU, so that the scan can act on what is already placed.
+### 6.28 Real-Time 3D Localization During the Scan (2026-12-10)
+- **Request**: localize in 3D while scanning, ideally on the GPU, so that the scan can act on what is already placed.
 - **Profile of the batch solve** (take 1 on the desktop: 6.1 s SfM):
   - PnP RANSAC with DLT/SVD: 44% of the samples.
   - Bundle adjustment: 45%, most of it the dense Cholesky of the reduced camera system.
   - The bundle adjustment was rewritten with flat arrays and preallocated blocks; the result is identical.
 - **Decision: incremental CPU SfM on a background thread, not the GPU.**
-  - `ColorScanSfm.update()` registers new keyframes against the current map (PnP seeded from the neighbouring keyframe) and triangulates new LEDs.
+  - `ColorScanSfm.update()` registers new keyframes against the current map (PnP seeded from the neighboring keyframe) and triangulates new LEDs.
   - It re-triangulates an LED from all its views whenever its view count doubles.
   - Bundle adjustment: a local window (15 free keyframes plus 30 fixed) every 5 registrations, and a global pass (60 keyframes, 5 iterations) every 150.
-  - `LiveMapper` feeds it keyframes 1 s after capture, once their labels have settled, and decides which LEDs are localised (ALGORITHM_SCAN.md 7). The final solve starts from the live poses and the well-supported points (`ColorScanSolve.Seed`).
+  - `LiveMapper` feeds it keyframes 1 s after capture, once their labels have settled, and decides which LEDs are localized (ALGORITHM_SCAN.md 7). The final solve starts from the live poses and the well-supported points (`ColorScanSolve.Seed`).
   - The problem is small (at most a few hundred cameras and 600 points per adjustment) and irregular, and GLES compute is fp32 only. At a few percent of one desktop core there is nothing for the GPU to win.
 - **Replay** (`runColorScan --live`, three 2026-12-10 takes):
 
@@ -447,41 +447,41 @@ below. Both were committed as "DECISIONS 6.38".
   | Live SfM CPU | 2.2 s over 79 s | 2.3 s over 91 s | 2.4 s over 114 s |
   | Update p95 / max | 9 / 171 ms | 11 / 132 ms | 10 / 353 ms |
   | Keyframes registered live | 755/756 | 760/769 | 834/834 |
-  | Localised live | 591 | 566 | 590 |
-  | Error at localisation | median 0.31 cm, worst 2.7 cm | 0.30 cm, worst 2.0 cm | 0.32 cm, worst 5.2 cm |
+  | Localized live | 591 | 566 | 590 |
+  | Error at localization | median 0.31 cm, worst 2.7 cm | 0.30 cm, worst 2.0 cm | 0.32 cm, worst 5.2 cm |
   | Final solve | 2.2 s, 595 LEDs | 1.9 s, 594 LEDs | 1.9 s, 597 LEDs |
 
   - The first pose comes 3–4 s into the scan.
   - The map lags capture by the 1 s label delay.
   - Without the seed the final solve took about 6 s.
   - With the phone roughly 10× slower than the desktop, this should still be a fraction of one core. Phone timings are not yet measured: the snapshot carries `mapUpdateMs`, `mapLagMs` and registered/handed-over keyframe counts.
-- **Strand check**: on take 1 with LEDs going dark, LED 320 was falsely localised 68 cm away (a consistently mislabelled track passes the view checks). A localised LED must now have a well-placed strand neighbour within 2 steps at most 1.4 × 9.3 cm per step away. That removed it, and nothing else changed.
-- **Coverage**: once the map runs, CAPTURED means localised. The view-spread heuristic (6.25) is the fallback before the map initialises and if it fails. A failing map thread turns every LED back on.
-- **Known gap**: a rescan's live map only sees the new take, so LEDs that need views are rarely localised live and stay lit, which is the safe side. The final joint solve still places them.
+- **Strand check**: on take 1 with LEDs going dark, LED 320 was falsely localized 68 cm away (a consistently mislabeled track passes the view checks). A localized LED must now have a well-placed strand neighbor within 2 steps at most 1.4 × 9.3 cm per step away. That removed it, and nothing else changed.
+- **Coverage**: once the map runs, CAPTURED means localized. The view-spread heuristic (6.25) is the fallback before the map initializes and if it fails. A failing map thread turns every LED back on.
+- **Known gap**: a rescan's live map only sees the new take, so LEDs that need views are rarely localized live and stay lit, which is the safe side. The final joint solve still places them.
 
-### 6.29 Localised LEDs Go Dark; Anchors Stay Lit, Dimmed (2026-12-10)
-- **Request**: once LEDs are localised well enough, turn off those not needed for tracking, and evaluate dimming the tracking LEDs so the unscanned ones are easy to see.
+### 6.29 Localized LEDs Go Dark; Anchors Stay Lit, Dimmed (2026-12-10)
+- **Request**: once LEDs are localized well enough, turn off those not needed for tracking, and evaluate dimming the tracking LEDs so the unscanned ones are easy to see.
 - **Decision**:
   - `ColorScanSettings.anchorStride = 4`: every 4th LED along the strand is a tracking anchor.
-  - Once localised, anchors are driven at `anchorLevel = 0.4` of the code level, with the same symbols. Other localised LEDs are off (symbol 0, which the decoder scores as off).
+  - Once localized, anchors are driven at `anchorLevel = 0.4` of the code level, with the same symbols. Other localized LEDs are off (symbol 0, which the decoder scores as off).
   - `ScanLedDriver` reads `LiveColorScan.ledStates()` before every step, and the session receives the symbols as sent.
   - In a rescan, LEDs placed earlier start dark or dimmed.
-  - Stride 0 keeps every LED lit and dims all localised ones.
+  - Stride 0 keeps every LED lit and dims all localized ones.
 - **Simulation** (`runColorScan --simulate-off [--anchor-stride N] [--anchor-dim f]`):
-  - A labelling pass, then a replay without the blobs of dark LEDs. This also removes their unlabelled glow within 30 px; on the tree the glow goes dark with the LED. Without that, the glow produced false identifications.
+  - A labeling pass, then a replay without the blobs of dark LEDs. This also removes their unlabeled glow within 30 px; on the tree the glow goes dark with the LED. Without that, the glow produced false identifications.
   - With `--anchor-dim`, dimmed anchors whose blob would fall below the detection threshold are removed too. LED output is linear: WLED's realtime `no-gc` is set.
   - About a third of all blob observations disappear.
   - Anchor stride at full level, take 1:
 
-    | Stride | Localised live | Placed | Note |
+    | Stride | Localized live | Placed | Note |
     |---|---|---|---|
     | 2 | 591 | 595 | |
     | 3 | 589 | 595 | |
-    | 4 | 589 | 596 | 0.32 cm median at localisation, worst 2.1 cm |
+    | 4 | 589 | 596 | 0.32 cm median at localization, worst 2.1 cm |
     | 6 | 590 | 598 | |
     | 8 | 578 | 556 | registration fails: 531/645 keyframes |
 
-  - Stride 4 on takes 2 and 3: 560 and 588 localised live; 589 and 596 placed.
+  - Stride 4 on takes 2 and 3: 560 and 588 localized live; 589 and 596 placed.
   - A rescan (take 1's keyframes plus take 3) placed 598 LEDs, 0.06 cm median.
   - Take 2 kept one false identification (LED 318, 47 cm) in the final solve.
 - **Dimming evaluation**:
@@ -489,14 +489,14 @@ below. Both were committed as "DECISIONS 6.38".
   - Color classification at reduced brightness is not a concern. The Phase-0 sweep at 0.24 ms (about 25% of the light) classified as well as 1 ms (6.22), and dimmer blobs saturate less.
   - Full pipeline at stride 4:
 
-    | Anchor level | Take 1 localised / placed | Take 3 localised / placed |
+    | Anchor level | Take 1 localized / placed | Take 3 localized / placed |
     |---|---|---|
     | 50% | 587 / 597 | 590 / 597 |
     | 35% | 585 / 596 | 591 / 597 |
     | 25% | 582 / 595 (610/672 keyframes registered live) | 581 / 594 |
 
   - Stride 6 with dimmed anchors lost about 40 LEDs on take 1, or kept a 128 cm outlier on take 3.
-  - Choice: stride 4 with anchors at 40%. Unscanned LEDs are 2.5× brighter than anchors, about 1.6× in perceived brightness for point sources. Most of the tree, the localised non-anchors, is dark.
+  - Choice: stride 4 with anchors at 40%. Unscanned LEDs are 2.5× brighter than anchors, about 1.6× in perceived brightness for point sources. Most of the tree, the localized non-anchors, is dark.
   - WS2812 levels at 40%: red and blue 44, green 24.
   - The current limit (3 A at 55 mA per LED) probably throttles a full-tree code slightly; dark LEDs relax it. Not measured.
 - **To verify on the phone**:
@@ -506,7 +506,7 @@ below. Both were committed as "DECISIONS 6.38".
 
 ### 6.30 First Phone Scans with the Live Map: Rescan Solve Failure Fixed (2026-12-10)
 - **What happened**: the user scanned a new tree (13:22, 69 s) and then rescanned it (13:24, 47 s). Both takes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1322/`, with the tree's profile and keyframes.
-  - The first scan worked. 563 LEDs were localised live, and by the end only 175 LEDs were lit (150 anchors and 25 still to place). The seeded final solve took 10.2 s on the phone. 574 LEDs were placed, but LED 492 was 94 cm off, and the tip LEDs 37–45 were missing.
+  - The first scan worked. 563 LEDs were localized live, and by the end only 175 LEDs were lit (150 anchors and 25 still to place). The seeded final solve took 10.2 s on the phone. 574 LEDs were placed, but LED 492 was 94 cm off, and the tip LEDs 37–45 were missing.
   - The rescan failed with "3D solve failed: Unexpected special floating-point value NaN".
 - **Causes**:
   1. **Bundle adjustment on a keyframe subset.**
@@ -520,20 +520,20 @@ below. Both were committed as "DECISIONS 6.38".
      - The joint solve, seeded from it, registered the old scan against a handful of points and placed 30 LEDs. With no residuals the result carried a NaN, and writing `colorscan.json` threw, which discarded the whole result.
      - Fixes:
        - Seed only when at least half the keyframes registered live.
-       - Redo the solve from scratch when a seeded solve places fewer than 95% of the live-localised LEDs.
+       - Redo the solve from scratch when a seeded solve places fewer than 95% of the live-localized LEDs.
        - Write non-finite numbers as `null`; a failure while writing the take's result files no longer loses the solve.
 - **Rescan live map starts from the tree's map** (`LiveMapper.priorPoints`, `ColorScanSfm.seedKnownPoints`): the tree profile's measured positions for the LEDs not needing views.
   - Replayed on the 13:24 rescan:
     - The first pose comes at 1 s, against 21 s.
     - 163 of 210 keyframes registered, against 33.
-    - 9 of the 26 LEDs needing views were localised live, including tip LEDs 37–45.
+    - 9 of the 26 LEDs needing views were localized live, including tip LEDs 37–45.
   - If no keyframe registers within 100 keyframes (the tree was moved), the map falls back to building from the walk.
 - **Rescan final solve runs from scratch.**
   - Seeded from the tree-started live map: 594 LEDs, 96.8% within 3 cm of the reference.
   - From scratch: 593 LEDs, 99.7% within 3 cm, 0.29 cm median, worst 5.2 cm. It takes about 6 s against 4 s on the desktop, so this is the choice.
   - A first scan keeps its seed: on the 13:22 scan, seeded gave 99.1% within 3 cm with all keyframes registered; from scratch gave 98.4% with 386 of 574 keyframes registered.
 - **Strand outliers**:
-  - LED 492 in the first scan's map and LED 529 in the rescan sat 60–98 cm from all of their placed strand neighbours.
+  - LED 492 in the first scan's map and LED 529 in the rescan sat 60–98 cm from all of their placed strand neighbors.
   - The final solve now drops such LEDs (`ColorScanSfm.strandOutliers`), the same rule as the live strand check (6.28). They are interpolated and listed as needing views. On the reference takes this only removed take 1's LED 320.
 - **Dimmed anchors on the real tree**:
   - `wled.bin` records the sent levels, so the same LEDs can be compared at full level and at 40%. Their median blob signal at 40% was 93% of the full-level signal (blobs saturate), and no dimmed observation was near the detection threshold.
@@ -550,10 +550,10 @@ below. Both were committed as "DECISIONS 6.38".
   1. **Sunlight**. Glints make blobs that hold one color for seconds: 742 of 1086 long tracks in the second rescan, against 266 of 5390 in the morning's 10:56 take. Some matched an LED's code by chance right at the 10-nat margin. For example, several glints were taken for LED 416, whose real views were then outvoted.
      - Fix: the decoder skips a window when at least 14 of its 16 steps have the same strongest channel (`ColorCodeDecoder.Config.maxSameClass`). A real three-color code does that with probability about 2e-5 per window. It skipped 2,206–4,376 windows per afternoon take; no real LED lost its identification.
   2. **The joint rescan solve from scratch** (chosen in 6.30) is unstable when most LEDs are dark. Batch PnP, ordered by how many known LEDs a keyframe sees, fails on keyframes that see only 13–40 LEDs. Replaying the first rescan from scratch registered 594 of 854 keyframes and placed 573 LEDs.
-     - Fix: a rescan's final solve is seeded from its live map, which since 6.30 starts from the tree's map. The seeded solve is kept only if it places at least 95% of the live-localised LEDs and registers at least 80% of the keyframes. Otherwise it is redone from scratch, and the better result is kept.
+     - Fix: a rescan's final solve is seeded from its live map, which since 6.30 starts from the tree's map. The seeded solve is kept only if it places at least 95% of the live-localized LEDs and registers at least 80% of the keyframes. Otherwise it is redone from scratch, and the better result is kept.
      - Replayed as a chain with the steady filter: rescan 1 gives 597 LEDs with 843 of 844 keyframes registered, 99.7% within 3 cm of the reference, in 2.2 s on the desktop. Rescan 2 gives 598 LEDs, 99.7%, in 2.9 s. The 13:24 rescan gives 597 LEDs, 98.8%.
   3. **LEDs seen too briefly**. Several LEDs that needed views were in the frame but were never decoded. LED 416 matched its code 100% but only for 15 clean steps (a window is 16). LED 498's tracks were at most 7 steps. LEDs 508 and 565 had no blob at their place.
-- **Dimming removed**. On the real tree a dimmed anchor's blob kept about 93% of its full-level signal (6.30), and the user saw no difference. Anchors are lit at full level again. `ColorScanSettings.anchorLevel`, the `DIM` drive state and `--anchor-dim` are gone. Localised non-anchors still go dark.
+- **Dimming removed**. On the real tree a dimmed anchor's blob kept about 93% of its full-level signal (6.30), and the user saw no difference. Anchors are lit at full level again. `ColorScanSettings.anchorLevel`, the `DIM` drive state and `--anchor-dim` are gone. Localized non-anchors still go dark.
 - **Two-color codes for the end of a scan** (user's proposal: green+white for anchors, red+white for the LEDs still to find). Simulated by decoding the 10:56 take's real color evidence with codes restricted to two symbols:
   - Anchors on green/blue identified 46–52% of windows, and red/blue 54–77%, against 88–95% with three colors. Two symbols carry about 1 bit per step against 1.58.
   - White is not usable: there is no calibration for white at 1 ms exposure, and sun glints are close to white.
@@ -577,7 +577,7 @@ below. Both were committed as "DECISIONS 6.38".
   - Every step's symbols pass through one of the six color permutations, drawn per step and the same for all LEDs. Distances are unchanged.
     - Without it, the code's cyclic shifts are other LEDs' words, so a latency candidate one step off would identify tracks as the wrong LEDs with full margin.
     - It also makes every LED's sequence look random to the steady-light filter.
-  - Once at most 240 LEDs are lit, the lit LEDs move to the dual subcode [11,5,6] (243 words, at least 6 apart; it is contained in the Golay code). This covers a rescan from its first steps, and a scan once most localised LEDs are dark. An LED already on a dual word keeps it. An LED lit again gets an unused word.
+  - Once at most 240 LEDs are lit, the lit LEDs move to the dual subcode [11,5,6] (243 words, at least 6 apart; it is contained in the Golay code). This covers a rescan from its first steps, and a scan once most localized LEDs are dark. An LED already on a dual word keeps it. An LED lit again gets an unused word.
   - The decoder's window is 11 steps for this code (16 for the random code), with the steady limit at 10 of 11. `ColorCodeDecoder.Config.forCode` picks these.
   - `meta.json` records `code`. Older takes have none and replay as `random`.
   - Desktop replay cannot test the new code on old takes: the colors seen are those of the code that was sent. Evidence so far:
@@ -587,7 +587,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Geometry-gated decoding** (the user's proposal):
   - Once the live map has a keyframe's pose, `LiveMapper.gateRequests` lists for each unidentified blob the LEDs that can be there:
     - anchors projecting within 15 px;
-    - LEDs not yet localised whose region the blob's ray crosses. The region is within 1.25 spacings per step plus 3 cm of the nearest placed strand neighbour on each side, up to 8 steps away.
+    - LEDs not yet localized whose region the blob's ray crosses. The region is within 1.25 spacings per step plus 3 cm of the nearest placed strand neighbor on each side, up to 8 steps away.
   - Only lists of at most 6 LEDs are used.
   - `ColorCodeDecoder.decodeGated` scores the track's last 8–16 steps against every LED. It accepts when:
     - the best LED overall is on the list;
@@ -600,7 +600,7 @@ below. Both were committed as "DECISIONS 6.38".
     - Identification at 8 steps rose from 0–1% to 74–86% (random code) and to 84–94% with the Golay or dual code; at 11 steps, to 94–99%.
   - **Replay A/B** (`runColorScan --live [--no-gate]`), three rescans and two first scans (the 10:56 one with `--simulate-off`):
 
-    | Take | Gated tracks | Live localised | Need views | Within 3 cm |
+    | Take | Gated tracks | Live localized | Need views | Within 3 cm |
     |---|---|---|---|---|
     | 13:47 rescan | 364 | 584 → 592 | 19 → 14 | 99.7% → 99.7% (p95 0.60 → 0.46 cm) |
     | 13:49 rescan | 187 | 587 → 588 | 12 → 16 | 99.7% → 99.5% |
@@ -617,16 +617,16 @@ Not yet tried on a phone; everything below is from synthetic scenes in unit test
 
 - **Projected GIF** (`ProjectionAnimation`): every LED shows the pixel of the picture on the line from the viewer's eye through that LED, so from the couch the tree is a screen.
   - Only the eye position matters (the picture plane is vertical, facing the trunk), so a lock needs the phone's position, not its orientation.
-  - The picture's height spans the tree's projected height (times the Scale control), centred on the tree's projected bounding box. It is shrunk to at most 96 px a side first: LEDs are far coarser.
+  - The picture's height spans the tree's projected height (times the Scale control), centered on the tree's projected bounding box. It is shrunk to at most 96 px a side first: LEDs are far coarser.
   - Default picture: a dancing Santa drawn in code (`DancingSanta`). "Choose GIF" opens the system picker; `GifDecoder` is our own (LZW, interlace, local palettes, transparency, disposal) so it runs the same on the phone and in tests.
 - **Lock sweep** (`LockSweep`, `LockDecoder`): on Lock the tree plays a radar-style code and the camera reads it.
   - Dark lead-in (baseline), then four passes of 1.5 s with 0.4 s dark gaps: a beam turning clockwise, then back, then a plane rising, then falling. A pass lights an LED when the beam/plane reaches its azimuth/height (cos² profile, ±14° and ±10 cm).
-  - The decoder keeps per pixel and pass when the brightness peaked (parabola through the neighbouring frames), finds the lit spots as local maxima, and reads each spot's azimuth and height from its peak times.
+  - The decoder keeps per pixel and pass when the brightness peaked (parabola through the neighboring frames), finds the lit spots as local maxima, and reads each spot's azimuth and height from its peak times.
   - The forward/back pairs cancel the strip-to-camera delay (measured as half the difference of the two readings, median over spots, within ±0.35 s).
   - Each spot goes to the LED with that azimuth and height (within 14° and 14 cm), `Pnp` (DLT in RANSAC, 12 px) gives the pose, then 5 rounds of project-every-LED, match-nearest, Gauss-Newton tighten it to 3 px gates. Success needs at least 14 matched spots and an RMS of at most 4 px.
-  - The rotation sensor stabilises frames against hand shake (rotation only), the camera is at a fixed 1 ms, ISO 400 so LEDs are small bright spots, and the stream is the 4:3 size nearest 1280 wide.
+  - The rotation sensor stabilizes frames against hand shake (rotation only), the camera is at a fixed 1 ms, ISO 400 so LEDs are small bright spots, and the stream is the 4:3 size nearest 1280 wide.
   - Synthetic results (450 LEDs, 640x480, noise, 0.4° shake, 120–200 ms delay): 222–245 spots matched, 0.9–1.4 px RMS, eye within a few cm, delay within 40 ms, sideways sensor too.
-- **Flashlight calibration**: the same lock gives the phone's position and `yawRad`, the turn about the vertical between the rotation sensor's frame and the tree's (from matching a grid of rays). `FlashlightPose.calibrate` pins the position (the viewer sits still and waves the phone) and rotates the beam direction by the yaw, so the beam leaves from the phone and points where the phone points. Until a lock the old behaviour stays: assume the phone starts 2.2 m from the tree facing it, refine with the lit tree's bounding box. After a lock the camera is not opened for the flashlight at all.
+- **Flashlight calibration**: the same lock gives the phone's position and `yawRad`, the turn about the vertical between the rotation sensor's frame and the tree's (from matching a grid of rays). `FlashlightPose.calibrate` pins the position (the viewer sits still and waves the phone) and rotates the beam direction by the yaw, so the beam leaves from the phone and points where the phone points. Until a lock the old behavior stays: assume the phone starts 2.2 m from the tree facing it, refine with the lit tree's bounding box. After a lock the camera is not opened for the flashlight at all.
 - The tracker stops the flashlight's camera before a lock (one client at a time) and restarts it after.
 - To check on a phone: Play > Projected GIF > Lock view, watch the sweep, then see whether the picture reads from where you stand (`adb logcat -s LockTracker` prints frames and the result: spots, matched, RMS, delay). Likely trouble: exposure (spots saturated or lost in a bright room), the 30 fps frame rate vs the 1.5 s passes, a delay beyond the ±0.35 s the pairs can resolve.
 - Not done: the flashlight does not yet track the phone's position while moving; the lock is not saved across app restarts.
@@ -637,14 +637,14 @@ The lock sweep (6.33) is slow and breaks the mood. The flashlight now finds the 
 
 - **Why it works** (feasibility sim first, then the Kotlin tests): the rotation sensor fixes the camera's tilt and roll. What is left is the phone's position and the sensor's heading offset from the tree. The LEDs sit at random on the tree, so a wrong pose almost never lines up by accident.
   - At the true pose about 90% of spots fall on a lit LED; the best wrong pose gets 0–25%.
-  - Real-world frames will be harder than these. Expect unmodelled occlusion, reflections and map error.
+  - Real-world frames will be harder than these. Expect unmodeled occlusion, reflections and map error.
 - **`PassiveLocalizer`** (core) has three stages:
   1. **Search**: one hypothesis per 1° of azimuth × 5 distances. The distance comes from the spots' elevation spread, the height from their median elevation, and the heading from their median bearing, all seen through the sensor's tilt. That is 1,800 hypotheses, each scored as the number of spots with a lit LED within 8 px.
   2. **Polish**: the best 16, at most one per 4° of azimuth, each get a 525-point grid over azimuth, distance, height and heading. This runs twice, at 5 px and then 3.5 px gates.
-  3. **Refine**: the best 4 go through nearest-neighbour matching plus Gauss-Newton, with gates of 8, 5, 4 and 4 px.
+  3. **Refine**: the best 4 go through nearest-neighbor matching plus Gauss-Newton, with gates of 8, 5, 4 and 4 px.
   - **Acceptance**: at least 12 inliers within 4 px, at least half of the spots inside the solved tree's outline, RMS ≤ 3 px, and a pose more than 0.6 m away scoring at most 80% as well.
   - **Tracking**: given the last fix, it polishes around the old position and heading under the sensor's new orientation, then refines. The full search runs only if that fails.
-  - Without the polish stage, refining straight from the coarse hypotheses failed with every LED lit. The spots are so dense that matching from tens of pixels off locks onto the wrong neighbours.
+  - Without the polish stage, refining straight from the coarse hypotheses failed with every LED lit. The spots are so dense that matching from tens of pixels off locks onto the wrong neighbors.
 - **Synthetic results**: tests plus a stress run of 25 views per density at 2.2–4 m. Spots had far-side occlusion, merges within 5 px, 1.5 px noise and 5% stray lights. Position error is mostly under 3 cm (worst about 5 cm); heading within 3°.
   - All LEDs lit: 25/25.
   - 30% lit: 25/25.
@@ -687,10 +687,10 @@ The first three phone takes (morning, daylight room, tree `tree-7dacb5e8`) mostl
   - Close up, only part of the tree is in view, and the search seeds assumed the whole tree was visible.
   - After a correct fix (2.2 m, 260 of 294 spots matched at 1.8 px), the viewer walked a quarter-turn round the tree. The held position then aimed the beam past the tree, and the dim glow (16/255) was too faint to find the phone again.
   - When tracking restarted, the last lock's heading was re-applied. The game rotation vector starts from a new heading on every start (26° → 101° between takes), so the beam pointed nowhere for the whole third take.
-  - Where the fix was right, the beam was centred on the camera axis. The default 20° cone lights 300–500 of 600 LEDs from 2.2 m, so it looks loose anyway.
-- **Spots**: `SpotFinder` is now a blob detector. After a one-pixel blur, both Hessian eigenvalues must be strongly negative and of similar size (roundness ≥ 0.4), which rejects edges and bars. The ring 3 px out must stay below the centre (isolation 0.3), which drops bar ends and bead strings. Daylight frames now give 100–500 spots, mostly LEDs.
+  - Where the fix was right, the beam was centered on the camera axis. The default 20° cone lights 300–500 of 600 LEDs from 2.2 m, so it looks loose anyway.
+- **Spots**: `SpotFinder` is now a blob detector. After a one-pixel blur, both Hessian eigenvalues must be strongly negative and of similar size (roundness ≥ 0.4), which rejects edges and bars. The ring 3 px out must stay below the center (isolation 0.3), which drops bar ends and bead strings. Daylight frames now give 100–500 spots, mostly LEDs.
 - **Search seeds** (`PassiveLocalizer`):
-  - A Hough vote works with any part of the tree in view. For each eye azimuth (3°) and distance (0.7–5 m, ×1.15), every spot–LED pair fixes the height (from the spot's elevation) and the heading (from the bearings). The right (h, yaw) cell stands out from its heading neighbours.
+  - A Hough vote works with any part of the tree in view. For each eye azimuth (3°) and distance (0.7–5 m, ×1.15), every spot–LED pair fixes the height (from the spot's elevation) and the heading (from the bearings). The right (h, yaw) cell stands out from its heading neighbors.
   - Six seeds still come from the whole-tree guess.
   - When the beam is on, only its bright LEDs vote: those with at least half the top level, if there are at least 30.
 - **Gates and acceptance**:
@@ -752,9 +752,9 @@ Two more phone takes. In the first (glow 16/255, daylight) the camera never foun
 ### 6.37 Play Page: Own Settings per Animation, Always-Live Preview, Wrap-Around Strip (2026-12-11)
 
 - **Each animation keeps its own settings.** `PlaybackState.paramsById` holds an `AnimationParams` per animation id; `params` is the selected one's. Changing the speed of one animation no longer changes the others. The settings are saved to `files/animation_settings.json` (`AnimationSettingsStore`), 0.4 s after the last change, and read back at start.
-- **Only the settings an animation uses are shown.** Every animation now lists its parameters explicitly (no shared default list). Density was dropped from Rainbow Plane, Expanding Spheres, Plasma and Radar, and the palette from Fire (it always uses the fire colors); Fire's density is labelled "Flame Height". `AnimationParametersTest` renders each animation at two settings of every parameter and fails if a listed one changes nothing or an unlisted one changes something. It found that Snowdrift's restart kept the emission remainder of the previous run; `start()` now resets it.
+- **Only the settings an animation uses are shown.** Every animation now lists its parameters explicitly (no shared default list). Density was dropped from Rainbow Plane, Expanding Spheres, Plasma and Radar, and the palette from Fire (it always uses the fire colors); Fire's density is labeled "Flame Height". `AnimationParametersTest` renders each animation at two settings of every parameter and fails if a listed one changes nothing or an unlisted one changes something. It found that Snowdrift's restart kept the emission remainder of the previous run; `start()` now resets it.
 - **The 3D view always animates; Play only sends to the tree.** The render loop runs while the Play page is on screen (`setPreviewVisible`, from a `LifecycleStartEffect`) or while playing. Frames go to WLED (and into `SentFrames`, for the flashlight tracker) only while playing. `play()` needs a connected controller, and the button is disabled without one (it stays enabled to stop if the connection drops while playing). Stop no longer resets the animation clock. A lock without a connected controller says so instead of starting. The status line at the top of the page (tree name, "Ready: <controller>", FPS) is gone.
-- **The strip wraps around.** The pager holds 2,000 copies of the list and starts in the middle. The dots are bigger (8 dp, 11 dp for the current one, in 22 × 28 dp touch targets). Tapping a dot swings straight to that animation: the neighbouring page shows the target while it slides in, then the pager jumps, without a visible change, to the target's own page. The animations in between are never selected, so the tree does not flash through them.
+- **The strip wraps around.** The pager holds 2,000 copies of the list and starts in the middle. The dots are bigger (8 dp, 11 dp for the current one, in 22 × 28 dp touch targets). Tapping a dot swings straight to that animation: the neighboring page shows the target while it slides in, then the pager jumps, without a visible change, to the target's own page. The animations in between are never selected, so the tree does not flash through them.
 - **Tests**: under Robolectric the always-running preview keeps the main looper busy, so the Compose tests idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.
 
 ### 6.38a Passive Localization: Walking Around the Tree, No Glow Boost After the First Fix (2026-12-12)
@@ -766,7 +766,7 @@ The third phone test (two takes, CPU and GPU scorer) found the viewer's position
   - Re-running the search on them with the sensor's orientation turned a few degrees showed that the sensor's tilt was 2–4° off. Most frames then gave fixes with 110–170 inliers, where the sensor's own reading gave none.
   - Walking accelerations disturb the rotation sensor's gravity estimate. Its readings also lag the camera by about 25 ms: fitting the tilt error against the turn rate gives 20–30 ms in both takes. The refined (6-DoF) poses show this error.
   - Every search holds the tilt at the sensor's: the Hough vote uses each spot's elevation, and polishing only varies position and heading. At 3° off, the spots are about 25 px from where the LEDs should project.
-  - The narrow ±6° heading window of 6.36 also hurt: the Hough scores a cell against its heading neighbours, and in a 9-bin window those are too few. It was removed.
+  - The narrow ±6° heading window of 6.36 also hurt: the Hough scores a cell against its heading neighbors, and in a 9-bin window those are too few. It was removed.
 - **Tilt correction** (`PassiveLocalizer.Fix.tilt`, `PassiveTracker.tiltAt`):
   - Each fix reports how far the sensor's tilt was off: a horizontal rotation C in the sensor's world frame, with the camera's axes at `C · axes(rot)`.
   - The tracker blends it in, half-way per fix, capped at 8°. It fades with a 3 s time constant once fixes stop.
@@ -776,7 +776,7 @@ The third phone test (two takes, CPU and GPU scorer) found the viewer's position
   - When a frame with at least 30 spots finds nothing, tracking and the search near the last fix are tried again with the pitch 3° up and 3° down.
   - Full searches take turns at 0°, +3° and −3°, one per frame, so a search costs no more per frame.
   - A fix found at a turned pitch must explain at least 25% of the spots in the tree outline. More tries give wrong poses more chances; replays showed one weak (22%) wrong fix without this rule.
-- **Tracking**: it now refines the three best distinct cells of the polish grid around the last fix, not just the best one. With the whole tree lit, the first round's wide gate can favour a wrong cell 10–15 cm off.
+- **Tracking**: it now refines the three best distinct cells of the polish grid around the last fix, not just the best one. With the whole tree lit, the first round's wide gate can favor a wrong cell 10–15 cm off.
 - **Rotation timing**: the frame's rotation is now read 25 ms after mid-exposure (`ROT_DELAY_NS`), to match the fit above.
 - **Glow boost**: it rises only until the first fix (after 1 s, at 0.4/s) and drops to nothing within half a second of it. After that the glow stays at the user's level, even when tracking is lost.
 - **Results**, replaying all takes:
@@ -821,7 +821,7 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 
 ### 6.40 Passive Localization: Tilt Retries, Visible-Side Voting, Cone-Based Distance Limit, Smooth Glow Boost (2026-12-12)
 
-- **Take analysed**: one 91 s take (534 frames) of walking up to and around the tree. The tracker lost the tree for 6–13 s at a time, always within about 1 m of the trunk. Each loss brought the glow boost on, sometimes while the beam (held by the rotation sensor) still looked right.
+- **Take analyzed**: one 91 s take (534 frames) of walking up to and around the tree. The tracker lost the tree for 6–13 s at a time, always within about 1 m of the trunk. Each loss brought the glow boost on, sometimes while the beam (held by the rotation sensor) still looked right.
 - **Why close-up searches failed**:
   - The frames were fine: they had 150–330 spots. Searching them again with the sensor's tilt changed by 2° found most of them with 3–4 times the matches.
   - Feeding a known-good frame a sensor 1.1° off still put the right Hough cell first. The polish (azimuth, distance, height and heading, with the tilt held) then moved the eye to make up for the tilt. The 6-DoF refinement's gates held it there: the wrong match set agrees with itself.
@@ -928,7 +928,7 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Camera and GPU front end** (`SpotGlPipeline`, `ScanCamera`):
   - The scan's camera at 60 fps: a 4:3 size near 1440x1080 when the phone streams it at that rate, else 1920x1080. Manual exposure as Flashlight's (median spot between 70 and 200, at most 8 ms, then ISO; `ScanCamera.setExposure`).
   - On the GPU: OES -> RGBA, half-resolution max(R, G, B), binomial blur, SpotFinder's round-dot test (both Hessian eigenvalues, roundness, isolation), local maxima, each with its peak and halo color (as the scan's detector). The CPU keeps the strong ones (`ColorSpotFinder.select`). `ColorSpotFinder` is the CPU reference, used by tests, replays and the simulator.
-  - Results are read when the GPU's fence has signalled, polled every 2 ms; the pipeline never waits on the GPU (6.42).
+  - Results are read when the GPU's fence has signaled, polled every 2 ms; the pipeline never waits on the GPU (6.42).
   - Each frame is undistorted with the lens calibration the camera reports for it (the focal length breathes with focus), and timed at mid-exposure of the middle row. The rotation is read as Flashlight does (35 ms earlier, 6.42), interpolated between sensor readings.
 - **Tracking** (`IdentityTracker`, `Flashlight2Engine`), every frame:
   1. Predict the pose from the last fix, its velocity and the sensor's rotation turned by the measured correction (sensor world to tree, which absorbs the heading offset and tilt error).
@@ -939,7 +939,7 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Rolling shutter**: rows are read about 15-18 ms apart. Each lit LED's image velocity comes from the predicted motion (the gyro's turn rate, the tracker's velocity), and each spot is moved back to mid-frame by its row's time offset before refining. The simulator with rolling-shutter geometry at a 30 ms skew: eye error 1.3 -> 0.6 cm and gross misidentifications 1575 -> 358 (fast turns); 0.7 -> 0.4 cm close up.
 - **Color gate** (`ColorGate`): learns a 3x3 map from sent colors to the camera's (linear light) from confirmed pairs, and rejects pairings more than 0.09 apart in rg chromaticity once it keeps 92% of confirmed pairs.
 - **Latency** (`LatencyEstimator`): each identified LED's change in spot brightness between consecutive frames, against the change in what it was sent at candidate latencies (0-150 ms), with what all LEDs share (exposure, the phone moving) taken out by the median of the unchanged ones. Only LEDs whose sent level changed at some candidates and not at others count. The default (35 ms) holds unless another candidate correlates clearly better.
-  - Correlating brightness across LEDs within a frame (the first version) favoured long latencies: a spot's brightness depends on its distance and saturates in the beam, and while the beam moves slowly the LEDs lit now were also lit long ago.
+  - Correlating brightness across LEDs within a frame (the first version) favored long latencies: a spot's brightness depends on its distance and saturates in the beam, and while the beam moves slowly the LEDs lit now were also lit long ago.
   - The beam's lead is the estimated latency plus 15 ms, for the rotation and the position (`BeamFilter` carries the fix along its velocity). Walking in the simulator: beam miss 2.1 -> 0.7 degrees.
 - **Simulator** (`FlashSim`, `runFlashlight2Sim`): the real tree map, a Pixel-like lens, rolling-shutter geometry, latency jitter, a sensor with heading offset, tilt error and lag, color crosstalk, occlusion, clutter and flicker, auto-exposure, saturation; the beam is rendered by the real animation and fed back. Five motion scenarios. The original runs in it too, at its phone timings (30 fps, 8 ms tracking, 80 ms searches), and fixes of both reach the beam only after their processing time.
   - A bug made earlier simulator runs show the tree as sent 1.035 s before (a time-base offset), not 35 ms. Tracking still worked because the glow lights every LED, but latency, color and lit-LED results before the fix were meaningless.

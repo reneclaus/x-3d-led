@@ -49,7 +49,7 @@ As for the Flashlight, the map, the sent frames and the rotation sensor are know
 position and how the sensor's world frame sits in the tree's are not. Here every fix solves the
 full camera pose, and keeps:
 
-- the **eye** (camera centre, tree frame) and its velocity;
+- the **eye** (camera center, tree frame) and its velocity;
 - the **correction** `corr`, a rotation from the sensor's world frame to the tree's. The camera's
   axes in the tree frame are `corr · axes(rot)`. It absorbs the sensor's heading offset and its
   tilt error together.
@@ -69,7 +69,7 @@ sensor's rate (DECISIONS.md P2).
   peak and its **halo color** (mean of the unsaturated pixels above half its height, as the
   scan's detector). The CPU keeps the strong ones (`ColorSpotFinder.select`).
   `ColorSpotFinder` is the CPU reference for tests, replays and the simulator.
-- Results are read when the GPU's fence has signalled, polled every 2 ms; while all buffers are in
+- Results are read when the GPU's fence has signaled, polled every 2 ms; while all buffers are in
   flight a new frame is dropped (DECISIONS.md G6).
 - **SpotFrame**: each spot is undistorted with the lens calibration the camera reports for that
   frame (the focal length breathes with focus). The frame's time is the middle row's
@@ -92,7 +92,7 @@ Per frame, from the frames recorded as sent and the current latency estimate (se
 From the last fix: the eye carried along its velocity (for at most 0.15 s), and the orientation
 `corr · axes(rot)` from this frame's sensor reading.
 
-Two angular gates follow from it (normalised image units, i.e. radians):
+Two angular gates follow from it (normalized image units, i.e. radians):
 
 - **inlier gate** = 1.5 mrad (detection and lens error) + 6 mm / distance (the map's error);
 - **prediction gate** = the inlier gate + (1 cm + 0.8 m/s × time since the last fix, at most
@@ -114,7 +114,7 @@ is also:
 Spots are tracked frame to frame by the scan's `BlobTracker` (6 px tight, 60 px coarse radius,
 3-frame gaps). A spot whose track had an LED **keeps it** while that LED projects within the
 gate: a spot that was LED 312 stays LED 312, so a prediction that is off by more than the LEDs'
-spacing cannot swap neighbours. Other spots pair with their nearest projected LED only if the
+spacing cannot swap neighbors. Other spots pair with their nearest projected LED only if the
 second nearest is at least 1.6× as far, and, once the color gate is on, only if the colors fit
 (section 5). Each LED takes at most one spot.
 
@@ -169,7 +169,7 @@ Works for any animation, without knowing its colors in advance:
   and then rejects pairings more than 0.09 apart in rg chromaticity.
 - Saturated spots (any channel ≥ 245), LEDs sent dimmer than 10, and ambiguous LEDs are always
   allowed.
-- If it leaves fewer than 6 pairs in a frame, that frame pairs by position alone: a gate learnt
+- If it leaves fewer than 6 pairs in a frame, that frame pairs by position alone: a gate learned
   under other colors must not stop tracking (HISTORY 6.44).
 
 ## 6. Latency (`LatencyEstimator`)
@@ -184,7 +184,7 @@ How long the tree takes to show a frame after it is sent, measured from the iden
 - It learns from every 3rd frame, forgets with a half-life of about 10 s, and needs 200
   informative changes. The default 35 ms holds unless another candidate correlates clearly better
   (by 0.04, and at least 0.2 overall).
-- Correlating brightness across LEDs within a frame (the first version) favoured long latencies:
+- Correlating brightness across LEDs within a frame (the first version) favored long latencies:
   brightness depends on distance and saturation, and a slowly moving beam lit the same LEDs long
   before (HISTORY 6.43).
 

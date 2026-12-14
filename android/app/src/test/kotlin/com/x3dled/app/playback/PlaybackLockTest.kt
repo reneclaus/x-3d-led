@@ -25,14 +25,14 @@ import org.robolectric.annotation.Config
 class PlaybackLockTest {
     private class FakeLock : LockSource {
         var pending: ((LockOutcome) -> Unit)? = null
-        var cancelled = false
+        var canceled = false
 
         override fun lock(cloud: LedCloud, onDone: (LockOutcome) -> Unit) {
             pending = onDone
         }
 
         override fun cancel() {
-            cancelled = true
+            canceled = true
         }
     }
 
@@ -180,7 +180,7 @@ class PlaybackLockTest {
         c.selectAnimation(ProjectionAnimation.id)
         c.startLock()
         c.selectAnimation("snake")
-        assertTrue(lock.cancelled)
+        assertTrue(lock.canceled)
         assertFalse(c.state.value.isLocking)
         c.stop()
     }

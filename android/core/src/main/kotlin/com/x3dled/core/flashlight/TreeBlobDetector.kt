@@ -1,8 +1,8 @@
 package com.x3dled.core.flashlight
 
 /**
- * Where the lit tree is in a camera frame: [cx], [cy] are the centre of its bounding box and
- * [spanX], [spanY] its size, all as fractions of the image (centre offsets run -0.5..0.5, x to
+ * Where the lit tree is in a camera frame: [cx], [cy] are the center of its bounding box and
+ * [spanX], [spanY] its size, all as fractions of the image (center offsets run -0.5..0.5, x to
  * the right, y downward). [touchesEdge] means the tree is cut off by the frame.
  */
 data class TreeBlob(

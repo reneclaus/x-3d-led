@@ -81,7 +81,7 @@ class TrackingEngine(
                 tracker.hasPose -> Mode.LOST
                 else -> Mode.SEARCHING
             }
-        val eye = if (tr?.accepted == true) tr.eye else a?.pose?.centre()
+        val eye = if (tr?.accepted == true) tr.eye else a?.pose?.center()
         val corr = if (tr?.accepted == true) tr.corr else if (a != null) tracker.corr else null
         return Output(mode, tr, a, eye, corr, ms, submitted)
     }

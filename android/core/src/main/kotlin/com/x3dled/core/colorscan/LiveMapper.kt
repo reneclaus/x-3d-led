@@ -1,12 +1,12 @@
 package com.x3dled.core.colorscan
 
 /**
- * Real-time 3D localisation during a scan (DECISIONS.md S8, ALGORITHM_SCAN.md 7): keyframes from a
+ * Real-time 3D localization during a scan (DECISIONS.md S8, ALGORITHM_SCAN.md 7): keyframes from a
  * [ColorScanSession] go, once their LED labels have settled, into an incremental [ColorScanSfm]
- * that registers them as they come. Each LED is *localised* once its point is well supported:
+ * that registers them as they come. Each LED is *localized* once its point is well supported:
  * enough agreeing views over a wide enough angle and a small 3D uncertainty.
  *
- * Localised LEDs are no longer needed on the tree except as tracking features, so [ledOff] marks
+ * Localized LEDs are no longer needed on the tree except as tracking features, so [ledOff] marks
  * all of them off except every [Config.anchorStride]-th LED along the strand (the anchors), which
  * stay lit so that later keyframes can still be registered.
  *
@@ -19,7 +19,7 @@ class LiveMapper(
     private val config: Config = Config(),
     /** Added to session keyframe ids (rescans: the take's [ScanKeyframes.TAKE_ID_STRIDE] base). */
     private val idBase: Long = 0L,
-    /** LEDs already localised by earlier scans (a rescan): off from the start unless anchors. */
+    /** LEDs already localized by earlier scans (a rescan): off from the start unless anchors. */
     private val prior: Set<Int> = emptySet(),
     /**
      * Their positions (a rescan: the tree's map in any similarity frame): new keyframes register
@@ -33,19 +33,19 @@ class LiveMapper(
         val labelLagNs: Long = 1_000_000_000L,
         val minInliers: Int = 8,
         val minSpreadDeg: Double = 15.0,
-        /** RMS 3D uncertainty for an LED to count as localised. */
+        /** RMS 3D uncertainty for an LED to count as localized. */
         val maxSigmaM: Double = 0.01,
-        /** Every n-th LED stays lit after it is localised (tracking anchors); 0 keeps all LEDs lit. */
+        /** Every n-th LED stays lit after it is localized (tracking anchors); 0 keeps all LEDs lit. */
         val anchorStride: Int = 4,
-        val neighbourSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOUR_SPACING_M,
+        val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
         val sfm: ColorScanSfm.Config = ColorScanSfm.Config(),
         /** Geometry-gated decoding ([gateRequests], DECISIONS.md S6). */
         val gate: Boolean = true,
         /** A blob gets a candidate list only when at most this many LEDs can be there. */
         val gateMaxCandidates: Int = 6,
-        /** A lit localised LED is a candidate for blobs within this distance of its projection. */
+        /** A lit localized LED is a candidate for blobs within this distance of its projection. */
         val gateAnchorPx: Double = 15.0,
-        /** An unlocalised LED's region: placed strand neighbours within this many steps... */
+        /** An unlocalized LED's region: placed strand neighbors within this many steps... */
         val gateReach: Int = 8,
         /** ...and within this many LED spacings per step of them, plus [gateSlackM]. */
         val gateStepSlack: Double = 1.25,
@@ -53,8 +53,8 @@ class LiveMapper(
     )
 
     /**
-     * A keyframe's labelled LEDs, and the blobs not identified when it was taken ([free] track
-     * ids, [freeXn] undistorted normalised coordinates) for geometry-gated decoding.
+     * A keyframe's labeled LEDs, and the blobs not identified when it was taken ([free] track
+     * ids, [freeXn] undistorted normalized coordinates) for geometry-gated decoding.
      */
     class Keyframe(
         val id: Long,
@@ -74,7 +74,7 @@ class LiveMapper(
     private val sfm = ColorScanSfm(fxPixels, config.sfm).also { it.seedKnownPoints(priorPoints) }
     private var taken = 0
 
-    /** LEDs localised so far (never reset). */
+    /** LEDs localized so far (never reset). */
     val localized = BooleanArray(ledCount)
 
     /** When each LED was turned off (ns, the scan's clock), or [Long.MAX_VALUE] while lit. */
@@ -96,13 +96,13 @@ class LiveMapper(
     fun offMask(): BooleanArray = BooleanArray(ledCount) { ledOff(it) }
 
     /**
-     * Drive state per LED for [ColorCodePattern.renderCode]: localised LEDs off except anchors,
+     * Drive state per LED for [ColorCodePattern.renderCode]: localized LEDs off except anchors,
      * the rest at full level.
      */
     fun driveStates(): ByteArray = ByteArray(ledCount) { if (ledOff(it)) ColorCodePattern.OFF else ColorCodePattern.FULL }
 
-    /** Metres per SfM unit, from the LED spacing (NaN until enough neighbours are placed). */
-    var metresPerUnit = Double.NaN
+    /** Meters per SfM unit, from the LED spacing (NaN until enough neighbors are placed). */
+    var metersPerUnit = Double.NaN
         private set
 
     val keyframeCount: Int get() = sfm.keyframeCount
@@ -127,7 +127,7 @@ class LiveMapper(
         while (taken < session.keyframeCount && session.keyframeTimeNs(taken) <= nowNs - config.labelLagNs) {
             val t = session.keyframeTimeNs(taken)
             session.resolveKeyframe(taken)?.let { (id, leds, xn) ->
-                val (free, freeXn) = if (config.gate) session.unlabelledBlobs(taken) else IntArray(0) to DoubleArray(0)
+                val (free, freeXn) = if (config.gate) session.unlabeledBlobs(taken) else IntArray(0) to DoubleArray(0)
                 out.add(Keyframe(idBase + id, t, leds, xn, free, freeXn))
             }
             taken++
@@ -157,10 +157,10 @@ class LiveMapper(
 
     /**
      * For the unidentified blobs of keyframes registered since the last call: the LEDs that can
-     * be there, when they are few ([Config.gateMaxCandidates]). Candidates are the lit localised
+     * be there, when they are few ([Config.gateMaxCandidates]). Candidates are the lit localized
      * LEDs (anchors) projecting within [Config.gateAnchorPx] of the blob, and the LEDs not yet
-     * localised whose possible region the blob's ray passes through: within wire reach of the
-     * nearest placed strand neighbour on either side. An LED with no placed neighbour within
+     * localized whose possible region the blob's ray passes through: within wire reach of the
+     * nearest placed strand neighbor on either side. An LED with no placed neighbor within
      * [Config.gateReach] steps can be anywhere, so it is a candidate for every blob; with more of
      * those than the limit, no blob gets a list. LEDs the keyframe already has are left out.
      */
@@ -168,11 +168,11 @@ class LiveMapper(
         val out = ArrayList<GateRequest>()
         // the decoder keeps an unidentified track's steps for a few seconds only
         while (gatePending.isNotEmpty() && gatePending.first().timeNs < latestKeyframeNs - GATE_MAX_AGE_NS) gatePending.removeFirst()
-        if (gatePending.isEmpty() || metresPerUnit.isNaN()) return out
-        val spacing = config.neighbourSpacingM / metresPerUnit
-        val slack = config.gateSlackM / metresPerUnit
+        if (gatePending.isEmpty() || metersPerUnit.isNaN()) return out
+        val spacing = config.neighborSpacingM / metersPerUnit
+        val slack = config.gateSlackM / metersPerUnit
         val anywhere = ArrayList<Int>()
-        // per unlocalised LED: up to two balls (centre, radius) its position must lie in
+        // per unlocalized LED: up to two balls (center, radius) its position must lie in
         val regions = ArrayList<Pair<Int, List<Pair<DoubleArray, Double>>>>()
         for (i in 0 until ledCount) {
             if (localized[i]) continue
@@ -198,9 +198,9 @@ class LiveMapper(
         for (kf in ready) {
             val pose = sfm.poses[kf.id] ?: continue
             val r = pose.r
-            val c = pose.centre()
+            val c = pose.center()
             val has = kf.leds.toHashSet()
-            // lit localised LEDs projected into this keyframe
+            // lit localized LEDs projected into this keyframe
             val proj = ArrayList<Triple<Int, Double, Double>>()
             for ((l, x) in lit) {
                 if (l in has) continue
@@ -215,7 +215,7 @@ class LiveMapper(
                 for (l in anywhere) if (l !in has) cand.add(l)
                 for ((l, px, py) in proj) if ((px - bx) * (px - bx) + (py - by) * (py - by) <= anchorR * anchorR) cand.add(l)
                 if (cand.size > config.gateMaxCandidates) continue
-                // ray from the camera centre through the blob, world frame (R^T [x, y, 1])
+                // ray from the camera center through the blob, world frame (R^T [x, y, 1])
                 val d = doubleArrayOf(r[0] * bx + r[3] * by + r[6], r[1] * bx + r[4] * by + r[7], r[2] * bx + r[5] * by + r[8])
                 val dn = CsMath.norm(d)
                 for (k in 0 until 3) d[k] /= dn
@@ -255,18 +255,18 @@ class LiveMapper(
     }
 
     /**
-     * One incremental SfM step; LEDs that become localised are turned off at [nowNs] unless
-     * anchors. Returns the newly localised LEDs.
+     * One incremental SfM step; LEDs that become localized are turned off at [nowNs] unless
+     * anchors. Returns the newly localized LEDs.
      */
     fun update(nowNs: Long): List<Int> {
         val changed = sfm.update()
         val out = ArrayList<Int>()
         if (changed.isEmpty()) return out
-        val unit = sfm.medianNeighbourDistance()
-        if (!unit.isNaN()) metresPerUnit = config.neighbourSpacingM / unit
-        if (metresPerUnit.isNaN()) return out
-        // Candidates: LEDs with new views or moved points, and the strand neighbours of those
-        // (a neighbour becoming well placed can confirm an LED that had no new views).
+        val unit = sfm.medianNeighborDistance()
+        if (!unit.isNaN()) metersPerUnit = config.neighborSpacingM / unit
+        if (metersPerUnit.isNaN()) return out
+        // Candidates: LEDs with new views or moved points, and the strand neighbors of those
+        // (a neighbor becoming well placed can confirm an LED that had no new views).
         val cand = HashSet<Int>()
         for (led in changed) for (d in -STRAND_REACH..STRAND_REACH) if (led + d in 0 until ledCount) cand.add(led + d)
         val good = HashMap<Int, Boolean>()
@@ -289,14 +289,14 @@ class LiveMapper(
         return q.inliers >= config.minInliers &&
             q.inliers >= 0.6 * q.views &&
             q.spreadDeg >= config.minSpreadDeg &&
-            q.sigma * metresPerUnit <= config.maxSigmaM
+            q.sigma * metersPerUnit <= config.maxSigmaM
     }
 
     /**
      * Some well-placed LED within [STRAND_REACH] along the strand is no further than the wire
-     * allows ([Config.neighbourSpacingM] per step, with slack for the scale estimate). A track
-     * consistently mislabelled as this LED can pass the view checks; it is very unlikely to land
-     * next to its strand neighbours.
+     * allows ([Config.neighborSpacingM] per step, with slack for the scale estimate). A track
+     * consistently mislabeled as this LED can pass the view checks; it is very unlikely to land
+     * next to its strand neighbors.
      */
     private fun strandConsistent(led: Int, good: (Int) -> Boolean): Boolean {
         val x = sfm.points[led] ?: return false
@@ -304,8 +304,8 @@ class LiveMapper(
             val j = led + d
             if (d == 0 || j !in 0 until ledCount || !good(j)) continue
             val y = sfm.points[j] ?: continue
-            val dist = CsMath.norm(doubleArrayOf(x[0] - y[0], x[1] - y[1], x[2] - y[2])) * metresPerUnit
-            if (dist <= STRAND_SLACK * config.neighbourSpacingM * kotlin.math.abs(d)) return true
+            val dist = CsMath.norm(doubleArrayOf(x[0] - y[0], x[1] - y[1], x[2] - y[2])) * metersPerUnit
+            if (dist <= STRAND_SLACK * config.neighborSpacingM * kotlin.math.abs(d)) return true
         }
         return false
     }

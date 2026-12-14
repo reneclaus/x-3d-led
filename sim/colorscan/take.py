@@ -43,7 +43,7 @@ def _capture(path: Path) -> dict:
 
 
 def _intrinsics(cap: dict, j: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Active-array intrinsics -> stream intrinsics for a centred crop of the stream aspect."""
+    """Active-array intrinsics -> stream intrinsics for a centered crop of the stream aspect."""
     s = width / ACTIVE_ARRAY_W
     crop_h = ACTIVE_ARRAY_W * height / width
     K = np.zeros((len(j), 3, 3))

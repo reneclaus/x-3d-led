@@ -12,11 +12,11 @@ import kotlin.math.sqrt
 data class CameraModel(val tanHalfX: Double, val tanHalfY: Double, val sensorOrientation: Int)
 
 /**
- * Tracks where the phone is, and which way it points, in the tree's frame (metres, z up, trunk on
+ * Tracks where the phone is, and which way it points, in the tree's frame (meters, z up, trunk on
  * x = y = 0).
  *
  * The rotation sensor gives the phone's orientation; its heading is arbitrary, so the tree frame
- * is defined by the first reading: the phone starts [standoff] metres from the tree, facing it,
+ * is defined by the first reading: the phone starts [standoff] meters from the tree, facing it,
  * and that side becomes the tree's front. After that the camera refines the position: the lit tree
  * appears at some place and size in the image, which fixes the phone's bearing from the tree and
  * its distance (the tree's height is known). When the tree is out of view the last position holds
@@ -31,7 +31,7 @@ class FlashlightPose(
     private var px = 0.0
     private var py = 0.0
     private var pz = eyeHeight
-    private var initialised = false
+    private var initialized = false
     /** Whether [calibrate] has pinned the position (else it is a guess from the first reading). */
     var calibrated = false
         private set
@@ -71,7 +71,7 @@ class FlashlightPose(
             sinYaw = targetSin
         }
         calibrated = true
-        initialised = true
+        initialized = true
     }
 
     /**
@@ -110,14 +110,14 @@ class FlashlightPose(
         val fx = cosYaw * gx - sinYaw * gy
         val fy = sinYaw * gx + cosYaw * gy
         val fz = -rot[8]
-        if (!initialised) {
+        if (!initialized) {
             val h = hypot(fx, fy)
             val hx = if (h > 1e-3) fx / h else 0.0
             val hy = if (h > 1e-3) fy / h else 1.0
             px = -standoff * hx
             py = -standoff * hy
             pz = eyeHeight
-            initialised = true
+            initialized = true
         }
         if (!calibrated && blob != null && !blob.touchesEdge) {
             // The tree's height runs along the device's vertical axis, which is the buffer's x axis
@@ -140,7 +140,7 @@ class FlashlightPose(
         return FlashlightAim(px, py, pz, fx / len, fy / len, fz / len)
     }
 
-    /** Unit ray in the world frame through the image point ([nx], [ny]) (centre-relative, 0.5 = edge). */
+    /** Unit ray in the world frame through the image point ([nx], [ny]) (center-relative, 0.5 = edge). */
     fun worldRay(rot: DoubleArray, nx: Double, ny: Double): DoubleArray {
         val ax = 2.0 * nx * camera.tanHalfX
         val ay = 2.0 * ny * camera.tanHalfY

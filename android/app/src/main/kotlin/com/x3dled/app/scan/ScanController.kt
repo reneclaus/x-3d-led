@@ -86,7 +86,7 @@ data class RescanTarget(
     val scans: Int,
     /** LEDs measured in the tree's current map. */
     val measured: Int,
-    /** LEDs that still need views: not placed, or placed with their strand neighbours' help. */
+    /** LEDs that still need views: not placed, or placed with their strand neighbors' help. */
     val needViews: Int,
     /** The tree's map before this scan. */
     val cloud: LedCloud? = null
@@ -140,7 +140,7 @@ class ScanController(
     private val treeProfileStore: TreeProfileStore,
     private val settings: ColorScanSettings = ColorScanSettings()
 ) {
-    /** Own scope so [release] still runs after the owning ViewModel's scope is cancelled. */
+    /** Own scope so [release] still runs after the owning ViewModel's scope is canceled. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val prefs = appContext.getSharedPreferences("scan", Context.MODE_PRIVATE)
@@ -616,7 +616,7 @@ class ScanController(
                         buildJsonObject {
                             put("up", buildJsonArray { al.up.forEach { add(JsonPrimitive(it)) } })
                             put("upMethod", al.upMethod)
-                            put("scaleMetresPerUnit", al.scale)
+                            put("scaleMetersPerUnit", al.scale)
                             put("scaleMethod", al.scaleMethod)
                         }
                     )

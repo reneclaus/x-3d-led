@@ -62,7 +62,7 @@ class SpotFinder(private val config: Config = Config()) {
             curve = FloatArray(n)
         }
         blur(img, w, h)
-        // Per pixel: the stronger curvature (-l1, for picking the centre) where the pixel is blob-like.
+        // Per pixel: the stronger curvature (-l1, for picking the center) where the pixel is blob-like.
         val g = blur
         java.util.Arrays.fill(curve, 0, n, 0f)
         for (y in 1 until h - 1) {
@@ -105,7 +105,7 @@ class SpotFinder(private val config: Config = Config()) {
         for (j in 0 until k) {
             ss[j] = str[order[j]]
             var i = cand[order[j]]
-            // Centre on the brightest blurred pixel next to it, then a parabola through its neighbours.
+            // Center on the brightest blurred pixel next to it, then a parabola through its neighbors.
             var best = g[i]
             var bi = i
             for (dy in -1..1) for (dx in -1..1) {
@@ -160,7 +160,7 @@ class SpotFinder(private val config: Config = Config()) {
 
     /**
      * Whether the blurred brightness falls away on every side: the brightest pixel on the ring
-     * [RING] pixels out must be well below the centre (a bar's end or a string of beads keeps
+     * [RING] pixels out must be well below the center (a bar's end or a string of beads keeps
      * one side bright).
      */
     private fun isolated(g: FloatArray, w: Int, x: Int, y: Int): Boolean {

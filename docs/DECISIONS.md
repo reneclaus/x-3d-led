@@ -55,14 +55,14 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 - **Why**: No annotation processing, trivial test substitution, a small app. (HISTORY 2.1)
 
 ### G5. Tree frame
-- **Decision**: Tree maps and every pose are in one frame: metres, right-handed, z up (gravity),
+- **Decision**: Tree maps and every pose are in one frame: meters, right-handed, z up (gravity),
   the trunk on x = y = 0, z = 0 near the lowest LEDs (`TreeNormalizer`). Animations also get
   cylindrical coordinates (`r`, `theta`, `zNorm`).
 - **Why**: Animations work in the tree's own geometry (heights, angles around the trunk), and the
   phone's pose can be compared with the map directly. (HISTORY 2.2)
 
 ### G6. GPU work never blocks a CPU thread
-- **Decision**: GPU results are read back once a fence has signalled, by polling
+- **Decision**: GPU results are read back once a fence has signaled, by polling
   (`glClientWaitSync` with a zero timeout) or a few frames later, never with a blocking wait.
   Applies to the scan's blob pipeline, the phone tracker's spot pipeline and the GPU pose scorer.
 - **Why**: A thread blocked in the driver looks idle, and the phone then clocks the CPU down: on the
@@ -198,10 +198,10 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   keeps an LED when at least half its views agree, Huber bundle adjustment. When only some
   keyframes are free in an adjustment, the others' observations stay in as fixed constraints.
   Afterwards, strand-assisted placement for narrow-view or split LEDs, and LEDs far from all
-  placed strand neighbours are dropped as mislabelled.
+  placed strand neighbors are dropped as mislabeled.
 - **Why**: A few wrong observations used to veto well-seen LEDs; leaving fixed keyframes'
   observations out diverged once most LEDs went dark; strand geometry (≤ 1.1 spacings between
-  neighbours) fixes LEDs that views alone cannot. (HISTORY 6.24, 6.25, 6.30)
+  neighbors) fixes LEDs that views alone cannot. (HISTORY 6.24, 6.25, 6.30)
 
 ### S8. A live map on the CPU while the user walks
 - **Decision**: The SfM runs incrementally on a background CPU thread (`LiveMapper`), and the final
@@ -211,18 +211,18 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   is fp32 only, so the GPU has nothing to win. Seeding makes the final solve several times faster
   (about 2 s against 6–9 s on the desktop) and more complete when LEDs have gone dark. (HISTORY 6.28, 6.30, 6.31)
 
-### S9. Localised LEDs go dark; every 4th stays lit at full level
-- **Decision**: Once the live map has localised an LED it goes dark, except every 4th along the
+### S9. Localized LEDs go dark; every 4th stays lit at full level
+- **Decision**: Once the live map has localized an LED it goes dark, except every 4th along the
   strand, which stays lit on its code as a tracking anchor.
 - **Why**: The LEDs still to find stand out, and a third of the clutter disappears. Stride 2–6
-  localised the same; stride 8 broke registration. (HISTORY 6.29)
+  localized the same; stride 8 broke registration. (HISTORY 6.29)
 - **Rejected**: Dimming the anchors: a dimmed blob kept 93% of its signal because blobs saturate,
   and the user saw no difference. (HISTORY 6.31) Retiring LEDs for density before they are
-  localised (Phase 2 scheduling) is deferred: it would remove the features that register poses.
+  localized (Phase 2 scheduling) is deferred: it would remove the features that register poses.
   (HISTORY 6.23)
 
 ### S10. Coverage feedback
-- **Decision**: An LED counts as captured once the live map localises it; before the map runs, at
+- **Decision**: An LED counts as captured once the live map localizes it; before the map runs, at
   least 5 keyframes with views spread over 12° or more. Yellow rings mark the rest. The slow-down
   warning starts at 600 px/s of image motion.
 - **Why**: Ray spread predicts placement quality (under 3° not placed); at 1 ms exposure decode

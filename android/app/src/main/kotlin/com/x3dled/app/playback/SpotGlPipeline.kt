@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
  * dots that are local maxima and isolated become candidates with their peak and halo color in an
  * SSBO. The CPU keeps the strong ones ([ColorSpotFinder.select]).
  *
- * The SSBO is read once the GPU's fence has signalled, polled every couple of milliseconds and
+ * The SSBO is read once the GPU's fence has signaled, polled every couple of milliseconds and
  * never waited on: a blocking wait idles the CPU and the phone then lowers its clocks
  * (DECISIONS.md G6). While all slots are in flight a new frame is dropped.
  */
@@ -287,7 +287,7 @@ class SpotGlPipeline(val width: Int, val height: Int, private val config: SpotFi
         if (pending.isNotEmpty()) handler.postDelayed(pollRunnable, POLL_MS)
     }
 
-    /** Reads every frame whose fence has signalled (oldest first); never waits. */
+    /** Reads every frame whose fence has signaled (oldest first); never waits. */
     private fun poll() {
         if (display == EGL14.EGL_NO_DISPLAY) return
         EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
@@ -487,7 +487,7 @@ void main() {
   imageStore(uCurve, p, vec4(v, 0.0, 0.0, 0.0));
 }"""
 
-        // Local maxima of the curvature that stand out from their ring, re-centred on the
+        // Local maxima of the curvature that stand out from their ring, re-centered on the
         // brightest blurred pixel with a parabola, with their peak and halo color
         // (ColorSpotFinder.spotColor: ring 8, window 11x11, saturation 250).
         private const val DETECT_CS = """#version 310 es
@@ -525,7 +525,7 @@ void main() {
       if (u > v || (u == v && (dy < 0 || (dy == 0 && dx < 0)))) return;
     }
   }
-  // Isolated: the brightest pixel on the ring 3 out stays well below the centre.
+  // Isolated: the brightest pixel on the ring 3 out stays well below the center.
   float c = B(p);
   for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) c = max(c, B(p + ivec2(dx, dy)));
   float lo = 1e30;

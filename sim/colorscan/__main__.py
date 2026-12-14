@@ -5,7 +5,7 @@ Usage:
                             [--no-calibrate]
 
 Several takes are merged into one reconstruction (keyframes from all of them). ``--truth`` is a
-JSON ``{led: [x, y, z]}`` in metres; the result is similarity-aligned to it and scored.
+JSON ``{led: [x, y, z]}`` in meters; the result is similarity-aligned to it and scored.
 """
 # ruff: noqa: E402  (thread limits must be set before NumPy is imported)
 

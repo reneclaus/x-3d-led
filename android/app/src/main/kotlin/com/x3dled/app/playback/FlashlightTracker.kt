@@ -85,7 +85,7 @@ interface AimSource {
  * degrees), which corrects the searches and the beam. Until the camera first finds the tree the
  * glow rises ([GlowBoost]).
  *
- * Sensors, camera frames and localising each have their own thread; frames that arrive while the
+ * Sensors, camera frames and localizing each have their own thread; frames that arrive while the
  * localizer is busy are dropped.
  */
 class FlashlightTracker(private val context: Context) : AimSource {

@@ -5,7 +5,7 @@ import kotlin.math.sqrt
 /**
  * One Hough vote of the [PassiveLocalizer]'s search: for each (azimuth, distance) cell of eye
  * positions around the trunk, every spot–LED pair votes for the one (height, heading) it fits,
- * and the cell's best (height, heading) bin, scored against its neighbours in heading, is kept.
+ * and the cell's best (height, heading) bin, scored against its neighbors in heading, is kept.
  *
  * Spots are given by the tangent of their elevation ([te]) and their bearing in heading bins
  * ([bs], sorted ascending); LEDs as `x, y, z` triples. Cells are indexed `a * nDist + d`.
@@ -162,7 +162,7 @@ class CpuHoughVoter(private val pool: java.util.concurrent.ExecutorService? = nu
                 }
                 // Wrong pairs pile up broadly (the camera points at the tree, so most pairs agree
                 // roughly on the heading); right pairs pile up in one cell. Score a cell by how
-                // far it stands above its neighbours in heading.
+                // far it stands above its neighbors in heading.
                 var best = 0.0
                 var bestCell = 0
                 var bestVotes = 0

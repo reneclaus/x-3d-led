@@ -134,7 +134,7 @@ internal object BeamGame {
 
     private const val CANDIDATES = 16
 
-    /** How much of a glowing sphere of radius [r] an LED [d] from its centre shows: full in the core, soft at the rim. */
+    /** How much of a glowing sphere of radius [r] an LED [d] from its center shows: full in the core, soft at the rim. */
     fun sphereWeight(d: Double, r: Double): Double {
         val inner = 0.45 * r
         val outer = 1.2 * r

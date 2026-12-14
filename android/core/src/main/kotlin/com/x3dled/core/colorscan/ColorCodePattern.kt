@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  *   pass through one permutation of the three colors, the same for all LEDs and drawn per step
  *   (distances are unchanged): an LED's sequence looks random, a track decoded one step off
  *   does not match another LED's word, and the steady-light filter does not trip.
- * - Once at most [DUAL_MAX] LEDs are lit (a rescan, or late in a scan when most localised
+ * - Once at most [DUAL_MAX] LEDs are lit (a rescan, or late in a scan when most localized
  *   LEDs are dark), the lit LEDs move to words of the dual subcode [11,5,6] (243 words, distance
  *   at least 6).
  * - [CODE_RANDOM]: a pseudo-random symbol per (step, LED), the code before HISTORY.md 6.32 (takes recorded
@@ -51,7 +51,7 @@ class ColorCodePattern(
 
     /**
      * Renders code step [step] into [out] (`3 * ledCount` bytes). Per LED [states] (null: all
-     * [FULL]) may turn it [OFF] (symbol 0: localised, no longer needed for tracking), DECISIONS.md
+     * [FULL]) may turn it [OFF] (symbol 0: localized, no longer needed for tracking), DECISIONS.md
      * S9.
      */
     fun renderCode(step: Long, out: ByteArray, states: ByteArray? = null) {

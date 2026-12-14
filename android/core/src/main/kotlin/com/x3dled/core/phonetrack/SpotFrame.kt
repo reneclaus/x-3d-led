@@ -7,7 +7,7 @@ import kotlin.math.sqrt
 
 /**
  * One camera frame's spots for the phone tracker: where each lit dot is (buffer pixels and undistorted
- * normalised camera coordinates, x right and y down in the buffer), how bright and what color,
+ * normalized camera coordinates, x right and y down in the buffer), how bright and what color,
  * with the rotation sensor's reading for the frame.
  */
 class SpotFrame(
