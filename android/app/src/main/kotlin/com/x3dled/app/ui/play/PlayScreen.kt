@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +44,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -64,6 +66,8 @@ import kotlinx.coroutines.withContext
 import com.x3dled.app.BuildConfig
 import com.x3dled.core.anim.ProjectionAnimation
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -102,17 +107,21 @@ import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.model.LedCloud
 
 /**
- * The 3D animations page: a swipeable strip of panels (each a title over a read-only render of
- * the tree) that slides as one and wraps around; dots under it jump to an animation; swipe up for
- * the selected animation's own parameters. The tree view always animates; the one Play / Stop
- * button sends the animation to the WLED tree.
+ * The 3D animations page, the app's home: the selected animation's name at the top left (a
+ * dropdown of every animation) with [topBarActions] beside it, over a swipeable strip of panels
+ * (each a short description over a read-only render of the tree) that slides as one and wraps
+ * around; dots under it jump to an animation; swipe up for the selected animation's own
+ * parameters. The tree view always animates; the one Play / Stop button sends the animation to
+ * the WLED tree.
  */
 @Composable
 fun PlayScreen(
     viewModel: PlayViewModel,
     modifier: Modifier = Modifier,
-    /** Opens the Trees tab, where a tree is scanned. */
-    onScanTree: () -> Unit = {}
+    /** Opens the Trees page, where a tree is scanned. */
+    onScanTree: () -> Unit = {},
+    /** Buttons at the right of the top bar, after the animation picker (connection, Trees). */
+    topBarActions: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.screenState.collectAsStateWithLifecycle()
     val playback = uiState.playback
@@ -169,9 +178,19 @@ fun PlayScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AnimationPicker(
+                    animations = animations,
+                    selected = indexAt(pagerState.currentPage),
+                    onSelect = ::jumpTo,
+                    modifier = Modifier.weight(1f)
+                )
+                topBarActions()
+            }
+
             if (uiState.activeProfile.isDemo) {
                 DemoHint(onScanTree)
             }
@@ -252,8 +271,8 @@ fun PlayScreen(
 }
 
 /**
- * One page of the strip: the animation's title over the tree. The selected animation's page shows
- * the live frames; the others show a [still] so they look right while sliding in.
+ * One page of the strip: the animation's description over the tree. The selected animation's page
+ * shows the live frames; the others show a [still] so they look right while sliding in.
  */
 @Composable
 private fun AnimationPanel(
@@ -271,7 +290,7 @@ private fun AnimationPanel(
         } else {
             TreeView(cloud, still)
         }
-        AnimationTitle(animation) {
+        AnimationCaption(animation) {
             if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
             if (live && followsPhone(animation)) TrackerControls(viewModel)
             if (live && animation is TouchAnimation) TouchHint(animation.touchHint)
@@ -460,19 +479,75 @@ private fun DemoHint(onScanTree: () -> Unit) {
     }
 }
 
+/**
+ * The selected animation's name at the top left; tapping it opens a list of every animation by
+ * name, and picking one swings the strip to it.
+ */
 @Composable
-private fun AnimationTitle(animation: LedAnimation, extras: @Composable () -> Unit = {}) {
+private fun AnimationPicker(
+    animations: List<LedAnimation>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier =
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { open = true }
+                .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+                .semantics { contentDescription = "Choose animation" }
+                .testTag("anim_picker")
+        ) {
+            Text(
+                text = animations[selected].displayName,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 480.dp).testTag("anim_menu")
+        ) {
+            animations.forEachIndexed { i, animation ->
+                val current = i == selected
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            animation.displayName,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (current) MaterialTheme.colorScheme.primary else Color.Unspecified
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onSelect(i)
+                    },
+                    modifier = Modifier.testTag("anim_option_$i")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimationCaption(animation: LedAnimation, extras: @Composable () -> Unit = {}) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(top = 14.dp, start = 16.dp, end = 16.dp),
+        modifier = Modifier.fillMaxSize().padding(top = 4.dp, start = 16.dp, end = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = animation.displayName,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            textAlign = TextAlign.Center
-        )
         Text(
             text = animation.description,
             style = MaterialTheme.typography.bodyMedium,

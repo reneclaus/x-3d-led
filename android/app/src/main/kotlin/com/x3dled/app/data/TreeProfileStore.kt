@@ -65,7 +65,7 @@ class TreeProfileStore(private val context: Context) {
 
     private val _rescanTarget = MutableStateFlow<String?>(null)
 
-    /** The tree the next scan adds views to (set from the Trees tab), or null for a new tree. */
+    /** The tree the next scan adds views to (set from the Trees page), or null for a new tree. */
     val rescanTarget: StateFlow<String?> = _rescanTarget.asStateFlow()
 
     fun requestRescan(id: String?) {

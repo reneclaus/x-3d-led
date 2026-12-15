@@ -23,6 +23,7 @@ number (6.46, 6.47, ...) and a date; commit messages cite them as "HISTORY 6.xx"
 | 6.21–6.32 | 2026-12-09 – 12-10 | The color scan: capture lab, Phase 0 measurements, reference pipeline and Kotlin port, live scans, rescans, live map, LEDs going dark, Golay code, geometry-gated decoding. |
 | 6.33–6.42 | 2026-12-11 – 12-12 | Finding the phone: projected GIF and lock sweep, then passive localization for the Flashlight, tuned on phone takes. Play page changes (6.37, 6.39). |
 | 6.43–6.45 | 2026-12-14 | Flashlight 2 per-frame tracking, the shared phone tracker, Depth Slice, beam games. |
+| 6.46–6.47 | 2026-12-15 | The Trees page map and stage; Play as the home page with a top bar, Connect as a panel, no bottom tabs. |
 
 Two entries were numbered 6.38; they are 6.38a (walking around the tree) and 6.38b (beam drift)
 below. Both were committed as "DECISIONS 6.38".
@@ -994,3 +995,9 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - Dots glow (radial gradient); LEDs that were not measured glow more and get a dashed ring. Farther dots are up to 30% dimmer.
   - Touch: one finger orbits (after the touch slop), two fingers zoom about their centroid and pan, a double tap resets. No buttons.
 
+### 6.47 Play Is Home: No Bottom Tabs (2026-12-15)
+
+- **Why**: the app is used from the Play page; the bottom bar (Connect, Play, Trees) took space from the tree view for pages that are rarely needed.
+- **Play**: the app opens on Play. Its top bar has the animation's name at the left as a subtle dropdown of every animation by name (picking one jumps to it like a dot), and two buttons at the right: the connection button (Wi-Fi icon, green when connected, including Demo Mode; gray otherwise) and the Trees button. The animation's name is no longer repeated on each panel; the panel keeps the description.
+- **Connect**: a panel (dialog) over the current page, opened by the connection button from Play, Trees or the scan page's "connect" link. Its view model is scoped to the activity, so the inputs and discovered devices stay between openings. "Go to Trees" closes it and opens Trees.
+- **Trees**: opens over Play, with a back arrow at the top left (the system back button does the same) and the connection button at the top right.

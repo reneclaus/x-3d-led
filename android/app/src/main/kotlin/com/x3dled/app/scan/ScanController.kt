@@ -77,7 +77,7 @@ data class ScanResult(
     val comparison: ScanComparison? = null
 )
 
-/** A saved tree the next scan adds views to (Trees tab, "Rescan"). */
+/** A saved tree the next scan adds views to (Trees page, "Rescan"). */
 data class RescanTarget(
     val treeId: String,
     val name: String,

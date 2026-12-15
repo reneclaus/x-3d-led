@@ -269,7 +269,7 @@ thousand windows per take, and no real LED lost its identification.
 
 A saved tree keeps the decoded keyframes of its scans (`ScanKeyframes`, `<id>.kfs` next to the
 profile: LED ids, normalized image coordinates and gravity per keyframe, about 0.7 MB per scan).
-"Rescan" on the Trees tab makes the next scan add to them:
+"Rescan" on the Trees page makes the next scan add to them:
 
 - LEDs the earlier solve placed from their own views count as captured from the start, so the
   counts and yellow rings point only at the LEDs that still need views (not placed or

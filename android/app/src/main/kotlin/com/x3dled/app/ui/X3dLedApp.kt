@@ -1,30 +1,30 @@
 package com.x3dled.app.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Park
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.x3dled.app.X3dLedApplication
 import com.x3dled.app.di.AppContainer
+import com.x3dled.app.ui.components.ConnectButton
+import com.x3dled.app.ui.components.TreesButton
 import com.x3dled.app.ui.connect.ConnectScreen
 import com.x3dled.app.ui.connect.ConnectViewModel
 import com.x3dled.app.ui.play.PlayScreen
@@ -33,76 +33,76 @@ import com.x3dled.app.ui.scan.ScanScreen
 import com.x3dled.app.ui.scan.ScanViewModel
 import com.x3dled.app.ui.trees.TreesScreen
 import com.x3dled.app.ui.trees.TreesViewModel
+import com.x3dled.app.wled.ConnectionState
 
-enum class AppTab(val route: String, val label: String, val icon: ImageVector) {
-    Connect("connect", "Connect", Icons.Filled.Wifi),
-    Play("play", "Play", Icons.Filled.PlayArrow),
-    Trees("trees", "Trees", Icons.Filled.Park)
+/** The app's pages. Play is home; Trees opens over it; the scan page opens from Trees. */
+object Routes {
+    const val PLAY = "play"
+    const val TREES = "trees"
+    const val SCAN = "scan"
 }
-
-/** The full-screen scan page, opened from the Trees tab (it is not a tab). */
-const val SCAN_ROUTE = "scan"
 
 @Composable
 fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = null) {
     val context = LocalContext.current
     val container = containerOverride ?: (context.applicationContext as X3dLedApplication).container
     val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = backStackEntry?.destination
+    val connection by container.wledRepository.connectionState.collectAsStateWithLifecycle()
+    val connected = connection is ConnectionState.Connected
+    var showConnect by rememberSaveable { mutableStateOf(false) }
 
-    fun navigateToTab(tab: AppTab) {
-        navController.navigate(tab.route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
+    fun openTrees() {
+        navController.navigate(Routes.TREES) { launchSingleTop = true }
     }
 
     fun leaveScan() {
-        if (!navController.popBackStack(AppTab.Trees.route, false)) navigateToTab(AppTab.Trees)
+        if (!navController.popBackStack(Routes.TREES, false)) openTrees()
     }
 
-    val scanning = currentDestination?.route == SCAN_ROUTE
-    Scaffold(
-        modifier = modifier,
-        bottomBar = {
-            if (!scanning) NavigationBar {
-                AppTab.entries.forEach { tab ->
-                    val selected =
-                        currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { navigateToTab(tab) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                        modifier = Modifier.testTag("nav_tab_${tab.route}")
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
+    Scaffold(modifier = modifier) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = AppTab.Connect.route,
+            startDestination = Routes.PLAY,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(AppTab.Connect.route) {
-                val vm: ConnectViewModel =
-                    viewModel(key = "connect") {
-                        ConnectViewModel(
+            composable(Routes.PLAY) {
+                val vm: PlayViewModel =
+                    viewModel(key = "play") {
+                        PlayViewModel(
+                            treeProfileStore = container.treeProfileStore,
                             wledRepository = container.wledRepository,
-                            discoveryService = container.wledDiscoveryService
+                            playbackController = container.playbackController,
+                            gifLibrary = container.gifLibrary
                         )
                     }
-                ConnectScreen(
+                PlayScreen(
                     viewModel = vm,
-                    onContinueToTrees = { navigateToTab(AppTab.Trees) }
+                    onScanTree = ::openTrees,
+                    topBarActions = {
+                        ConnectButton(connected = connected, onClick = { showConnect = true })
+                        TreesButton(onClick = ::openTrees)
+                    }
                 )
             }
-            composable(SCAN_ROUTE) {
+            composable(Routes.TREES) {
+                val vm: TreesViewModel =
+                    viewModel(key = "trees") {
+                        TreesViewModel(
+                            store = container.treeProfileStore,
+                            wledRepository = container.wledRepository,
+                            playbackController = container.playbackController
+                        )
+                    }
+                TreesScreen(
+                    viewModel = vm,
+                    onOpenScan = { navController.navigate(Routes.SCAN) },
+                    onBack = { navController.popBackStack(Routes.PLAY, false) },
+                    topBarActions = {
+                        ConnectButton(connected = connected, onClick = { showConnect = true })
+                    }
+                )
+            }
+            composable(Routes.SCAN) {
                 val vm: ScanViewModel =
                     viewModel(key = "scan") {
                         ScanViewModel(
@@ -115,32 +115,42 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     viewModel = vm,
                     onTreeSaved = ::leaveScan,
                     onClose = ::leaveScan,
-                    onOpenConnect = { navigateToTab(AppTab.Connect) }
+                    onOpenConnect = { showConnect = true }
                 )
             }
-            composable(AppTab.Play.route) {
-                val vm: PlayViewModel =
-                    viewModel(key = "play") {
-                        PlayViewModel(
-                            treeProfileStore = container.treeProfileStore,
-                            wledRepository = container.wledRepository,
-                            playbackController = container.playbackController,
-                            gifLibrary = container.gifLibrary
-                        )
-                    }
-                PlayScreen(viewModel = vm, onScanTree = { navigateToTab(AppTab.Trees) })
+        }
+    }
+
+    if (showConnect) {
+        ConnectPanel(
+            container = container,
+            onDismiss = { showConnect = false },
+            onContinueToTrees = {
+                showConnect = false
+                openTrees()
             }
-            composable(AppTab.Trees.route) {
-                val vm: TreesViewModel =
-                    viewModel(key = "trees") {
-                        TreesViewModel(
-                            store = container.treeProfileStore,
-                            wledRepository = container.wledRepository,
-                            playbackController = container.playbackController
-                        )
-                    }
-                TreesScreen(viewModel = vm, onOpenScan = { navController.navigate(SCAN_ROUTE) })
-            }
+        )
+    }
+}
+
+/** The connection settings, as a panel over whichever page opened it. */
+@Composable
+private fun ConnectPanel(container: AppContainer, onDismiss: () -> Unit, onContinueToTrees: () -> Unit) {
+    // Scoped to the activity, so the panel keeps its inputs and discovered devices between openings.
+    val vm: ConnectViewModel =
+        viewModel(key = "connect") {
+            ConnectViewModel(
+                wledRepository = container.wledRepository,
+                discoveryService = container.wledDiscoveryService
+            )
+        }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp).testTag("connect_panel")
+        ) {
+            ConnectScreen(viewModel = vm, onContinueToTrees = onContinueToTrees, onClose = onDismiss)
         }
     }
 }

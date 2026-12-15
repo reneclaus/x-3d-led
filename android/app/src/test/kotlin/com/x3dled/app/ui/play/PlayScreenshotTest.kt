@@ -8,6 +8,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.AimSource
 import com.x3dled.app.playback.PlaybackController
+import com.x3dled.app.ui.components.ConnectButton
+import com.x3dled.app.ui.components.TreesButton
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.LedCloud
@@ -49,7 +51,17 @@ class PlayScreenshotTest {
                 }
             )
         val vm = PlayViewModel(store, repo, controller)
-        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.setContent {
+            X3dLedTheme {
+                PlayScreen(
+                    viewModel = vm,
+                    topBarActions = {
+                        ConnectButton(connected = true, onClick = {})
+                        TreesButton(onClick = {})
+                    }
+                )
+            }
+        }
 
         val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
         for (anim in vm.uiState.value.animations) {

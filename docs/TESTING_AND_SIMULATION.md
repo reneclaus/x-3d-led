@@ -157,8 +157,9 @@ error and beam error, over several takes and all simulator scenarios.
   changes; a first scan offers Save, and Discard asks to confirm.
 - `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored
   keyframes; keyframes are saved, updated by a rescan and deleted with the tree.
-- `MainActivityTest`: the three tabs (Connect, Trees, Play) render and switch; the scan page is
-  not a tab.
+- `MainActivityTest`: the app opens on Play; the connection button opens and closes the Connect
+  panel; Trees opens from Play and its back arrow and the system back button return; the scan
+  page opens from Trees and closes back to it.
 
 Static checks: `./gradlew :app:assembleDebug :app:lintDebug`, and `ktlint` for style.
 

@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.PlaybackController
+import com.x3dled.app.ui.components.ConnectButton
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.LedCloud
@@ -54,7 +55,9 @@ class TreesScreenshotTest {
             )
         store.setActive(store.saveProfile("Tree Dec 10 22:22", cloud()).id)
         val vm = TreesViewModel(store, repo, controller)
-        composeRule.setContent { X3dLedTheme { TreesScreen(viewModel = vm) } }
+        composeRule.setContent {
+            X3dLedTheme { TreesScreen(viewModel = vm, topBarActions = { ConnectButton(connected = false, onClick = {}) }) }
+        }
 
         val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
         shoot(dir, "trees_default")

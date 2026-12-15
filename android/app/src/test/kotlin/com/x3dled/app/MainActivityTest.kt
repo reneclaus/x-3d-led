@@ -18,24 +18,36 @@ class MainActivityTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun navigationTabsRenderAndSwitchScreens() {
-        composeRule.onNodeWithTag("nav_tab_connect").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_scan").assertDoesNotExist()
-        composeRule.onNodeWithTag("nav_tab_play").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_trees").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_lab").assertDoesNotExist()
+    fun opensOnPlayWithConnectPanelAndTreesPage() {
+        // Play is home: no bottom tabs, the top bar has the picker, connection and Trees buttons.
+        composeRule.onNodeWithTag("play_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("anim_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_play").assertDoesNotExist()
 
+        // The connection button opens the connection settings as a panel over Play.
+        composeRule.onNodeWithTag("connect_button").performClick()
         composeRule.onNodeWithText("WLED Controller").assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_close").performClick()
+        composeRule.onNodeWithTag("connect_panel").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("nav_tab_play").performClick()
+        // Trees opens over Play; its back arrow returns.
+        composeRule.onNodeWithTag("trees_button").performClick()
+        composeRule.onNodeWithTag("trees_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_back").performClick()
         composeRule.onNodeWithTag("play_toggle_button").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_tab_trees").performClick()
+        // The system back button also returns from Trees to Play.
+        composeRule.onNodeWithTag("trees_button").performClick()
         composeRule.onNodeWithTag("trees_empty").assertIsDisplayed()
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithTag("play_toggle_button").assertIsDisplayed()
+
+        // The scan page opens from Trees and closes back to it.
+        composeRule.onNodeWithTag("trees_button").performClick()
         composeRule.onNodeWithTag("trees_scan_first").performClick()
         composeRule.onNodeWithTag("scan_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_trees").assertDoesNotExist()
         composeRule.onNodeWithTag("scan_close").performClick()
-        composeRule.onNodeWithTag("nav_tab_trees").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_empty").assertIsDisplayed()
     }
 }

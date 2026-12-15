@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
@@ -64,7 +65,11 @@ fun TreesScreen(
     viewModel: TreesViewModel,
     modifier: Modifier = Modifier,
     /** Opens the scan page (after [TreesViewModel.prepareScan] chose new tree or rescan). */
-    onOpenScan: () -> Unit = {}
+    onOpenScan: () -> Unit = {},
+    /** The back arrow: returns to Play. */
+    onBack: () -> Unit = {},
+    /** Buttons at the right of the top bar (the connection button). */
+    topBarActions: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var renamingProfile by remember { mutableStateOf<TreeProfile?>(null) }
@@ -81,66 +86,79 @@ fun TreesScreen(
     }
 
     // No page scroll: the tree's card takes the rest of the height, and its 3D view all the spare.
-    Column(
-        modifier =
-        modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(
-            text = "Trees",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        val inspected = uiState.inspectedProfile
-        if (inspected == null) {
-            EmptyTrees(onScan = { scan(null) })
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                uiState.profiles.forEach { profile ->
-                    val isActive = profile.id == uiState.activeProfile?.id
-                    FilterChip(
-                        selected = profile.id == inspected.id,
-                        onClick = { viewModel.inspectProfile(profile.id) },
-                        label = { Text(profile.name) },
-                        leadingIcon =
-                        if (isActive) {
-                            { Icon(Icons.Filled.CheckCircle, contentDescription = "Active") }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.testTag("tree_chip_${profile.id}")
-                    )
-                }
-                AssistChip(
-                    onClick = { scan(null) },
-                    label = { Text("New scan") },
-                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    modifier = Modifier.testTag("trees_new_scan")
-                )
+    Column(modifier = modifier.fillMaxSize().padding(top = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("trees_back")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Play")
             }
-
-            TreeDetail(
-                profile = inspected,
-                isActive = inspected.id == uiState.activeProfile?.id,
-                uiState = uiState,
-                onToggleStatus = viewModel::toggleShowStatusOnTree,
-                onRescan = { scan(inspected.id) },
-                onSetActive = { viewModel.setActive(inspected.id) },
-                onRename = {
-                    renamingProfile = inspected
-                    renameText = inspected.name
-                },
-                onExport = { viewModel.exportProfile(inspected.id) },
-                onDelete = { deletingProfile = inspected },
+            Text(
+                text = "Trees",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            topBarActions()
+        }
+
+        Column(
+            modifier =
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val inspected = uiState.inspectedProfile
+            if (inspected == null) {
+                EmptyTrees(onScan = { scan(null) })
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    uiState.profiles.forEach { profile ->
+                        val isActive = profile.id == uiState.activeProfile?.id
+                        FilterChip(
+                            selected = profile.id == inspected.id,
+                            onClick = { viewModel.inspectProfile(profile.id) },
+                            label = { Text(profile.name) },
+                            leadingIcon =
+                            if (isActive) {
+                                { Icon(Icons.Filled.CheckCircle, contentDescription = "Active") }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.testTag("tree_chip_${profile.id}")
+                        )
+                    }
+                    AssistChip(
+                        onClick = { scan(null) },
+                        label = { Text("New scan") },
+                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        modifier = Modifier.testTag("trees_new_scan")
+                    )
+                }
+
+                TreeDetail(
+                    profile = inspected,
+                    isActive = inspected.id == uiState.activeProfile?.id,
+                    uiState = uiState,
+                    onToggleStatus = viewModel::toggleShowStatusOnTree,
+                    onRescan = { scan(inspected.id) },
+                    onSetActive = { viewModel.setActive(inspected.id) },
+                    onRename = {
+                        renamingProfile = inspected
+                        renameText = inspected.name
+                    },
+                    onExport = { viewModel.exportProfile(inspected.id) },
+                    onDelete = { deletingProfile = inspected },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 

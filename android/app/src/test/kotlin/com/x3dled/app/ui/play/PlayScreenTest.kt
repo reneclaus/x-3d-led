@@ -252,6 +252,27 @@ class PlayScreenTest {
     }
 
     @Test
+    fun theNameDropdownPicksAnAnimationByName() {
+        val vm = viewModel()
+        var actionsShown = false
+        composeRule.setContent {
+            X3dLedTheme { PlayScreen(viewModel = vm, topBarActions = { actionsShown = true }) }
+        }
+        assertTrue(actionsShown)
+        val all = AnimationRegistry.all
+        val target = all.size / 2
+        composeRule.onNodeWithTag("anim_picker").performClick()
+        composeRule.onNodeWithTag("anim_option_$target").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.selectedAnimationId == all[target].id
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("anim_menu").assertDoesNotExist()
+        composeRule.onNodeWithText(all[target].displayName).assertIsDisplayed()
+    }
+
+    @Test
     fun theParametersPanelShowsOnlyWhatTheAnimationUses() {
         val vm = viewModel()
         vm.selectAnimation(VolumetricFireAnimation.id)
