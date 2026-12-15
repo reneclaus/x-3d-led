@@ -67,7 +67,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 
 ### 2. `android/app` (Android Application Module)
 - **Target / Compile SDK**: API 35, **Min SDK**: API 26.
-- **UI** (`ui/`): Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Three tabs: **Connect** (NSD discovery, manual host), **Trees** (the saved trees, missing-LED count, 3D and strip status views, status shown on the real tree, rename/delete/export, Scan and Rescan) and **Play** (the animation strip and parameters; [ANIMATIONS.md](ANIMATIONS.md)). The **Scan** page is full screen, opened from Trees, and ends on a result page (`ScanResultPage`) that compares the new map with the tree's earlier one before saving.
+- **UI** (`ui/`): Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. Three tabs: **Connect** (NSD discovery, manual host), **Trees** (the saved trees, strip and 3D status views, status shown on the real tree, rename/delete/export, Scan and Rescan) and **Play** (the animation strip and parameters; [ANIMATIONS.md](ANIMATIONS.md)). The **Scan** page is full screen, opened from Trees, and ends on a result page (`ScanResultPage`) that compares the new map with the tree's earlier one before saving.
 - **Scan (`scan/`)**:
   - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop (with the tree's earlier keyframes for a rescan); saves a new tree profile or updates the rescanned one; optionally writes the raw recording.
   - `ScanCamera`: Camera2 session with manual exposure (also used by the phone tracker).
@@ -85,7 +85,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
   - `LockTracker`: reads the lock sweep with the camera.
 - **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
 - **WLED (`wled/`)**: `NsdWledDiscovery`, `WledRepository` (the active controller session).
-- **3D views (`ui/components/`)**: `Tree3DPreviewCanvas` (drag to orbit, zoom, status colors) and `TreeDiorama` (the Play page's room around the tree), both Compose `Canvas` renderers that run under Robolectric.
+- **3D views (`ui/components/`)**: `TreeMapView` (the tree map on the Trees and scan result pages: status colors on a round base before a curved back wall; drag to orbit, pinch to zoom and pan, double tap to reset), `Tree3DPreviewCanvas` (the Play page's tree in live colors) and `TreeDiorama` (the Play page's room around the tree), all Compose `Canvas` renderers that run under Robolectric.
 - **Debug only** (`src/debug`): `PoseScorerBench` and `HoughBench`, run on the phone through `app_process`.
 
 ### 3. `sim/` (Python Reference and Test Tooling)

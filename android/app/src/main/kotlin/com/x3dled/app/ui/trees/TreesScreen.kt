@@ -46,9 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,8 +56,7 @@ import com.x3dled.app.ui.components.LedLegend
 import com.x3dled.app.ui.components.LedStatusColors
 import com.x3dled.app.ui.components.LedStripStatusBar
 import com.x3dled.app.ui.components.LegendItem
-import com.x3dled.app.ui.components.Tree3DPreviewCanvas
-import com.x3dled.app.ui.components.TreePreviewColorMode
+import com.x3dled.app.ui.components.TreeMapView
 import com.x3dled.app.ui.components.formatScanTime
 
 @Composable
@@ -83,11 +80,11 @@ fun TreesScreen(
         onOpenScan()
     }
 
+    // No page scroll: the tree's card takes the rest of the height, and its 3D view all the spare.
     Column(
         modifier =
         modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -141,7 +138,8 @@ fun TreesScreen(
                     renameText = inspected.name
                 },
                 onExport = { viewModel.exportProfile(inspected.id) },
-                onDelete = { deletingProfile = inspected }
+                onDelete = { deletingProfile = inspected },
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -260,14 +258,15 @@ private fun TreeDetail(
     onSetActive: () -> Unit,
     onRename: () -> Unit,
     onExport: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val cloud = profile.cloud
     val missing = cloud.ledCount - cloud.measuredCount
     var menuOpen by remember { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth().testTag("tree_profile_card_${profile.id}")) {
+    Card(modifier = modifier.fillMaxWidth().testTag("tree_profile_card_${profile.id}")) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -293,13 +292,6 @@ private fun TreeDetail(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("tree_scanned_at")
                     )
-                    if (isActive) {
-                        Text(
-                            "Active tree",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
                 Box {
                     IconButton(
@@ -348,13 +340,6 @@ private fun TreeDetail(
                 }
             }
 
-            MissingHeadline(missing = missing, total = cloud.ledCount)
-
-            Tree3DPreviewCanvas(
-                cloud = cloud,
-                colorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
-                modifier = Modifier.fillMaxWidth().height(260.dp)
-            )
             LedStripStatusBar(cloud = cloud)
             LedLegend(
                 listOf(
@@ -362,6 +347,11 @@ private fun TreeDetail(
                     LegendItem(LedStatusColors.Estimated, "Estimated", cloud.interpolatedCount),
                     LegendItem(LedStatusColors.NotFound, "Not found", cloud.unseenCount)
                 )
+            )
+
+            TreeMapView(
+                cloud = cloud,
+                modifier = Modifier.fillMaxWidth().weight(1f).testTag("trees_3d")
             )
 
             Row(
@@ -379,8 +369,9 @@ private fun TreeDetail(
                         when {
                             uiState.isShowingStatusOnTree -> "Stop preview"
                             uiState.isWledConnected -> "Show on tree"
-                            else -> "Connect to show"
-                        }
+                            else -> "Connect"
+                        },
+                        maxLines = 1
                     )
                 }
                 val rescanButtonModifier = Modifier.weight(1f).testTag("trees_rescan_button")
@@ -397,18 +388,6 @@ private fun TreeDetail(
                     ) { RescanLabel() }
                 }
             }
-            Text(
-                text =
-                if (uiState.canRescanInspected) {
-                    "Rescan adds views to this tree and solves them together with the earlier " +
-                        (if (profile.scanCount == 1) "scan." else "scans.")
-                } else {
-                    "Rescan needs a tree saved by the current scan; this one was saved before " +
-                        "scans kept their views. Use New scan instead."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -426,32 +405,3 @@ private fun scansSuffix(scans: Int): String =
         scans == 1 -> " · 1 scan"
         else -> " · $scans scans"
     }
-
-/** The number that matters: how many LEDs have no measured position. */
-@Composable
-private fun MissingHeadline(missing: Int, total: Int) {
-    val fraction = if (total > 0) missing.toFloat() / total else 0f
-    val color =
-        when {
-            missing == 0 -> LedStatusColors.Measured
-            fraction < 0.05f -> Color(0xFFFBBF24)
-            else -> LedStatusColors.NotFound
-        }
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("trees_missing")
-    ) {
-        Text(
-            text = if (missing == 0) "All" else "$missing",
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            color = color
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (missing == 0) "$total LEDs found" else "missing of $total LEDs",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 4.dp)
-        )
-    }
-}

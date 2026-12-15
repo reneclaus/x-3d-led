@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
@@ -36,7 +35,7 @@ class TreesScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun showsMissingCountScanDateSwitchesTreesAndTogglesStatusOnTree() {
+    fun showsCountsScanDateSwitchesTreesAndTogglesStatusOnTree() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val repo = WledRepository()
@@ -86,13 +85,14 @@ class TreesScreenTest {
         composeRule.onNodeWithText("Demo Tree (500 LEDs)").assertDoesNotExist()
         composeRule.onNodeWithTag("tree_chip_${first.id}").assertIsDisplayed()
         composeRule.onNodeWithTag("tree_chip_${second.id}").assertIsDisplayed()
-        composeRule.onNodeWithTag("trees_missing").assertTextContains("2", substring = true)
+        composeRule.onNodeWithText("Not found 1").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_3d").assertIsDisplayed()
         composeRule.onNodeWithTag("tree_scanned_at").assertTextContains("Scanned", substring = true)
 
         // Another tree: select it from the chips, then make it active from the menu.
         composeRule.onNodeWithTag("tree_chip_${second.id}").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("trees_missing").assertTextContains("All", substring = true)
+        composeRule.onNodeWithText("Not found 0").assertIsDisplayed()
         assertEquals(first.id, store.activeProfile.value.id)
         composeRule.onNodeWithTag("tree_menu").performClick()
         composeRule.onNodeWithTag("tree_activate_${second.id}").performClick()
@@ -101,13 +101,14 @@ class TreesScreenTest {
         composeRule.onNodeWithTag("tree_chip_${first.id}").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("led_strip_status_bar").performScrollTo().assertIsDisplayed()
+        // The page does not scroll: strip, view and buttons all fit.
+        composeRule.onNodeWithTag("led_strip_status_bar").assertIsDisplayed()
         // Saved before scans kept their keyframes: no rescan.
-        composeRule.onNodeWithTag("trees_rescan_button").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("trees_rescan_button").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("trees_show_status_button").performClick()
         composeRule.waitForIdle()
         assertTrue(vm.uiState.value.isShowingStatusOnTree)
-        composeRule.onNodeWithTag("trees_show_status_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("trees_show_status_button").performClick()
         composeRule.waitForIdle()
         assertFalse(vm.uiState.value.isShowingStatusOnTree)
     }
@@ -176,7 +177,7 @@ class TreesScreenTest {
         composeRule.onNodeWithTag("tree_chip_${saved.id}").assertIsDisplayed()
         composeRule.onNodeWithTag(
             "trees_rescan_button"
-        ).performScrollTo().assertIsEnabled().performClick()
+        ).assertIsEnabled().performClick()
         assertEquals(1, opened)
         assertEquals(saved.id, store.rescanTarget.value)
     }

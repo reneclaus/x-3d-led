@@ -981,3 +981,16 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Taps** (`PlayScreen.pressAndHold`, `PlaybackController.tap`): a touch that lifts within the long-press time without moving is a tap, reported after the lift; a swipe is not. `TouchAnimation.onPress` and `onTap` both default to nothing.
 - **Simulator** (`runTrackSim --content target|seek`; Hide and Seek taps every 4 s): 20 s per scenario, the same as the other contents: fixes per second 54.7 (mixed), 59.3-59.6 (wave, walk, close, fast); eye error median 0.3-0.7 cm; no wrong fixes.
 - **Not yet run on the phone**: unit tests cover charging, draining, the burst and the next ball, the beam warming, a shockwave finding a ball in the beam and missing one outside it, hiding again, and both previews playing by themselves.
+
+### 6.46 Trees Page: The Map Fills the Page; a Stage for the Tree (2026-12-15)
+
+- **Why**: the page had more text than map, and the 3D view was a fixed 260 dp box with zoom, reset and grid buttons over it.
+- **Layout**: the page no longer scrolls. The tree's card takes the rest of the height and its 3D view all the spare. Order: name and date, the strip, the legend, the view, the buttons. Gone: the missing-LED headline ("All 600 LEDs found", "N missing of ..."), the Rescan explanation and the "Active tree" line (the chip's check mark says it). The disabled Show button reads "Connect" (one line, so both buttons stay aligned).
+- **`TreeMapView`** (Trees and scan result pages; replaces `Tree3DPreviewCanvas`'s status mode, which is now the Play page's view only):
+  - The fit: the stage (base disc and the tree's top) fills the view at the default angle (96% of the width or 94% of the height).
+  - A curved back wall: rings on the half cylinder on the far side of the tree from the camera, recomputed as the view turns, fading towards the cut edges.
+  - A round base with a dial (ticks every 5 degrees, longer every 45 and 90) 7% of the tree's height below the lowest LED, fading out when the camera goes below it.
+  - Stage and orbit are centered on the LEDs' centroid, not the trunk: the 2026-12-10 lab map's lower branches sit about 15 cm off its trunk estimate.
+  - Dots glow (radial gradient); LEDs that were not measured glow more and get a dashed ring. Farther dots are up to 30% dimmer.
+  - Touch: one finger orbits (after the touch slop), two fingers zoom about their centroid and pan, a double tap resets. No buttons.
+

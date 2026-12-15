@@ -93,7 +93,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
-import com.x3dled.app.ui.components.TreePreviewColorMode
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.TouchAnimation
 import com.x3dled.core.anim.FlashlightAnimation
@@ -328,9 +327,7 @@ private fun TouchHint(text: String) {
 private fun TreeView(cloud: LedCloud, rgb: ByteArray?, touch: Modifier = Modifier) {
     Tree3DPreviewCanvas(
         cloud = cloud,
-        colorMode = TreePreviewColorMode.LIVE_RGB,
         liveRgbBytes = rgb,
-        showControls = false,
         interactive = false,
         diorama = true,
         modifier = Modifier.fillMaxSize().then(touch).testTag("tree_canvas")

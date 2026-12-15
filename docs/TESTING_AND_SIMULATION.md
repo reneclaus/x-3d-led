@@ -147,6 +147,10 @@ error and beam error, over several takes and all simulator scenarios.
 - `GifLibraryTest`: the GIF list keeps the newest few, remembers the choice and refuses non-GIFs.
 - `PlayScreenshotTest`: renders every animation's page with real graphics into
   `app/build/screenshots/` for eyeballing.
+- `TreesScreenshotTest`: the same for the Trees page, at the default view, turned, and from
+  below the base (`TREE_CLOUD=<LedCloud json>` with a fresh Gradle daemon renders a real map).
+- `TreeStageTest`: the tree map's stage fills the view, its wall is always the far half and its
+  base hides when the camera goes below it.
 - `ScanScreenTest`: without camera permission or WLED, Start is disabled and the screen points
   to Connect; the raw-recording switch persists; a rescan shows its banner and can be canceled.
 - `ScanResultPageTest`: a rescan's result offers Update or Save as new and its legend counts the

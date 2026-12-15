@@ -32,8 +32,7 @@ import com.x3dled.app.ui.components.LedLegend
 import com.x3dled.app.ui.components.LedStatusColors
 import com.x3dled.app.ui.components.LedStripStatusBar
 import com.x3dled.app.ui.components.LegendItem
-import com.x3dled.app.ui.components.Tree3DPreviewCanvas
-import com.x3dled.app.ui.components.TreePreviewColorMode
+import com.x3dled.app.ui.components.TreeMapView
 import com.x3dled.core.model.LedChange
 import com.x3dled.core.model.ScanComparison
 import java.text.SimpleDateFormat
@@ -154,9 +153,8 @@ fun ScanResultPage(
         }
 
         val changeByIndex = comparison.changes
-        Tree3DPreviewCanvas(
+        TreeMapView(
             cloud = cloud,
-            colorMode = TreePreviewColorMode.CONFIDENCE_STATUS,
             ledColor = { LedChangeColors.of(changeByIndex.getOrNull(it.index)) },
             modifier = Modifier.fillMaxWidth().height(280.dp).testTag("scan_result_3d")
         )
