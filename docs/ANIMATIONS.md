@@ -111,7 +111,7 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   release) and taps (a touch that lifts within the long-press time without moving).
 - **Tracker controls**: for the Flashlight and the animations that follow the phone, a status
   line shows what the tracker is doing; debug builds add Record and GPU chips.
-- **Demo tree**: until a tree is scanned, Play uses a built-in demo tree; the Trees icon in the top right glows red and pulses to say so.
+- **Demo tree**: until a tree is scanned, Play uses a built-in 600-LED demo tree (a trunk and 9 tiers of branches, `assets/demo_tree.csv`); the Trees icon in the top right glows red and pulses to say so.
 
 ## Adding an animation
 

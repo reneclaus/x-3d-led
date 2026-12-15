@@ -83,7 +83,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
   - `PhoneTracker` (with `ScanCamera` and `SpotGlPipeline`, the GPU spot detector): the shared phone tracker; publishes `PhoneTracking.pose`.
   - `GlPoseScorer`: GLES 3.1 compute versions of the pose scorer and Hough vote, used by both trackers' searches when the debug GPU switch is on.
   - `LockTracker`: reads the lock sweep with the camera.
-- **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
+- **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree from `assets/demo_tree.csv`; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
 - **WLED (`wled/`)**: `NsdWledDiscovery`, `WledRepository` (the active controller session).
 - **3D views (`ui/components/`)**: `TreeMapView` (the tree map on the Trees and scan result pages: status colors on a round base before a curved back wall; drag to orbit, pinch to zoom and pan, double tap to reset), `Tree3DPreviewCanvas` (the Play page's tree in live colors) and `TreeDiorama` (the Play page's room around the tree), all Compose `Canvas` renderers that run under Robolectric.
 - **Debug only** (`src/debug`): `PoseScorerBench` and `HoughBench`, run on the phone through `app_process`.

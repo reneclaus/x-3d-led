@@ -24,7 +24,7 @@ class TreeProfileStoreTest {
         val store = TreeProfileStore(ctx)
 
         assertEquals(TreeProfileStore.DEMO_TREE_ID, store.activeProfile.value.id)
-        assertEquals(500, store.activeProfile.value.cloud.ledCount)
+        assertEquals(600, store.activeProfile.value.cloud.ledCount)
         // The demo set backs Play while nothing is scanned; it is not a tree to manage.
         assertTrue(store.profiles.value.isEmpty())
         assertFalse(store.delete(TreeProfileStore.DEMO_TREE_ID))
@@ -63,6 +63,23 @@ class TreeProfileStoreTest {
 
         assertTrue(reloaded.delete(saved.id))
         assertEquals(TreeProfileStore.DEMO_TREE_ID, reloaded.activeProfile.value.id)
+    }
+
+    @Test
+    fun demoTreeIsABranchedConeFromItsCoordinateList() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val demo = TreeProfileStore(ctx).activeProfile.value
+        assertTrue(demo.isDemo)
+        assertEquals("Demo Tree (600 LEDs)", demo.name)
+        val leds = demo.cloud.leds
+        assertEquals((0 until 600).toList(), leds.map { it.index })
+        assertTrue(leds.all { it.status == LedStatus.MEASURED })
+        // 1.75 m tall, trunk on the axis, wide at the bottom and narrow at the top.
+        assertEquals(1.75, leds.maxOf { it.z } - leds.minOf { it.z }, 0.05)
+        assertTrue(leds.take(34).all { it.r < 0.08 })
+        val lowR = leds.filter { it.zNorm < 0.3 }.maxOf { it.r }
+        val highR = leds.filter { it.zNorm > 0.8 }.maxOf { it.r }
+        assertTrue("low $lowR high $highR", lowR > 0.45 && highR < 0.25)
     }
 
     @Test

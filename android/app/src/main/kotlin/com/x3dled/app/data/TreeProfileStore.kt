@@ -8,9 +8,6 @@ import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.TreeNormalizer
 import java.io.File
 import java.util.UUID
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +32,7 @@ data class TreeProfile(
 
 /**
  * Multi-tree profile repository persisting reconstructed [LedCloud] profiles in app storage
- * (`trees` JSON files in `filesDir`) alongside a built-in 500-LED virtual demo tree. A scanned
+ * (`trees` JSON files in `filesDir`) alongside a built-in 600-LED demo tree (`assets/demo_tree.csv`). A scanned
  * tree also keeps its scans' decoded keyframes (`<id>.kfs`, [ScanKeyframes]) so that a rescan
  * can be solved together with them.
  */
@@ -50,7 +47,8 @@ class TreeProfileStore(private val context: Context) {
         }
 
     private val lock = Any()
-    private val demoProfile: TreeProfile = buildDemoTreeProfile()
+    private val demoProfile: TreeProfile =
+        buildDemoTreeProfile(context.assets.open(DEMO_TREE_ASSET).bufferedReader().use { it.readText() })
 
     private val _profiles = MutableStateFlow(loadAllProfiles())
 
@@ -197,7 +195,8 @@ class TreeProfileStore(private val context: Context) {
     }
 
     companion object {
-        const val DEMO_TREE_ID: String = "demo-tree-500"
+        const val DEMO_TREE_ID: String = "demo-tree"
+        private const val DEMO_TREE_ASSET: String = "demo_tree.csv"
         private const val PREFS_NAME: String = "x3dled_trees"
         private const val KEY_ACTIVE_ID: String = "active_profile_id"
 
@@ -218,38 +217,35 @@ class TreeProfileStore(private val context: Context) {
             return cloud
         }
 
-        fun buildDemoTreeProfile(ledCount: Int = 500): TreeProfile {
-            val height = 1.80
-            val baseRadius = 0.62
-            val turns = 15.0
-            val rawPoints =
-                (0 until ledCount).map { idx ->
-                    val u = idx.toDouble() / (ledCount - 1).coerceAtLeast(1)
-                    val z = u * height
-                    val r = (1.0 - 0.90 * u) * baseRadius
-                    val theta = u * turns * 2.0 * PI
-                    LedPoint(
-                        index = idx,
-                        x = r * cos(theta),
-                        y = r * sin(theta),
-                        z = z,
-                        status = LedStatus.MEASURED,
-                        confidence = 0.98,
-                        observationCount = 16,
-                        reprojectionErrorPx = 0.25
-                    )
-                }
-            val cloud =
-                TreeNormalizer.normalize(
-                    treeId = DEMO_TREE_ID,
-                    points = rawPoints
-                )
+        /**
+         * The built-in demo tree from its coordinate list (`assets/demo_tree.csv`): one `x,y,z` row
+         * per LED in meters, z up, rows in LED order; `#` lines and the header are skipped. The
+         * points are normalized like a scan's.
+         */
+        fun buildDemoTreeProfile(csv: String): TreeProfile {
+            val points =
+                csv.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") && it != "x,y,z" }
+                    .mapIndexed { idx, line ->
+                        val (x, y, z) = line.split(',').map { it.trim().toDouble() }
+                        LedPoint(
+                            index = idx,
+                            x = x,
+                            y = y,
+                            z = z,
+                            status = LedStatus.MEASURED,
+                            confidence = 1.0,
+                            observationCount = 100
+                        )
+                    }
+                    .toList()
             return TreeProfile(
                 id = DEMO_TREE_ID,
-                name = "Demo Tree (500 LEDs)",
+                name = "Demo Tree (${points.size} LEDs)",
                 createdAtEpochMs = 0L,
                 isDemo = true,
-                cloud = cloud
+                cloud = TreeNormalizer.normalize(treeId = DEMO_TREE_ID, points = points)
             )
         }
     }

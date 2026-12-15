@@ -42,7 +42,7 @@ class PlayViewModelTest {
 
         assertFalse(vm.uiState.value.playback.isPlaying)
         assertNotNull(vm.uiState.value.playback.latestRgb)
-        assertEquals(500 * 3, vm.uiState.value.playback.latestRgb!!.size)
+        assertEquals(store.activeProfile.value.cloud.ledCount * 3, vm.uiState.value.playback.latestRgb!!.size)
 
         vm.selectAnimation(AnimationRegistry.all[3].id)
         vm.selectPalette(ColorPalette.AURORA.id)
