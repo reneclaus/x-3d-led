@@ -10,8 +10,8 @@ object AnimationRegistry {
             HelixSpiralAnimation,
             ExpandingSpheresAnimation,
             VolumetricPlasmaAnimation,
-            SnowfallTwinkleAnimation,
             VolumetricFireAnimation,
+            SnowdriftAnimation,
             RadarSweepAnimation,
             Fireworks3DAnimation,
             SnakeAnimation,
@@ -20,8 +20,7 @@ object AnimationRegistry {
             ProjectionAnimation,
             DepthSliceAnimation,
             TargetPracticeAnimation,
-            HideAndSeekAnimation,
-            SnowdriftAnimation
+            HideAndSeekAnimation
         )
 
     fun byId(id: String): LedAnimation = all.firstOrNull { it.id == id } ?: all.first()

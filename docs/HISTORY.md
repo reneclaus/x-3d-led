@@ -1025,3 +1025,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Removed**: the "Demo Mode" button, `WledRepository.connectDemo`, the in-memory `DemoWledTransport` (moved to the test sources as `FakeWledTransport` for the tests that need a connected controller), and `WledDevice.isDemo`. Scan no longer checks for it.
 - **Connect**: the connected card has Flash and a red Disconnect button; "Go to Trees" is gone (the Trees icon is still in the top bar).
 - **No tree selected**: Play still runs on the built-in demo tree, but instead of the "Demo tree. Scan yours to see it lit." line, the Trees icon in the top right glows red and pulses until a tree is scanned or chosen.
+
+### 6.51 Snowfall & Twinkle Removed; Snowdrift Moved Up (2026-12-15)
+
+- **Removed**: the Snowfall & Twinkle animation (`SnowfallTwinkleAnimation`) and its row in `docs/ANIMATIONS.md`. Nothing else depended on it: the density, palette and brightness parameters and `writeScaledRgb` are still used by the other animations.
+- **Order**: Snowdrift now comes straight after Volumetric Fire in `AnimationRegistry`, so on the Play page it sits sixth, after Rainbow Plane, Helix, Spheres, Plasma and Fire; the docs table follows the same order.
+- **Tests**: the registry count is 15; the snowfall density test became `volumetricFireHasBrightBaseAndFadesWithHeight`, keeping only its fire half.
+- **README**: the animation count and list no longer mention snowfall.

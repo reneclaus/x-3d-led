@@ -20,8 +20,8 @@ Brightness; the other parameters are listed.
 | Helix Spiral | Corkscrew ribbons climbing the cone | speed, scale, density, palette |
 | Expanding Spheres | Concentric shells pulsing from the core | speed, scale, palette |
 | Volumetric Plasma | 3D simplex noise flowing through the tree | speed, scale, palette |
-| Snowfall & Twinkle | Falling flakes with warm twinkles | speed, scale, density, palette |
 | Volumetric Fire | Turbulent flames, hottest near the base and trunk (always fire colors) | speed, scale, flame height |
+| Snowdrift | Snow piles up at the base until a gust blows it away | speed, snowfall, gust interval, gust strength |
 | 3D Radar Sweep | A rotating beam with a decaying trail | speed, scale, palette |
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
@@ -31,7 +31,6 @@ Brightness; the other parameters are listed.
 | Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, background glow |
 | Target Practice | Hold the beam on a glowing ball until it bursts | beam width, target size, aim time, palette |
 | Hide and Seek | Find a hidden ball: the beam warms as it points closer; tap to reveal | beam width, target size, hint range |
-| Snowdrift | Snow piles up at the base until a gust blows it away | speed, snowfall, gust interval, gust strength |
 
 Palettes (`ColorPalette`): Classic Holiday, Rainbow, Aurora, Fire, Ice, Candy Cane, Neon Cyber.
 

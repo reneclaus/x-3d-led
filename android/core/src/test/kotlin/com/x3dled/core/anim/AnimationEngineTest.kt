@@ -33,7 +33,7 @@ class AnimationEngineTest {
 
     @Test
     fun allAnimationsAreDeterministicAndRespectBrightnessZero() {
-        assertEquals(16, AnimationRegistry.all.size)
+        assertEquals(15, AnimationRegistry.all.size)
         val cloud = makeSampleCloud(500)
         val bufA = RgbBuffer(500)
         val bufB = RgbBuffer(500)
@@ -111,26 +111,8 @@ class AnimationEngineTest {
     }
 
     @Test
-    fun snowfallRespectsDensitySparsityAndVolumetricFireFadesWithHeight() {
+    fun volumetricFireHasBrightBaseAndFadesWithHeight() {
         val cloud = makeSampleCloud(500)
-        val bufSparse = RgbBuffer(500)
-        val bufDense = RgbBuffer(500)
-        val snow = AnimationRegistry.byId("snowfall_twinkle")
-
-        snow.render(cloud, 2.5, AnimationParams(density = 0.15f), bufSparse)
-        snow.render(cloud, 2.5, AnimationParams(density = 0.85f), bufDense)
-        fun litCount(buf: RgbBuffer): Int = (0 until buf.ledCount).count { i ->
-            buf.getRed(i) + buf.getGreen(i) + buf.getBlue(i) > 0
-        }
-
-        val sparseLit = litCount(bufSparse)
-        val denseLit = litCount(bufDense)
-        assertTrue("Expected < 20% lit at 0.15 density, got $sparseLit", sparseLit < 100)
-        assertTrue(
-            "Expected denser snow at 0.85 ($denseLit) than 0.15 ($sparseLit)",
-            denseLit > sparseLit
-        )
-
         val fire = AnimationRegistry.byId("volumetric_fire")
         val fireBuf = RgbBuffer(500)
         fire.render(cloud, 1.5, AnimationParams(density = 0.35f), fireBuf)
