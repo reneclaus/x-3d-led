@@ -237,6 +237,18 @@ fun PlayScreen(
                         still = still
                     )
                 }
+                // Animations that follow the phone say so, and whether the tracker has the tree.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = followsPhone(animations[indexAt(pagerState.currentPage)]),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                ) {
+                    TreeLocatorBadge(
+                        located = playback.isPlaying && playback.aimStatus?.located == true,
+                        searching = playback.isPlaying
+                    )
+                }
                 PageDots(
                     animations = animations,
                     selected = indexAt(pagerState.currentPage),

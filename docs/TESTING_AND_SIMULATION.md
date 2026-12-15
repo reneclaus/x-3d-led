@@ -146,7 +146,8 @@ error and beam error, over several takes and all simulator scenarios.
   the tree, while the tree gets the settings as set; the view's camera matches the canvas.
 - `GifLibraryTest`: the GIF list keeps the newest few, remembers the choice and refuses non-GIFs.
 - `PlayScreenshotTest`: renders every animation's page with real graphics into
-  `app/build/screenshots/` for eyeballing.
+  `app/build/screenshots/` for eyeballing, and the tree locator badge in both states
+  (`tree_locator.png`).
 - `TreesScreenshotTest`: the same for the Trees page, at the default view, turned, and from
   below the base (`TREE_CLOUD=<LedCloud json>` with a fresh Gradle daemon renders a real map).
 - `TreeStageTest`: the tree map's stage fills the view, its wall is always the far half and its

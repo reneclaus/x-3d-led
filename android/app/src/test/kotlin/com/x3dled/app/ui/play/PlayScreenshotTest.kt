@@ -2,7 +2,10 @@ package com.x3dled.app.ui.play
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
@@ -83,5 +86,32 @@ class PlayScreenshotTest {
             }
         }
         assertTrue(dir.listFiles()!!.isNotEmpty())
+    }
+    @Test
+    fun rendersTheTreeLocatorBothWays() {
+        composeRule.setContent {
+            X3dLedTheme {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(24.dp),
+                    modifier = androidx.compose.ui.Modifier
+                        .background(androidx.compose.ui.graphics.Color(0xFF0B1118))
+                        .padding(24.dp)
+                ) {
+                    TreeLocatorBadge(located = false, searching = false)
+                    TreeLocatorBadge(located = true, searching = true)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+        val view = composeRule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(1080, 600, Bitmap.Config.ARGB_8888)
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, 1080, 600)
+        view.draw(android.graphics.Canvas(bmp))
+        File(dir, "tree_locator.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

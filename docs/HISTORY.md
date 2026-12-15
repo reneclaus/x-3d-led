@@ -23,7 +23,7 @@ number (6.46, 6.47, ...) and a date; commit messages cite them as "HISTORY 6.xx"
 | 6.21–6.32 | 2026-12-09 – 12-10 | The color scan: capture lab, Phase 0 measurements, reference pipeline and Kotlin port, live scans, rescans, live map, LEDs going dark, Golay code, geometry-gated decoding. |
 | 6.33–6.42 | 2026-12-11 – 12-12 | Finding the phone: projected GIF and lock sweep, then passive localization for the Flashlight, tuned on phone takes. Play page changes (6.37, 6.39). |
 | 6.43–6.45 | 2026-12-14 | Flashlight 2 per-frame tracking, the shared phone tracker, Depth Slice, beam games. |
-| 6.46–6.47 | 2026-12-15 | The Trees page map and stage; Play as the home page with a top bar, Connect as a panel, no bottom tabs. |
+| 6.46–6.49 | 2026-12-15 | The Trees page map and stage; Play as the home page with a top bar, Connect as a panel, no bottom tabs; one device list; the tree locator badge. |
 
 Two entries were numbered 6.38; they are 6.38a (walking around the tree) and 6.38b (beam drift)
 below. Both were committed as "DECISIONS 6.38".
@@ -1010,3 +1010,9 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Discovery**: runs for 15 s each time the panel opens and stops when it closes; the refresh icon beside "Devices" runs it again (a spinner while it listens; tap to stop). No more mDNS wording.
 - **Status**: "Not connected" lost its outdated explanation.
 - **Top bar**: on Play the connection button is now rightmost, after Trees, where it sits on the Trees page.
+
+### 6.49 Play Page: Tree Locator Badge (2026-12-15)
+
+- **Why**: nothing on the page said that an animation follows the phone with the camera, or whether the tracker had found the tree; the status line in the caption is small and wordy.
+- **Badge** (`TreeLocatorBadge`): a glowing pill above the page dots on every animation that follows the phone (the original Flashlight and every `usesPhonePose` animation), with a camera icon and a status light. Amber "Searching... Point phone at tree" until the tracker has a fix in the last 2 s (`AimStatus.located`, only while playing), then green "Tree Located". The amber light pulses while the animation plays (the tracker is actually looking) and stays still before Play. It fades in and out as the strip moves to or from such an animation.
+- **Caption**: unchanged; it still carries the details (distance, brightening, camera problems) and the debug Record and GPU chips.

@@ -21,12 +21,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.AimSource
+import com.x3dled.app.playback.AimStatus
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import com.x3dled.core.anim.Fireworks3DAnimation
+import com.x3dled.core.anim.TargetPracticeAnimation
 import com.x3dled.core.anim.VolumetricFireAnimation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -315,6 +317,68 @@ class PlayScreenTest {
         assertEquals(picked, gifs.selected.value)
         composeRule.onNodeWithTag("gif_tile_$picked").assertIsSelected()
         com.x3dled.core.anim.ProjectionAnimation.gif = null
+    }
+
+    @Test
+    fun phoneAnimationsShowWhetherTheTreeIsLocated() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        runBlocking { repo.connectDemo(500).getOrThrow() }
+        // A phone tracker that finds the tree as soon as it starts.
+        val tracker =
+            object : AimSource {
+                var listener: ((AimStatus?) -> Unit)? = null
+
+                override fun start(cloud: com.x3dled.core.model.LedCloud) {
+                    listener?.invoke(AimStatus(cameraOn = true, located = true, message = "Found you"))
+                }
+
+                override fun stop() = Unit
+
+                override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) {
+                    this.listener = listener
+                }
+            }
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> },
+                aimSource = object : AimSource {
+                    override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
+
+                    override fun stop() = Unit
+                },
+                phoneTracker = tracker
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        // An animation that does not follow the phone has no locator.
+        composeRule.onNodeWithTag("tree_locator").assertDoesNotExist()
+
+        vm.selectAnimation(TargetPracticeAnimation.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.isPlaying
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Tree Located").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            !vm.uiState.value.playback.isPlaying
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
+        runBlocking { repo.disconnect() }
     }
 
     private lateinit var lastController: PlaybackController
