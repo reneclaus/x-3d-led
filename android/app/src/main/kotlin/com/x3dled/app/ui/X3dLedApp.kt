@@ -79,8 +79,9 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     viewModel = vm,
                     onScanTree = ::openTrees,
                     topBarActions = {
-                        ConnectButton(connected = connected, onClick = { showConnect = true })
+                        // Connect rightmost, where it sits on the Trees page too.
                         TreesButton(onClick = ::openTrees)
+                        ConnectButton(connected = connected, onClick = { showConnect = true })
                     }
                 )
             }
@@ -141,7 +142,8 @@ private fun ConnectPanel(container: AppContainer, onDismiss: () -> Unit, onConti
         viewModel(key = "connect") {
             ConnectViewModel(
                 wledRepository = container.wledRepository,
-                discoveryService = container.wledDiscoveryService
+                discoveryService = container.wledDiscoveryService,
+                deviceStore = container.wledDeviceStore
             )
         }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {

@@ -67,7 +67,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 
 ### 2. `android/app` (Android Application Module)
 - **Target / Compile SDK**: API 35, **Min SDK**: API 26.
-- **UI** (`ui/`): Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. No tabs: the app opens on **Play** (the animation strip and parameters; [ANIMATIONS.md](ANIMATIONS.md)), whose top bar has the animation picker, the connection button (green when connected, gray when not) and the Trees button. The connection button opens **Connect** (NSD discovery, manual host) as a panel over the current page (Play, Trees or Scan). **Trees** (the saved trees, strip and 3D status views, status shown on the real tree, rename/delete/export, Scan and Rescan) opens over Play, with a back arrow (and the system back button) to return and the connection button at its top right. The **Scan** page is full screen, opened from Trees, and ends on a result page (`ScanResultPage`) that compares the new map with the tree's earlier one before saving.
+- **UI** (`ui/`): Jetpack Compose + Material 3 + Navigation Compose + StateFlow ViewModels. No tabs: the app opens on **Play** (the animation strip and parameters; [ANIMATIONS.md](ANIMATIONS.md)), whose top bar has the animation picker, the Trees button and the connection button (green when connected, gray when not; rightmost, as on Trees). The connection button opens **Connect** (a list of remembered and discovered controllers, most recently connected first; NSD discovery each time it opens; controllers added by address) as a panel over the current page (Play, Trees or Scan). **Trees** (the saved trees, strip and 3D status views, status shown on the real tree, rename/delete/export, Scan and Rescan) opens over Play, with a back arrow (and the system back button) to return and the connection button at its top right. The **Scan** page is full screen, opened from Trees, and ends on a result page (`ScanResultPage`) that compares the new map with the tree's earlier one before saving.
 - **Scan (`scan/`)**:
   - `ScanController` runs a scan: camera, LED driver, IMU and live decoder; solves on stop (with the tree's earlier keyframes for a rescan); saves a new tree profile or updates the rescanned one; optionally writes the raw recording.
   - `ScanCamera`: Camera2 session with manual exposure (also used by the phone tracker).
@@ -98,7 +98,8 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
 
 ### Discovery
 1. **Primary**: Android `NsdManager` browsing `_wled._tcp.` (and optionally `_http._tcp.` filtered by WLED signatures).
-2. **Fallback**: Manual IP address / hostname entry (essential for VLANs, guest Wi-Fi with mDNS isolation, and connecting to a local mock WLED server during development).
+2. **Fallback**: "Add controller" by IP address / hostname (essential for VLANs, guest Wi-Fi with mDNS isolation, and connecting to a local mock WLED server during development).
+3. Both kinds share one list, remembered in `wled_devices.json` (`WledDeviceStore`) and sorted by most recent connection (DECISIONS W7).
 
 ### Control & Capabilities (HTTP JSON API)
 - `GET http://<host>/json/info`

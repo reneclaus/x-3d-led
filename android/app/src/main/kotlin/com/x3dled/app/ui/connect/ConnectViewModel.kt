@@ -2,6 +2,9 @@ package com.x3dled.app.ui.connect
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.x3dled.app.data.DeviceEntry
+import com.x3dled.app.data.SavedWledDevice
+import com.x3dled.app.data.WledDeviceStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledDiscoveryService
 import com.x3dled.app.wled.WledRepository
@@ -12,20 +15,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ConnectUiState(
-    val hostInput: String = "192.168.1.100",
-    val httpPortInput: String = "80",
-    val ddpPortInput: String = "4048",
     val isScanningNetwork: Boolean = false,
+    /** What the latest discovery found. */
     val discoveredDevices: List<WledDevice> = emptyList(),
+    /** The device list: remembered and discovered controllers, most recently connected first. */
+    val devices: List<DeviceEntry> = emptyList(),
+    /** How many controllers are hidden from [devices] (shown, marked, while [showHidden]). */
+    val hiddenCount: Int = 0,
+    val showHidden: Boolean = false,
     val connectionState: ConnectionState = ConnectionState.Disconnected,
     val statusBanner: String? = null
 )
 
 class ConnectViewModel(
     private val wledRepository: WledRepository,
-    private val discoveryService: WledDiscoveryService
+    private val discoveryService: WledDiscoveryService,
+    private val deviceStore: WledDeviceStore = WledDeviceStore(null),
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** How long one discovery listens before it stops by itself. */
+    private val discoveryWindowMs: Long = 15_000
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ConnectUiState())
     val uiState: StateFlow<ConnectUiState> = _uiState.asStateFlow()
@@ -38,27 +49,39 @@ class ConnectViewModel(
                 _uiState.update { it.copy(connectionState = conn) }
             }
         }
+        viewModelScope.launch {
+            deviceStore.devices.collect { refreshDevices() }
+        }
     }
 
-    fun updateHostInput(value: String) {
-        _uiState.update { it.copy(hostInput = value, statusBanner = null) }
+    private fun refreshDevices() {
+        _uiState.update { st ->
+            val all = WledDeviceStore.merge(deviceStore.devices.value, st.discoveredDevices, includeHidden = true)
+            val hidden = all.count { it.hidden }
+            val showHidden = st.showHidden && hidden > 0
+            st.copy(
+                devices = if (showHidden) all else all.filterNot { it.hidden },
+                hiddenCount = hidden,
+                showHidden = showHidden
+            )
+        }
     }
 
-    fun updateHttpPortInput(value: String) {
-        _uiState.update { it.copy(httpPortInput = value.filter { ch -> ch.isDigit() }) }
-    }
-
-    fun updateDdpPortInput(value: String) {
-        _uiState.update { it.copy(ddpPortInput = value.filter { ch -> ch.isDigit() }) }
-    }
-
+    /** Listens for controllers for a while; the list keeps what was found after it stops. */
     fun startDiscovery() {
         discoveryJob?.cancel()
         _uiState.update { it.copy(isScanningNetwork = true, statusBanner = null) }
         discoveryJob =
             viewModelScope.launch {
-                discoveryService.discover().collect { devices ->
-                    _uiState.update { it.copy(discoveredDevices = devices) }
+                try {
+                    withTimeoutOrNull(discoveryWindowMs) {
+                        discoveryService.discover().collect { devices ->
+                            _uiState.update { it.copy(discoveredDevices = devices) }
+                            refreshDevices()
+                        }
+                    }
+                } finally {
+                    _uiState.update { it.copy(isScanningNetwork = false) }
                 }
             }
     }
@@ -69,30 +92,54 @@ class ConnectViewModel(
         _uiState.update { it.copy(isScanningNetwork = false) }
     }
 
-    fun connectManual() {
-        val st = _uiState.value
-        val httpPort = st.httpPortInput.toIntOrNull() ?: 80
-        val ddpPort = st.ddpPortInput.toIntOrNull() ?: 4048
+    fun connect(entry: DeviceEntry) {
         viewModelScope.launch {
-            wledRepository.connect(
-                host = st.hostInput,
-                httpPort = httpPort,
-                ddpPort = ddpPort
-            )
+            wledRepository.connectDevice(entry.toDevice()).onSuccess { info ->
+                val current = deviceStore.get(entry.id)?.let { entry.copy(hidden = it.hidden) } ?: entry
+                deviceStore.put(
+                    current.toSaved().copy(
+                        // A manual controller is known by its host until it tells us its name.
+                        defaultName = if (entry.manual) info.name else entry.defaultName,
+                        lastConnectedAt = clock()
+                    )
+                )
+            }
         }
     }
 
-    fun connectDiscovered(device: WledDevice) {
-        _uiState.update {
-            it.copy(
-                hostInput = device.host,
-                httpPortInput = device.httpPort.toString(),
-                ddpPortInput = device.ddpPort.toString()
-            )
-        }
-        viewModelScope.launch {
-            wledRepository.connectDevice(device)
-        }
+    /** Adds a controller by address. Returns false (and adds nothing) without a host. */
+    fun addManual(host: String, httpPort: String, ddpPort: String): Boolean {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return false
+        val http = httpPort.toIntOrNull() ?: 80
+        val ddp = ddpPort.toIntOrNull() ?: 4048
+        val id = WledDeviceStore.manualId(cleanHost, http)
+        val existing = deviceStore.get(id)
+        deviceStore.put(
+            existing?.copy(ddpPort = ddp)
+                ?: SavedWledDevice(id = id, manual = true, defaultName = cleanHost, host = cleanHost, httpPort = http, ddpPort = ddp)
+        )
+        return true
+    }
+
+    /** A blank name goes back to the controller's own name. */
+    fun rename(entry: DeviceEntry, name: String) {
+        val base = deviceStore.get(entry.id) ?: entry.toSaved()
+        deviceStore.put(base.copy(customName = name.trim().ifEmpty { null }))
+    }
+
+    fun setHidden(entry: DeviceEntry, hidden: Boolean) {
+        val base = deviceStore.get(entry.id) ?: entry.toSaved()
+        deviceStore.put(base.copy(hidden = hidden))
+    }
+
+    fun delete(entry: DeviceEntry) {
+        deviceStore.remove(entry.id)
+    }
+
+    fun toggleShowHidden() {
+        _uiState.update { it.copy(showHidden = !it.showHidden) }
+        refreshDevices()
     }
 
     fun connectDemoMode() {

@@ -56,8 +56,8 @@ class PlayScreenshotTest {
                 PlayScreen(
                     viewModel = vm,
                     topBarActions = {
-                        ConnectButton(connected = true, onClick = {})
                         TreesButton(onClick = {})
+                        ConnectButton(connected = true, onClick = {})
                     }
                 )
             }

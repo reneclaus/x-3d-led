@@ -1001,3 +1001,12 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Play**: the app opens on Play. Its top bar has the animation's name at the left as a subtle dropdown of every animation by name (picking one jumps to it like a dot), and two buttons at the right: the connection button (Wi-Fi icon, green when connected, including Demo Mode; gray otherwise) and the Trees button. The animation's name is no longer repeated on each panel; the panel keeps the description.
 - **Connect**: a panel (dialog) over the current page, opened by the connection button from Play, Trees or the scan page's "connect" link. Its view model is scoped to the activity, so the inputs and discovered devices stay between openings. "Go to Trees" closes it and opens Trees.
 - **Trees**: opens over Play, with a back arrow at the top left (the system back button does the same) and the connection button at the top right.
+
+### 6.48 Connect Panel: One Device List (2026-12-15)
+
+- **Why**: as a panel, Connect had no room for discovered controllers under the always-open manual address form.
+- **List**: one "Devices" list of added and discovered controllers, most recently connected first (`WledDeviceStore`, `wled_devices.json`). A tap connects; the connected one is highlighted with a check. Each has a ... menu: Rename (empty goes back to the controller's own name); Delete for added controllers, Hide/Unhide for discovered ones ("Show hidden (n)" under the list). An added controller is shown by its address until it first connects, then by the name the controller reports.
+- **Add controller**: at the end of the list, opens a dialog for host, HTTP and DDP ports; the controller joins the list. Demo Mode sits beside it.
+- **Discovery**: runs for 15 s each time the panel opens and stops when it closes; the refresh icon beside "Devices" runs it again (a spinner while it listens; tap to stop). No more mDNS wording.
+- **Status**: "Not connected" lost its outdated explanation.
+- **Top bar**: on Play the connection button is now rightmost, after Trees, where it sits on the Trees page.

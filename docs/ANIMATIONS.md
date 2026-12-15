@@ -88,8 +88,8 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
 
 - **Top bar**: Play is the app's home page. At the top left, the selected animation's name; tapping
   it opens a dropdown of every animation by name, and picking one jumps to it as a dot does. At the
-  top right, the connection button (green when connected, gray when not; opens the Connect panel)
-  and the Trees button.
+  top right, the Trees button and then the connection button (green when connected, gray when not;
+  opens the Connect panel), rightmost as on the Trees page.
 - **Strip**: a horizontal pager of panels, one per animation, that wraps around (2,000 copies,
   starting in the middle). Dots under it jump straight to an animation without passing through the
   ones between. Swipe up for the selected animation's parameters.

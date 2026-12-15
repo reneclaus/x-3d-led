@@ -157,6 +157,10 @@ error and beam error, over several takes and all simulator scenarios.
   changes; a first scan offers Save, and Discard asks to confirm.
 - `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored
   keyframes; keyframes are saved, updated by a rescan and deleted with the tree.
+- `ConnectScreenTest`, `WledDeviceStoreTest`: discovery runs when the panel opens; an added
+  controller joins the list, connects on a tap, takes the controller's name, renames and deletes;
+  discovered ones hide and unhide; the list puts the most recently connected first and survives a
+  restart. `ConnectScreenshotTest` renders the panel to `build/screenshots/connect_list.png`.
 - `MainActivityTest`: the app opens on Play; the connection button opens and closes the Connect
   panel; Trees opens from Play and its back arrow and the system back button return; the scan
   page opens from Trees and closes back to it.

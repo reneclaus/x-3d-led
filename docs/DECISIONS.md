@@ -133,6 +133,16 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
   `<id>.kfs` (see S11). Unknown JSON keys are ignored, so older profiles keep loading.
 - **Why**: Human-readable, easy to export and debug, no database. (HISTORY 1.2, 4.3, 6.26, 6.27)
 
+### W7. One remembered list of controllers
+- **Decision**: The Connect panel shows one list: controllers added by address and the ones
+  discovery finds, most recently connected first. Tapping one connects. Added ones can be renamed
+  and deleted; discovered ones renamed and hidden (with "Show hidden" to bring them back). The list
+  lives in `filesDir/wled_devices.json`: added controllers, and discovered ones once connected,
+  renamed or hidden, keyed by mDNS name so a new DHCP address is picked up. Discovery runs for 15 s
+  each time the panel opens.
+- **Why**: The panel is a dialog; the always-open address form left no room for discovered
+  controllers, and the controller used last is nearly always the one wanted. (HISTORY 6.48)
+
 ---
 
 ## S. Scan
