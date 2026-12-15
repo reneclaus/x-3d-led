@@ -53,6 +53,7 @@ class TreeProfileStore(private val context: Context) {
     private val demoProfile: TreeProfile = buildDemoTreeProfile()
 
     private val _profiles = MutableStateFlow(loadAllProfiles())
+
     /** The scanned trees, newest first (without the demo set). */
     val profiles: StateFlow<List<TreeProfile>> = _profiles.asStateFlow()
 
@@ -154,6 +155,16 @@ class TreeProfileStore(private val context: Context) {
         LedCloud.jsonFormat.encodeToString(LedCloud.serializer(), target.cloud)
     }
 
+    /**
+     * Saves an exported LedCloud JSON ([exportJson]) as a new tree named [name], which becomes the
+     * active one. Returns null when the text is not a usable tree map. The tree has no keyframes,
+     * so it cannot be rescanned.
+     */
+    fun importJson(name: String, text: String): TreeProfile? {
+        val cloud = parseImportedCloud(text) ?: return null
+        return saveProfile(name.ifBlank { "Imported Tree" }, cloud)
+    }
+
     private fun refreshState(selectId: String?) {
         val loaded = loadAllProfiles()
         _profiles.value = loaded
@@ -189,6 +200,23 @@ class TreeProfileStore(private val context: Context) {
         const val DEMO_TREE_ID: String = "demo-tree-500"
         private const val PREFS_NAME: String = "x3dled_trees"
         private const val KEY_ACTIVE_ID: String = "active_profile_id"
+
+        /**
+         * The tree map in an exported JSON, or null when it does not parse or is not a usable map:
+         * no LEDs, an index outside 0 until ledCount or repeated, or a coordinate that is not finite.
+         */
+        fun parseImportedCloud(text: String): LedCloud? {
+            val cloud =
+                runCatching {
+                    LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), text)
+                }.getOrNull() ?: return null
+            if (cloud.ledCount <= 0 || cloud.leds.isEmpty()) return null
+            if (cloud.leds.any { it.index !in 0 until cloud.ledCount }) return null
+            if (cloud.leds.map { it.index }.toSet().size != cloud.leds.size) return null
+            val finite = cloud.leds.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() }
+            if (!finite) return null
+            return cloud
+        }
 
         fun buildDemoTreeProfile(ledCount: Int = 500): TreeProfile {
             val height = 1.80

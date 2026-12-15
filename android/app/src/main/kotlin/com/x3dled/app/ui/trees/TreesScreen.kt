@@ -1,5 +1,8 @@
 package com.x3dled.app.ui.trees
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,16 +19,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -71,7 +73,7 @@ fun TreesScreen(
     onOpenScan: () -> Unit = {},
     /** The back arrow: returns to Play. */
     onBack: () -> Unit = {},
-    /** Buttons at the right of the top bar (the connection button). */
+    /** Buttons at the right of the top bar, after Scan and Import (the connection button). */
     topBarActions: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -83,18 +85,38 @@ fun TreesScreen(
     // Saveable: the system file picker can outlive this activity.
     var exportingId by rememberSaveable { mutableStateOf<String?>(null) }
     val exportLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json")
+        ) { uri ->
             val id = exportingId
             exportingId = null
             if (uri != null && id != null) {
                 val appContext = context.applicationContext
                 scope.launch {
-                    val saved = viewModel.saveExport(id) { appContext.contentResolver.openOutputStream(uri, "wt") }
+                    val saved = viewModel.saveExport(id) {
+                        appContext.contentResolver.openOutputStream(uri, "wt")
+                    }
                     Toast.makeText(
                         appContext,
                         if (saved) "Scan saved" else "Could not save the scan",
                         Toast.LENGTH_SHORT
                     ).show()
+                }
+            }
+        }
+
+    val importLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                val appContext = context.applicationContext
+                scope.launch {
+                    val imported =
+                        viewModel.importScan(displayName(appContext, uri)) {
+                            appContext.contentResolver.openInputStream(uri)
+                        }
+                    val message =
+                        imported?.let { "Imported \"${it.name}\"" } ?: "Not a saved scan file"
+                    Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -123,6 +145,16 @@ fun TreesScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(onClick = { scan(null) }, modifier = Modifier.testTag("trees_new_scan")) {
+                Icon(Icons.Filled.AddAPhoto, contentDescription = "Scan a new tree")
+            }
+            IconButton(
+                // Some file providers label JSON as plain text or as untyped bytes.
+                onClick = { importLauncher.launch(IMPORT_MIME_TYPES) },
+                modifier = Modifier.testTag("trees_import")
+            ) {
+                Icon(Icons.Filled.FileOpen, contentDescription = "Import a saved scan")
+            }
             topBarActions()
         }
 
@@ -158,12 +190,6 @@ fun TreesScreen(
                             modifier = Modifier.testTag("tree_chip_${profile.id}")
                         )
                     }
-                    AssistChip(
-                        onClick = { scan(null) },
-                        label = { Text("New scan") },
-                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        modifier = Modifier.testTag("trees_new_scan")
-                    )
                 }
 
                 TreeDetail(
@@ -420,6 +446,22 @@ internal fun exportFileName(treeName: String): String {
     val base = treeName.trim().replace(Regex("[^A-Za-z0-9 ._-]"), "_").ifBlank { "tree" }
     return "$base.json"
 }
+
+private val IMPORT_MIME_TYPES =
+    arrayOf("application/json", "text/plain", "application/octet-stream")
+
+/** The picked file's name as its provider shows it, or null. */
+private fun displayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null
+    )?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }
+}.getOrNull()
 
 private fun scansSuffix(scans: Int): String =
     when {

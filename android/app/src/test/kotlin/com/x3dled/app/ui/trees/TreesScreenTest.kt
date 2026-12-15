@@ -136,6 +136,11 @@ class TreesScreenTest {
         composeRule.onNodeWithTag("trees_scan_first").performClick()
         assertEquals(1, opened)
         assertNull(store.rescanTarget.value)
+        // The Scan icon in the top bar starts a new tree too; Import sits beside it.
+        composeRule.onNodeWithTag("trees_import").assertIsDisplayed()
+        composeRule.onNodeWithTag("trees_new_scan").performClick()
+        assertEquals(2, opened)
+        assertNull(store.rescanTarget.value)
     }
 
     @Test
@@ -215,5 +220,72 @@ class TreesScreenTest {
         assertEquals("Den Pine.json", exportFileName("Den Pine"))
         assertEquals("a_b_c.json", exportFileName("a/b:c"))
         assertEquals("tree.json", exportFileName("  "))
+    }
+
+    @Test
+    fun importScanAddsTheExportedTreeAsActiveAndRejectsOtherFiles() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val original =
+            store.saveProfile(
+                "Den Pine",
+                LedCloud(
+                    treeId = "d",
+                    ledCount = 3,
+                    leds =
+                    listOf(
+                        LedPoint(0, 0.0, 0.0, 0.0, status = LedStatus.MEASURED),
+                        LedPoint(1, 0.1, 0.2, 0.5, status = LedStatus.INTERPOLATED),
+                        LedPoint(2, 0.0, 0.0, 0.0, status = LedStatus.UNSEEN)
+                    )
+                )
+            )
+        val exported = store.exportJson(original.id)!!
+        val vm = TreesViewModel(store, repo, controller)
+
+        val imported = runBlocking {
+            vm.importScan("Den Pine copy.json") { exported.byteInputStream() }
+        }!!
+        assertEquals("Den Pine copy", imported.name)
+        assertEquals(imported.id, imported.cloud.treeId)
+        assertEquals(original.cloud.leds, imported.cloud.leds)
+        assertEquals(imported.id, store.activeProfile.value.id)
+        assertEquals(2, store.profiles.value.size)
+        // No keyframes come with an export: it cannot be rescanned.
+        assertFalse(store.hasScanData(imported.id))
+
+        assertEquals(
+            "Imported Tree",
+            runBlocking {
+                vm.importScan(null) { exported.byteInputStream() }
+            }!!.name
+        )
+        assertNull(runBlocking { vm.importScan("x.json") { "not json".byteInputStream() } })
+        assertNull(runBlocking { vm.importScan("x.json") { null } })
+        assertEquals(3, store.profiles.value.size)
+
+        // Parses, but is not a usable map.
+        assertNull(TreeProfileStore.parseImportedCloud("""{"treeId":"t","ledCount":0,"leds":[]}"""))
+        assertNull(
+            TreeProfileStore.parseImportedCloud(
+                """{"treeId":"t","ledCount":2,"leds":[{"index":2,"x":0,"y":0,"z":0}]}"""
+            )
+        )
+        assertNull(
+            TreeProfileStore.parseImportedCloud(
+                """{"treeId":"t","ledCount":2,"leds":[{"index":1,"x":0,"y":0,"z":0},""" +
+                    """{"index":1,"x":0,"y":0,"z":1}]}"""
+            )
+        )
+        assertEquals("Imported Tree", importedTreeName("  .json "))
     }
 }

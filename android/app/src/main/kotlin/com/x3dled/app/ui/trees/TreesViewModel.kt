@@ -9,6 +9,7 @@ import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
+import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +42,8 @@ data class TreesUiState(
 
 /**
  * ViewModel managing the scanned trees: selecting one, its 3D/linear status view, showing the
- * status on the physical tree, starting a (re)scan, set active, rename, delete, and saving the JSON to a file.
+ * status on the physical tree, starting a (re)scan, set active, rename, delete, and saving the JSON
+ * to a file or importing one.
  */
 class TreesViewModel(
     private val store: TreeProfileStore,
@@ -195,8 +197,45 @@ class TreesViewModel(
             }.getOrDefault(false)
         }
 
+    /**
+     * Imports an exported tree JSON from the stream [open] gives (the file the user picked) as a new
+     * tree, named after [fileName] without its extension; it becomes the active tree. Returns null
+     * when the file could not be read or is not a tree map.
+     */
+    suspend fun importScan(fileName: String?, open: () -> InputStream?): TreeProfile? =
+        withContext(Dispatchers.IO) {
+            val text =
+                runCatching {
+                    open()?.use { input ->
+                        readAtMost(input, MAX_IMPORT_BYTES)?.toString(Charsets.UTF_8)
+                    }
+                }.getOrNull() ?: return@withContext null
+            store.importJson(importedTreeName(fileName), text)
+        }
+
     override fun onCleared() {
         stopShowingStatusOnTree()
         super.onCleared()
     }
 }
+
+/** Exported maps are about 200 bytes per LED; this allows tens of thousands of LEDs. */
+private const val MAX_IMPORT_BYTES = 32 * 1024 * 1024
+
+/** The stream's bytes, or null past [limit] bytes (InputStream.readNBytes needs API 33). */
+private fun readAtMost(input: InputStream, limit: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) return out.toByteArray()
+        out.write(buf, 0, n)
+        if (out.size() > limit) return null
+    }
+}
+
+/** The name for an imported tree: the file's name without a .json extension. */
+internal fun importedTreeName(fileName: String?): String =
+    fileName.orEmpty().trim().removeSuffix(".json").removeSuffix(".JSON").trim().ifEmpty {
+        "Imported Tree"
+    }
