@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.OutputStream
 
 data class TreesUiState(
     /** The scanned trees, newest first. */
@@ -31,7 +33,6 @@ data class TreesUiState(
     val activeProfile: TreeProfile? = null,
     /** The tree shown in detail, or null when there is none. */
     val inspectedProfile: TreeProfile? = null,
-    val exportedJson: String? = null,
     val isWledConnected: Boolean = false,
     val isShowingStatusOnTree: Boolean = false,
     /** The inspected tree keeps its scans' keyframes, so a rescan can add views to it. */
@@ -40,7 +41,7 @@ data class TreesUiState(
 
 /**
  * ViewModel managing the scanned trees: selecting one, its 3D/linear status view, showing the
- * status on the physical tree, starting a (re)scan, set active, rename, delete, and JSON export.
+ * status on the physical tree, starting a (re)scan, set active, rename, delete, and saving the JSON to a file.
  */
 class TreesViewModel(
     private val store: TreeProfileStore,
@@ -48,7 +49,6 @@ class TreesViewModel(
     private val playbackController: PlaybackController
 ) : ViewModel() {
     private val inspectedId = MutableStateFlow<String?>(null)
-    private val exportedJsonState = MutableStateFlow<String?>(null)
     private val showingStatusState = MutableStateFlow(false)
     private var statusStreamJob: Job? = null
 
@@ -57,7 +57,6 @@ class TreesViewModel(
             store.profiles,
             store.activeProfile,
             inspectedId,
-            exportedJsonState,
             wledRepository.connectionState,
             showingStatusState
         ) { arr ->
@@ -65,9 +64,8 @@ class TreesViewModel(
             val profiles = arr[0] as List<TreeProfile>
             val active = (arr[1] as TreeProfile).takeUnless { it.isDemo }
             val inspectId = arr[2] as String?
-            val exported = arr[3] as String?
-            val conn = arr[4] as ConnectionState
-            val showing = arr[5] as Boolean
+            val conn = arr[3] as ConnectionState
+            val showing = arr[4] as Boolean
             val inspected =
                 profiles.firstOrNull { it.id == inspectId }
                     ?: profiles.firstOrNull { it.id == active?.id }
@@ -76,7 +74,6 @@ class TreesViewModel(
                 profiles = profiles,
                 activeProfile = active,
                 inspectedProfile = inspected,
-                exportedJson = exported,
                 isWledConnected = conn is ConnectionState.Connected,
                 isShowingStatusOnTree = showing,
                 canRescanInspected = inspected != null && store.hasScanData(inspected.id)
@@ -186,13 +183,17 @@ class TreesViewModel(
         }
     }
 
-    fun exportProfile(id: String) {
-        exportedJsonState.update { store.exportJson(id) }
-    }
-
-    fun dismissExport() {
-        exportedJsonState.update { null }
-    }
+    /**
+     * Writes the tree [id]'s LedCloud JSON to the stream [open] gives (the file the user picked).
+     * Returns false when the tree is gone or the file could not be written.
+     */
+    suspend fun saveExport(id: String, open: () -> OutputStream?): Boolean =
+        withContext(Dispatchers.IO) {
+            val json = store.exportJson(id) ?: return@withContext false
+            runCatching {
+                open()?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
+            }.getOrDefault(false)
+        }
 
     override fun onCleared() {
         stopShowingStatusOnTree()

@@ -181,4 +181,39 @@ class TreesScreenTest {
         assertEquals(1, opened)
         assertEquals(saved.id, store.rescanTarget.value)
     }
+
+    @Test
+    fun saveExportWritesTheTreeJsonAndFileNameIsSafe() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> }
+            )
+        val saved =
+            store.saveProfile(
+                "Den Pine",
+                LedCloud(
+                    treeId = "d",
+                    ledCount = 2,
+                    leds = List(2) { LedPoint(it, 0.0, 0.0, it * 0.5, status = LedStatus.MEASURED) }
+                )
+            )
+        val vm = TreesViewModel(store, repo, controller)
+        val out = java.io.ByteArrayOutputStream()
+
+        assertTrue(runBlocking { vm.saveExport(saved.id) { out } })
+        assertEquals(store.exportJson(saved.id), out.toString(Charsets.UTF_8.name()))
+        assertFalse(runBlocking { vm.saveExport("missing") { java.io.ByteArrayOutputStream() } })
+        assertFalse(runBlocking { vm.saveExport(saved.id) { null } })
+
+        assertEquals("Den Pine.json", exportFileName("Den Pine"))
+        assertEquals("a_b_c.json", exportFileName("a/b:c"))
+        assertEquals("tree.json", exportFileName("  "))
+    }
 }

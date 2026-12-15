@@ -1,5 +1,8 @@
 package com.x3dled.app.ui.trees
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,12 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -44,11 +44,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +61,7 @@ import com.x3dled.app.ui.components.LedStripStatusBar
 import com.x3dled.app.ui.components.LegendItem
 import com.x3dled.app.ui.components.TreeMapView
 import com.x3dled.app.ui.components.formatScanTime
+import kotlinx.coroutines.launch
 
 @Composable
 fun TreesScreen(
@@ -75,6 +78,26 @@ fun TreesScreen(
     var renamingProfile by remember { mutableStateOf<TreeProfile?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deletingProfile by remember { mutableStateOf<TreeProfile?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Saveable: the system file picker can outlive this activity.
+    var exportingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            val id = exportingId
+            exportingId = null
+            if (uri != null && id != null) {
+                val appContext = context.applicationContext
+                scope.launch {
+                    val saved = viewModel.saveExport(id) { appContext.contentResolver.openOutputStream(uri, "wt") }
+                    Toast.makeText(
+                        appContext,
+                        if (saved) "Scan saved" else "Could not save the scan",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
 
     DisposableEffect(Unit) {
         onDispose { viewModel.stopShowingStatusOnTree() }
@@ -95,7 +118,7 @@ fun TreesScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Play")
             }
             Text(
-                text = "Trees",
+                text = "Saved Scans",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
@@ -154,7 +177,10 @@ fun TreesScreen(
                         renamingProfile = inspected
                         renameText = inspected.name
                     },
-                    onExport = { viewModel.exportProfile(inspected.id) },
+                    onExport = {
+                        exportingId = inspected.id
+                        exportLauncher.launch(exportFileName(inspected.name))
+                    },
                     onDelete = { deletingProfile = inspected },
                     modifier = Modifier.weight(1f)
                 )
@@ -207,34 +233,6 @@ fun TreesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deletingProfile = null }) { Text("Cancel") }
-            }
-        )
-    }
-
-    uiState.exportedJson?.let { jsonText ->
-        AlertDialog(
-            onDismissRequest = viewModel::dismissExport,
-            title = { Text("Exported LedCloud JSON") },
-            text = {
-                Column(
-                    modifier =
-                    Modifier
-                        .height(240.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = jsonText.take(2_500),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::dismissExport) {
-                    Text("Close")
-                }
             }
         )
     }
@@ -415,6 +413,12 @@ private fun RescanLabel() {
     Icon(Icons.Filled.AddAPhoto, contentDescription = null)
     Spacer(Modifier.width(6.dp))
     Text("Rescan")
+}
+
+/** A file name for the exported scan: the tree's name, with characters file systems dislike replaced. */
+internal fun exportFileName(treeName: String): String {
+    val base = treeName.trim().replace(Regex("[^A-Za-z0-9 ._-]"), "_").ifBlank { "tree" }
+    return "$base.json"
 }
 
 private fun scansSuffix(scans: Int): String =
