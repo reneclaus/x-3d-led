@@ -78,6 +78,7 @@ object TargetPracticeAnimation : LedAnimation {
     private var burstSeed = 0L
     private var burstCenter = doubleArrayOf(0.0, 0.0, 0.0)
     private var burstSize = 0.12
+    private val demo = BeamGame.DemoBeam()
 
     /** Seconds the beam has been on the ball, as a share of the aim time (0..1); for tests and the sim. */
     val chargeLevel: Double
@@ -89,6 +90,9 @@ object TargetPracticeAnimation : LedAnimation {
 
     /** Where the ball is now (null between a burst and the next ball); for tests and the sim. */
     fun target(): DoubleArray? = synchronized(lock) { if (phase == Phase.LIVE) center?.copyOf() else null }
+
+    /** Where the preview's beam points (with no tracker); for tests. */
+    internal fun previewPoint(): DoubleArray = synchronized(lock) { demo.point() }
 
     override fun reset() {
         synchronized(lock) {
@@ -124,9 +128,10 @@ object TargetPracticeAnimation : LedAnimation {
             if (cloudRef !== cloud) lastT = Double.NaN
             cloudRef = cloud
             lastT = BeamGame.advance(lastT, timeSec, { start(cloud, b, it, params) }) { t, dt ->
-                step(cloud, b, t, dt, params, if (tracking) aim else demoAim(b, t))
+                if (!tracking) demo.follow(demoGoal(b, t), dt)
+                step(cloud, b, t, dt, params, if (tracking) aim else demo.aim(b))
             }
-            draw(cloud, timeSec, params, out, if (tracking) aim else demoAim(b, timeSec), find)
+            draw(cloud, timeSec, params, out, if (tracking) aim else demo.aim(b), find)
         }
     }
 
@@ -136,6 +141,7 @@ object TargetPracticeAnimation : LedAnimation {
         hue = rnd.nextDouble()
         center = null
         newTarget(cloud, b, t, params)
+        demo.reset(demoGoal(b, t))
     }
 
     private fun newTarget(cloud: LedCloud, b: TreeBounds, t: Double, params: AnimationParams) {
@@ -183,14 +189,15 @@ object TargetPracticeAnimation : LedAnimation {
     }
 
     /**
-     * The preview's beam: wandering at first, then settling on the ball a second after it
-     * appears; it stays off the tree between a burst and the next ball.
+     * Where the preview's beam heads: wandering at first, then settling on the ball a second after
+     * it appears; it wanders again between a burst and the next ball. The beam follows this
+     * smoothly ([BeamGame.DemoBeam]), so it sweeps rather than jumps when the goal changes.
      */
-    private fun demoAim(b: TreeBounds, t: Double): FlashlightAim {
+    private fun demoGoal(b: TreeBounds, t: Double): DoubleArray {
         val w = BeamGame.wander(b, t)
         val c = center
-        if (phase != Phase.LIVE || c == null) return BeamGame.aimAt(b, w)
-        return BeamGame.aimAt(b, BeamGame.lerp(w, c, BeamGame.smooth((t - bornT - 1.0) / 1.5)))
+        if (phase != Phase.LIVE || c == null) return w
+        return BeamGame.lerp(w, c, BeamGame.smooth((t - bornT - 1.0) / 1.5))
     }
 
     private fun draw(cloud: LedCloud, t: Double, params: AnimationParams, out: RgbBuffer, aim: FlashlightAim?, find: Double) {

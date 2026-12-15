@@ -1032,3 +1032,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Order**: Snowdrift now comes straight after Volumetric Fire in `AnimationRegistry`, so on the Play page it sits sixth, after Rainbow Plane, Helix, Spheres, Plasma and Fire; the docs table follows the same order.
 - **Tests**: the registry count is 15; the snowfall density test became `volumetricFireHasBrightBaseAndFadesWithHeight`, keeping only its fire half.
 - **README**: the animation count and list no longer mention snowfall.
+
+### 6.52 Beam Games: Preview Beam Sweeps Smoothly (2026-12-15)
+
+- **Why**: with no tracker, the preview's own beam in Target Practice and Hide and Seek snapped to a new place after each round: Target Practice dropped from the burst ball straight onto its wander path, and Hide and Seek jumped to the newly hidden ball and again when its 9 s cycle restarted.
+- **Beam**: the preview's beam point (`BeamGame.DemoBeam`) now follows its goal on a critically damped spring (5 rad/s, stepped on the games' 1/30 s clock), so any change of goal becomes a smooth sweep. The goal is as before (wander, then home in on the ball); Hide and Seek's goal also lets go of the ball after the hiding tap, before the ball moves.
+- **Phone**: unchanged; with a tracker the beam is the phone's.
+- **Test**: `thePreviewBeamSweepsSmoothlyBetweenTargets` renders both previews frame by frame for 30 s (Target Practice through at least 3 bursts) and checks the beam point never moves faster than 2 m/s; with the point snapped to its goal (the old behavior) it fails.

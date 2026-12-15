@@ -84,12 +84,16 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     private val shocks = ArrayList<Shock>()
     private var taps = 0
     private var seenTaps = 0
+    private val demo = BeamGame.DemoBeam()
 
     /** Where the game is; for tests and the sim. */
     fun state(): Phase = synchronized(lock) { phase }
 
     /** Where the ball is hidden; for tests and the sim. */
     fun target(): DoubleArray = synchronized(lock) { center.copyOf() }
+
+    /** Where the preview's beam points (with no tracker); for tests. */
+    internal fun previewPoint(): DoubleArray = synchronized(lock) { demo.point() }
 
     override fun onTap() {
         synchronized(lock) { taps++ }
@@ -132,15 +136,16 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             cloudRef = cloud
             lastT = BeamGame.advance(lastT, timeSec, { start(cloud, b, it, params) }) { t, dt ->
                 if (!tracking) {
+                    demo.follow(demoGoal(b, t), dt)
                     // The preview taps once its beam is on the ball, and again to hide it.
                     for (p in DEMO_TAPS) if (floor((t - p) / DEMO_CYCLE) > floor((t - dt - p) / DEMO_CYCLE)) {
-                        tap(cloud, b, t, params, demoAim(b, t))
+                        tap(cloud, b, t, params, demo.aim(b))
                     }
                 }
                 step(cloud, b, t, params)
             }
             // Taps from the screen, with the beam where it points now.
-            val beam = if (tracking) aim else demoAim(b, timeSec)
+            val beam = if (tracking) aim else demo.aim(b)
             while (seenTaps != taps) {
                 seenTaps++
                 tap(cloud, b, timeSec, params, beam)
@@ -154,6 +159,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         shocks.clear()
         seenTaps = taps
         hide(cloud, b, params, first = true)
+        demo.reset(demoGoal(b, t))
     }
 
     private fun hide(cloud: LedCloud, b: TreeBounds, params: AnimationParams, first: Boolean = false) {
@@ -221,13 +227,16 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         )
 
     /**
-     * The preview's beam: each [DEMO_CYCLE] it wanders, then homes in on the ball (warming as it
-     * goes) before the first of [DEMO_TAPS].
+     * Where the preview's beam heads: each [DEMO_CYCLE] it wanders, homes in on the ball (warming
+     * as it goes) before the first of [DEMO_TAPS], and lets go of it after the second, before the
+     * ball is hidden anew. The beam follows this smoothly ([BeamGame.DemoBeam]), so it sweeps
+     * rather than jumps when the ball moves.
      */
-    private fun demoAim(b: TreeBounds, t: Double): FlashlightAim {
+    private fun demoGoal(b: TreeBounds, t: Double): DoubleArray {
         val ph = t.mod(DEMO_CYCLE)
         val w = BeamGame.wander(b, t)
-        return BeamGame.aimAt(b, BeamGame.lerp(w, center, BeamGame.smooth((ph - 0.5) / 2.3)))
+        val s = BeamGame.smooth((ph - 0.5) / 2.3) * (1 - BeamGame.smooth((ph - DEMO_TAPS[1] - 0.2) / 1.0))
+        return BeamGame.lerp(w, center, s)
     }
 
     private fun draw(cloud: LedCloud, t: Double, params: AnimationParams, out: RgbBuffer, aim: FlashlightAim?, find: Double) {

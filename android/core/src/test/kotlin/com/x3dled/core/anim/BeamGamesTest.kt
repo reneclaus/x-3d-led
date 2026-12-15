@@ -185,4 +185,26 @@ class BeamGamesTest {
         (0..90).forEach { k -> TargetPracticeAnimation.render(cloud, k * 0.2, params, RgbBuffer(cloud.ledCount)) }
         assertTrue("bursts: ${TargetPracticeAnimation.bursts}", TargetPracticeAnimation.bursts >= 2)
     }
+
+    @Test
+    fun thePreviewBeamSweepsSmoothlyBetweenTargets() {
+        // Frame by frame through several targets: the beam's point never jumps.
+        fun maxStep(render: (Double) -> Unit, point: () -> DoubleArray): Double {
+            var last: DoubleArray? = null
+            var worst = 0.0
+            for (k in 0..900) {
+                render(k / 30.0)
+                val p = point()
+                last?.let { worst = maxOf(worst, BeamGame.dist(it, p)) }
+                last = p
+            }
+            return worst
+        }
+        val hsStep = maxStep({ HideAndSeekAnimation.render(cloud, it, params, RgbBuffer(cloud.ledCount)) }, HideAndSeekAnimation::previewPoint)
+        val tpStep = maxStep({ TargetPracticeAnimation.render(cloud, it, params, RgbBuffer(cloud.ledCount)) }, TargetPracticeAnimation::previewPoint)
+        assertTrue("bursts: ${TargetPracticeAnimation.bursts}", TargetPracticeAnimation.bursts >= 3)
+        // At most 2 m/s.
+        assertTrue("Hide and Seek step $hsStep m", hsStep < 2.0 / 30)
+        assertTrue("Target Practice step $tpStep m", tpStep < 2.0 / 30)
+    }
 }

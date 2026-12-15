@@ -65,8 +65,10 @@ that sweeps, the GIF seen from in front.
   whitish shell out from where the beam meets the tree; if the ball was in the beam it flickers
   into view (white-violet) when the shell reaches it. Tap again to hide it somewhere new.
 - The beam games share `BeamGame`: the cone, where its axis meets the tree, target placement (an
-  LED with neighbors, away from the bottom and top, at least 45 cm from the last) and a
-  fixed-step 1/30 s clock.
+  LED with neighbors, away from the bottom and top, at least 45 cm from the last), a
+  fixed-step 1/30 s clock, and the preview's own beam (with no tracker), whose point follows its
+  goal (wandering, a target) on a critically damped spring (5 rad/s), so it sweeps smoothly to
+  each new target instead of jumping.
 
 Each of these keeps the tree visible enough to track with its own `TrackingVisibility` policy
 (table in [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md) 9).

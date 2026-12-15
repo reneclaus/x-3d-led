@@ -162,6 +162,38 @@ internal object BeamGame {
         return FlashlightAim(e[0], e[1], e[2], dx / l, dy / l, dz / l)
     }
 
+    /**
+     * The preview's beam point, following a goal that may jump (a new target, the beam letting go
+     * of a burst one) on a critically damped spring, so the beam always sweeps smoothly.
+     */
+    class DemoBeam {
+        private val p = DoubleArray(3)
+        private val v = DoubleArray(3)
+
+        /** Puts the beam point at [at], at rest. */
+        fun reset(at: DoubleArray) {
+            at.copyInto(p)
+            v.fill(0.0)
+        }
+
+        /** Moves the beam point [dt] seconds towards [goal]. */
+        fun follow(goal: DoubleArray, dt: Double) {
+            for (k in 0 until 3) {
+                v[k] += (DEMO_OMEGA * DEMO_OMEGA * (goal[k] - p[k]) - 2 * DEMO_OMEGA * v[k]) * dt
+                p[k] += v[k] * dt
+            }
+        }
+
+        /** Where the beam points now. */
+        fun point(): DoubleArray = p.copyOf()
+
+        /** The preview's beam through the point. */
+        fun aim(b: TreeBounds): FlashlightAim = aimAt(b, p)
+    }
+
+    /** How quickly the preview's beam follows its goal (rad/s; settles in about 1 s). */
+    private const val DEMO_OMEGA = 5.0
+
     fun lerp(a: DoubleArray, b: DoubleArray, s: Double): DoubleArray = DoubleArray(3) { a[it] + (b[it] - a[it]) * s }
 
     fun dist(a: DoubleArray, b: DoubleArray): Double {
