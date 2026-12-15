@@ -65,6 +65,13 @@ cd android
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
+### App Icon
+
+The icon sources are the SVGs in `android/app/icon/`: `ic_launcher-adaptive.svg` (108 dp adaptive-icon canvas, badge scaled into the safe zone) and `ic_launcher-playstore.svg` (tighter crop for the 512 × 512 Play Store listing icon). After editing either, regenerate the launcher mipmaps (`res/mipmap-*/ic_launcher_{background,foreground}.png`) and `android/app/icon/ic_launcher-playstore.png`:
+```bash
+uv run scripts/render_app_icon.py
+```
+
 ---
 
 ## Running on a Physical Android Device from WSL2
