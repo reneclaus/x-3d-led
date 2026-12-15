@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -27,13 +28,16 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
+/** An unlit bulb in the diorama: a faint glint added to whatever is behind it. */
+private val BULB = Color(0xFF262B33)
+
 private data class ProjectedLed(
     val xPx: Float,
     val yPx: Float,
     val depth: Double,
     val radiusPx: Float,
     val color: Color,
-    /** The animation's color and level (brightest channel, 0–1) of a lit LED; null when unlit. */
+    /** A lit LED's hue at full brightness and its level (brightest channel, 0–1); null when unlit. */
     val light: Color? = null,
     val level: Float = 0f
 )
@@ -163,16 +167,11 @@ fun Tree3DPreviewCanvas(
                         val b = liveRgbBytes[rgbOffset + 2].toInt() and 0xFF
                         val m = maxOf(r, g, b)
                         if (m > 8) {
-                            light = Color(r, g, b)
+                            // The hue at full brightness; [level] says how bright it is.
+                            light = Color(r * 255 / m, g * 255 / m, b * 255 / m)
                             level = m / 255f
                         }
-                        // Unlit LEDs show as dim bulbs rather than holes; light adds
-                        // on top, so even a faint color still shows.
-                        if (scene != null) {
-                            Color(46 + r * 209 / 255, 56 + g * 199 / 255, 70 + b * 185 / 255)
-                        } else {
-                            Color(r, g, b)
-                        }
+                        if (scene != null) BULB else Color(r, g, b)
                     } else {
                         Color(0xFF334155)
                     }
@@ -180,32 +179,41 @@ fun Tree3DPreviewCanvas(
                 projected.add(ProjectedLed(p.first, p.second, zCam, baseRadius, dotColor, light, level))
             }
 
-            // Back-to-front painter's sort
-            projected.sortByDescending { it.depth }
-            for (dot in projected) {
-                val luma = dot.color.red + dot.color.green + dot.color.blue
-                if (luma > 0.15f) {
+            if (scene != null) {
+                // Bulbs and their light only ever add to what is behind them, so a dim or unlit
+                // LED never shows as a dark spot on the cone, the walls or the presents.
+                for (dot in projected) {
+                    drawCircle(dot.color, dot.radiusPx * 0.8f, Offset(dot.xPx, dot.yPx), blendMode = BlendMode.Plus)
+                }
+            } else {
+                // Back-to-front painter's sort
+                projected.sortByDescending { it.depth }
+                for (dot in projected) {
+                    val luma = dot.color.red + dot.color.green + dot.color.blue
+                    if (luma > 0.15f) {
+                        drawCircle(
+                            color = dot.color.copy(alpha = 0.28f),
+                            radius = dot.radiusPx * 2.1f,
+                            center = Offset(dot.xPx, dot.yPx)
+                        )
+                    }
                     drawCircle(
-                        color = dot.color.copy(alpha = 0.28f),
-                        radius = dot.radiusPx * 2.1f,
+                        color = dot.color,
+                        radius = dot.radiusPx,
                         center = Offset(dot.xPx, dot.yPx)
                     )
                 }
-                drawCircle(
-                    color = dot.color,
-                    radius = dot.radiusPx,
-                    center = Offset(dot.xPx, dot.yPx)
-                )
             }
 
             if (scene != null) {
                 scene.drawCone(this, projector, front = true)
                 // Lit LEDs shine through the foliage: their glow and a bright core go over the cone.
+                // Added, not painted over: a faint LED adds a faint tint instead of a dark spot.
                 for (dot in projected) {
                     val c = dot.light ?: continue
                     val center = Offset(dot.xPx, dot.yPx)
-                    drawCircle(c.copy(alpha = 0.3f * dot.level), dot.radiusPx * 2.6f, center)
-                    drawCircle(c.copy(alpha = 0.5f + 0.5f * dot.level), dot.radiusPx * 0.7f, center)
+                    drawCircle(c.copy(alpha = 0.3f * dot.level), dot.radiusPx * 2.6f, center, blendMode = BlendMode.Plus)
+                    drawCircle(c.copy(alpha = dot.level), dot.radiusPx * 0.7f, center, blendMode = BlendMode.Plus)
                 }
                 scene.drawStar(this, projector)
                 scene.drawPresents(this, projector, behind = false, axisDepth = axisDepth)
