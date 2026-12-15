@@ -62,9 +62,6 @@ interface AimSource {
     /** Records camera frames, sent frames and the localizer's results while tracking (for testing). */
     fun setRecording(on: Boolean) = Unit
 
-    /** Scores the localizer's big searches on the GPU (debug comparison). */
-    fun setUseGpu(on: Boolean) = Unit
-
     fun setStatusListener(listener: ((AimStatus?) -> Unit)?) = Unit
 }
 
@@ -114,7 +111,6 @@ class FlashlightTracker(private val context: Context) : AimSource {
 
     @Volatile private var busy = false
     @Volatile private var wantRecording = false
-    @Volatile private var useGpu = false
     @Volatile private var listener: ((AimStatus?) -> Unit)? = null
 
     // Worker-thread state.
@@ -277,7 +273,7 @@ class FlashlightTracker(private val context: Context) : AimSource {
         hint = createHint()
         cpu = CpuPoseScorer(1)
         boost.reset()
-        tracker = PassiveTracker(cloud, model, w, h, STEP, scorerFor(useGpu))
+        tracker = PassiveTracker(cloud, model, w, h, STEP, scorer())
         meta =
             FlashlightRecording.Meta(
                 w, h, STEP, model.tanHalfX, model.tanHalfY, model.sensorOrientation, cloud.treeId,
@@ -315,9 +311,9 @@ class FlashlightTracker(private val context: Context) : AimSource {
         hint = null
     }
 
-    private fun scorerFor(gpuWanted: Boolean): PoseScorer {
+    /** Worker thread: the GPU scorer (big batches on the GPU, small ones on the CPU), else the CPU's. */
+    private fun scorer(): PoseScorer {
         val c = cpu ?: CpuPoseScorer(1).also { cpu = it }
-        if (!gpuWanted) return c
         if (!gpuTried) {
             gpuTried = true
             gpu = GlPoseScorer.create()?.let { HybridPoseScorer(it, CpuPoseScorer(1)) }
@@ -328,8 +324,6 @@ class FlashlightTracker(private val context: Context) : AimSource {
     private fun process(img: ByteArray, w: Int, h: Int, timeNs: Long, rot: DoubleArray, exposureUs: Int) {
         val tr = tracker ?: return
         val c = cloud ?: return
-        val wanted = scorerFor(useGpu)
-        if (tr.scorer !== wanted) tr.scorer = wanted
         val step = tr.process(img, w, h, timeNs, rot) { from, to -> SentFrames.levels(from, to, c.ledCount) }
         val eye = tr.eye
         if (step.accepted && eye != null) {
@@ -438,10 +432,6 @@ class FlashlightTracker(private val context: Context) : AimSource {
     override fun setRecording(on: Boolean) {
         wantRecording = on
         workerHandler?.post { if (on) openWriter() else closeWriter() }
-    }
-
-    override fun setUseGpu(on: Boolean) {
-        useGpu = on
     }
 
     override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) {

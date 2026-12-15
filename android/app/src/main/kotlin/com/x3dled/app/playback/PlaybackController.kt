@@ -50,9 +50,7 @@ data class PlaybackState(
     /** The flashlight's phone tracker, while it runs. */
     val aimStatus: AimStatus? = null,
     /** Record the flashlight tracker's camera frames (for testing). */
-    val flashlightRecording: Boolean = false,
-    /** Score the flashlight localizer's searches on the GPU (debug). */
-    val flashlightGpu: Boolean = false
+    val flashlightRecording: Boolean = false
 ) {
     /** The selected animation's settings. */
     val params: AnimationParams
@@ -119,12 +117,6 @@ class PlaybackController(
         _state.update { it.copy(flashlightRecording = on) }
         aimSource.setRecording(on)
         phoneTracker.setRecording(on)
-    }
-
-    fun setFlashlightGpu(on: Boolean) {
-        _state.update { it.copy(flashlightGpu = on) }
-        aimSource.setUseGpu(on)
-        phoneTracker.setUseGpu(on)
     }
 
     fun selectAnimation(animationId: String) {

@@ -49,7 +49,7 @@ class LocalSearch(private val cloud: LedCloud, private val sensorOrientation: In
             val cam = CameraModel(w / 2.0 / f, h / 2.0 / f, sensorOrientation)
             PassiveTracker(cloud, cam, w, h, 1, scorer()).also { tracker = it }
         }
-        // The scorer can change between searches (the app's GPU switch).
+        // The scorer may change between searches.
         val sc = scorer()
         if (tr.scorer !== sc) tr.scorer = sc
         val n = order.size

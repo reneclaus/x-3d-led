@@ -183,9 +183,11 @@ projecting near them.
   spot and its distance to it. Scoring a pose is one projection and one lookup per lit LED, with
   a bit set per pose so each spot counts once. Because each label carries its distance, poses can
   be scored with gates of their own (at most the map's) in one batch.
-- `CpuPoseScorer` on one thread is the default. `GlPoseScorer` runs one GLES 3.1 work group per
-  pose; `HybridPoseScorer` sends batches of 300 or more to the GPU and smaller ones to the CPU.
-  The debug "GPU" chip on the Play page switches to it.
+- `GlPoseScorer` runs one GLES 3.1 work group per pose; `HybridPoseScorer` sends batches of 300
+  or more to the GPU and smaller ones to `CpuPoseScorer` on one thread. The app uses the hybrid
+  scorer, and the CPU scorer alone if the GPU one cannot be made (HISTORY 6.54). Tests and
+  replays score on the CPU (`PL_WIDE=1` searches as the GPU scorer does), except the debug
+  APK's `HoughBench` and `PoseScorerBench`.
 - The Hough vote has a GPU version too (`GlPoseScorer.vote`): one work group per `(az, d)` cell
   with the `(h, yaw)` accumulator in shared memory as 16-bit counters, for up to 320 voters.
 - GPU results are polled, never waited on (DECISIONS.md G6).

@@ -319,13 +319,13 @@ How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original F
   bars, needles and garland. max(R, G, B) makes the blue glow about twice as bright as luma.
   (HISTORY 6.35, 6.43)
 
-### P7. Search on the GPU when available, CPU by default
+### P7. Search on the GPU when available
 - **Decision**: The search's inner loops (Hough vote, pose scoring) have GPU compute versions
   (`GlPoseScorer`); `HybridPoseScorer` sends batches of 300+ poses to the GPU.
-  Both trackers score on the CPU unless the debug "GPU" chip is on; with a GPU scorer the search
-  also tries more tilts.
+  Both trackers' searches use it, falling back to one CPU thread (`CpuPoseScorer`) if the GPU
+  scorer cannot be made; with a GPU scorer the search also tries more tilts.
 - **Why**: With fence polling (G6) the GPU path made searches about twice as fast (78–84 ms against
-  144–200 ms on the Pixel 8a). (HISTORY 6.41, 6.42)
+  144–200 ms on the Pixel 8a). (HISTORY 6.41, 6.42, 6.54)
 - **Rejected**: A brute-force search over every pose (about 10^13 poses). (HISTORY 6.41)
 
 ### P8. Rotation timing per camera

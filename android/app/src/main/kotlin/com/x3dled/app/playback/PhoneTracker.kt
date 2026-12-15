@@ -58,7 +58,7 @@ import kotlin.math.hypot
  *   mid-exposure.
  * - The tracking thread runs the engine: carried identities, color and rolling-shutter aware
  *   pairing, a full-pose refinement per frame. When it is lost, the original's search runs on its
- *   own thread ([ThreadSearchRunner]; GPU scorer with the GPU switch) and tracking resumes from
+ *   own thread ([ThreadSearchRunner]; GPU scorer) and tracking resumes from
  *   its result. Whatever the animation shows works, as long as enough LEDs are lit: each
  *   animation keeps them lit its own way (`TrackingVisibility`).
  * - The pose follows the rotation sensor at sensor rate ([PoseFilter]): fixes correct position
@@ -90,7 +90,6 @@ class PhoneTracker(private val context: Context) : AimSource {
     @Volatile private var leadSec = TrackingEngine.LEAD_EXTRA_SEC + 0.035
 
     @Volatile private var wantRecording = false
-    @Volatile private var useGpu = false
     @Volatile private var listener: ((AimStatus?) -> Unit)? = null
 
     // Camera facts.
@@ -300,7 +299,7 @@ class PhoneTracker(private val context: Context) : AimSource {
     private fun setUpTracking(cloud: LedCloud) {
         hint = createHint()
         cpu = CpuPoseScorer(1)
-        val search = LocalSearch(cloud, sensorOrientation) { scorerFor(useGpu) }
+        val search = LocalSearch(cloud, sensorOrientation) { scorer() }
         val r = ThreadSearchRunner(search)
         r.onSearchThread { searchHint = createHint() }
         r.afterSearch = { ns -> reportWork(searchHint, ns) }
@@ -310,10 +309,12 @@ class PhoneTracker(private val context: Context) : AimSource {
         if (wantRecording) openWriter()
     }
 
-    /** Search thread: the scorer for its next search (the GPU one is made there, on first use). */
-    private fun scorerFor(gpuWanted: Boolean): PoseScorer {
+    /**
+     * Search thread: the search's scorer, the GPU one (made there, on first use; big batches on
+     * the GPU, small ones on the CPU), or the CPU's if the GPU one cannot be made.
+     */
+    private fun scorer(): PoseScorer {
         val c = cpu ?: CpuPoseScorer(1).also { cpu = it }
-        if (!gpuWanted) return c
         if (!gpuTried) {
             gpuTried = true
             gpu = GlPoseScorer.create()?.let { HybridPoseScorer(it, CpuPoseScorer(1)) }
@@ -494,10 +495,6 @@ class PhoneTracker(private val context: Context) : AimSource {
     override fun setRecording(on: Boolean) {
         wantRecording = on
         trackHandler?.post { if (on) openWriter() else closeWriter() }
-    }
-
-    override fun setUseGpu(on: Boolean) {
-        useGpu = on
     }
 
     override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) {

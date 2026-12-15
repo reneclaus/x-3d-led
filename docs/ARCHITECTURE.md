@@ -81,7 +81,7 @@ No Android framework dependencies. Builds and tests on JDK 17 in seconds; also r
   - `AnimationPlaybackService`: foreground service while streaming to WLED.
   - `FlashlightTracker` (with `LumaCamera`): the original Flashlight's camera, sensors and `PassiveTracker` on their own threads.
   - `PhoneTracker` (with `ScanCamera` and `SpotGlPipeline`, the GPU spot detector): the shared phone tracker; publishes `PhoneTracking.pose`.
-  - `GlPoseScorer`: GLES 3.1 compute versions of the pose scorer and Hough vote, used by both trackers' searches when the debug GPU switch is on.
+  - `GlPoseScorer`: GLES 3.1 compute versions of the pose scorer and Hough vote, used by both trackers' searches (CPU if they cannot be made).
   - `LockTracker`: reads the lock sweep with the camera.
 - **Data (`data/`)**: `TreeProfileStore` (JSON profiles plus the demo tree from `assets/demo_tree.csv`; a scanned tree also keeps its scans' keyframes in `<id>.kfs` for a rescan), `AnimationSettingsStore` (`files/animation_settings.json`), `GifLibrary` (`files/gifs`).
 - **WLED (`wled/`)**: `NsdWledDiscovery`, `WledRepository` (the active controller session).

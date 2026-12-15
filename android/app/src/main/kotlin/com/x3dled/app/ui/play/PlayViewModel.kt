@@ -176,7 +176,6 @@ class PlayViewModel(
 
     fun setFlashlightRecording(on: Boolean) = playbackController.setFlashlightRecording(on)
 
-    fun setFlashlightGpu(on: Boolean) = playbackController.setFlashlightGpu(on)
 
     /** Adds the GIF in [bytes] to the recent ones and shows it; false if it cannot be read. */
     suspend fun addGif(bytes: ByteArray): Boolean =

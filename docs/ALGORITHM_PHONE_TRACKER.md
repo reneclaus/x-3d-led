@@ -197,7 +197,7 @@ The pose is led by the latency plus 15 ms (`TrackingEngine.leadSec`).
 second agreeing fix; [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) 5–7) on the frame's
 undistorted spots, seen through an ideal pinhole with the same focal length. On the phone it runs
 on its own thread (`ThreadSearchRunner`, with its own performance hint), so tracking never waits
-for it; it uses the GPU scorer when the debug "GPU" chip is on.
+for it; it scores on the GPU (`HybridPoseScorer`), or on the CPU if the GPU scorer cannot be made.
 
 The search's spots are ordered for its Hough vote, which pairs the strongest spots with the
 brightest LEDs: when the beam is on and the color gate is active, spots of the beam's color come

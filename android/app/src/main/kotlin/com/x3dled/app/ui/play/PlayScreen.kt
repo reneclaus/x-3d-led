@@ -581,7 +581,7 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
 /**
  * The phone tracker (the flashlight's, or the shared one) finds the phone by itself while the
  * animation plays: the camera watches the lit tree. This shows what the tracker is doing; debug
- * builds can record what it sees, to replay offline, and score its search on the GPU.
+ * builds can record what it sees, to replay offline, and show its time per frame and scorer.
  */
 @Composable
 private fun TrackerControls(viewModel: PlayViewModel) {
@@ -604,23 +604,16 @@ private fun TrackerControls(viewModel: PlayViewModel) {
         )
     }
     if (BuildConfig.DEBUG) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = pb.flashlightRecording,
-                onClick = { viewModel.setFlashlightRecording(!pb.flashlightRecording) },
-                label = {
-                    Text(
-                        if (status?.recording == true) "Recording (${status.recordedFrames})" else "Record"
-                    )
-                },
-                modifier = Modifier.testTag("flashlight_record")
-            )
-            FilterChip(
-                selected = pb.flashlightGpu,
-                onClick = { viewModel.setFlashlightGpu(!pb.flashlightGpu) },
-                label = { Text("GPU") }
-            )
-        }
+        FilterChip(
+            selected = pb.flashlightRecording,
+            onClick = { viewModel.setFlashlightRecording(!pb.flashlightRecording) },
+            label = {
+                Text(
+                    if (status?.recording == true) "Recording (${status.recordedFrames})" else "Record"
+                )
+            },
+            modifier = Modifier.testTag("flashlight_record")
+        )
         if (status != null && status.cameraOn) {
             Text(
                 text = "%.0f ms · %s".format(status.lastMs, status.scorer),
