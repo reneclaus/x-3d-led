@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x3dled.app.BuildConfig
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
+import com.x3dled.app.wled.ConnectionState
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
@@ -242,10 +243,16 @@ fun PlayScreen(
                     visible = followsPhone(animations[indexAt(pagerState.currentPage)]),
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                    // The badge carries its glow's margin: its pill sits 72 dp up.
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp - GLOW_MARGIN)
                 ) {
                     TreeLocatorBadge(
-                        located = playback.isPlaying && playback.aimStatus?.located == true,
+                        state =
+                        when {
+                            uiState.connectionState !is ConnectionState.Connected -> LocatorState.WAITING
+                            playback.isPlaying && playback.aimStatus?.located == true -> LocatorState.LOCATED
+                            else -> LocatorState.SEARCHING
+                        },
                         searching = playback.isPlaying
                     )
                 }

@@ -324,8 +324,7 @@ class PlayScreenTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val repo = WledRepository()
-        runBlocking { repo.connectDemo(500).getOrThrow() }
-        // A phone tracker that finds the tree as soon as it starts.
+                // A phone tracker that finds the tree as soon as it starts.
         val tracker =
             object : AimSource {
                 var listener: ((AimStatus?) -> Unit)? = null
@@ -360,6 +359,15 @@ class PlayScreenTest {
         composeRule.onNodeWithTag("tree_locator").assertDoesNotExist()
 
         vm.selectAnimation(TargetPracticeAnimation.id)
+        composeRule.waitForIdle()
+        // No controller yet: nothing can play, so nothing is searched for.
+        composeRule.onNodeWithContentDescription("Waiting to connect...").assertIsDisplayed()
+
+        runBlocking { repo.connectDemo(500).getOrThrow() }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.canPlay
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
 

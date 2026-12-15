@@ -97,20 +97,21 @@ class PlayScreenshotTest {
                         .background(androidx.compose.ui.graphics.Color(0xFF0B1118))
                         .padding(24.dp)
                 ) {
-                    TreeLocatorBadge(located = false, searching = false)
-                    TreeLocatorBadge(located = true, searching = true)
+                    TreeLocatorBadge(LocatorState.WAITING, searching = false)
+                    TreeLocatorBadge(LocatorState.SEARCHING, searching = false)
+                    TreeLocatorBadge(LocatorState.LOCATED, searching = true)
                 }
             }
         }
         composeRule.waitForIdle()
         val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
         val view = composeRule.activity.window.decorView
-        val bmp = Bitmap.createBitmap(1080, 600, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(1080, 800, Bitmap.Config.ARGB_8888)
         view.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY)
+            android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY)
         )
-        view.layout(0, 0, 1080, 600)
+        view.layout(0, 0, 1080, 800)
         view.draw(android.graphics.Canvas(bmp))
         File(dir, "tree_locator.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

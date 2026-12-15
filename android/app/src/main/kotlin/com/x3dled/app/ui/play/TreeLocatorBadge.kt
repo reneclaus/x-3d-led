@@ -39,17 +39,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+/** What the tree locator says. */
+enum class LocatorState {
+    /** No WLED controller is connected, so the animation cannot play and nothing is tracked. */
+    WAITING,
+
+    /** Connected, but the tracker has no recent fix (or the animation is not playing yet). */
+    SEARCHING,
+
+    /** The tracker has had a fix in the last couple of seconds. */
+    LOCATED
+}
+
 /**
  * Shows that an animation follows the phone with the camera, and whether the phone tracker knows
- * where the tree is: a glowing pill with a camera, green "Tree Located" while it has a recent fix,
- * amber "Searching... Point phone at tree" otherwise. The amber dot pulses while the tracker is
- * actually [searching] (the animation is playing); before Play it stays still.
+ * where the tree is: a glowing pill with a camera, gray "Waiting to connect..." until a controller
+ * is connected, amber "Searching... Point phone at tree" until the tracker has a fix, then green
+ * "Tree Located". The amber dot pulses while the tracker is actually [searching] (the animation is
+ * playing); before Play it stays still.
+ *
+ * The glow is drawn inside the badge's own bounds (an outer margin of [GLOW_MARGIN]): a fade
+ * renders the badge into a layer the size of its bounds, which would cut off a glow drawn outside.
  */
 @Composable
-fun TreeLocatorBadge(located: Boolean, searching: Boolean, modifier: Modifier = Modifier) {
-    val target = if (located) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+fun TreeLocatorBadge(state: LocatorState, searching: Boolean, modifier: Modifier = Modifier) {
+    val target =
+        when (state) {
+            LocatorState.WAITING -> MaterialTheme.colorScheme.onSurfaceVariant
+            LocatorState.SEARCHING -> MaterialTheme.colorScheme.secondary
+            LocatorState.LOCATED -> MaterialTheme.colorScheme.primary
+        }
     val accent by animateColorAsState(target, tween(300), label = "locator color")
-    val text = if (located) LOCATED else SEARCHING
+    val text =
+        when (state) {
+            LocatorState.WAITING -> WAITING
+            LocatorState.SEARCHING -> SEARCHING
+            LocatorState.LOCATED -> LOCATED
+        }
     val shape = RoundedCornerShape(50)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -58,9 +84,10 @@ fun TreeLocatorBadge(located: Boolean, searching: Boolean, modifier: Modifier = 
         modifier
             .semantics {
                 contentDescription = text
-                stateDescription = if (located) "located" else "searching"
+                stateDescription = state.name.lowercase()
             }
             .testTag("tree_locator")
+            .padding(GLOW_MARGIN)
             .drawBehind {
                 // A soft glow: a few widening outlines, fading out.
                 val r = size.height / 2
@@ -94,7 +121,7 @@ fun TreeLocatorBadge(located: Boolean, searching: Boolean, modifier: Modifier = 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        StatusDot(accent, pulse = searching && !located)
+        StatusDot(accent, pulse = searching && state == LocatorState.SEARCHING)
     }
 }
 
@@ -132,6 +159,10 @@ private fun StatusDot(color: Color, pulse: Boolean) {
     }
 }
 
+private const val WAITING = "Waiting to connect..."
 private const val LOCATED = "Tree Located"
 private const val SEARCHING = "Searching... Point phone at tree"
 private const val GLOW_RINGS = 4
+
+/** Room around the pill for its glow: the widest ring and half its stroke. */
+val GLOW_MARGIN = (GLOW_RINGS * 2 + 1).dp
