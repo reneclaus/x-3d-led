@@ -17,6 +17,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
@@ -389,6 +393,39 @@ class PlayScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
         runBlocking { repo.disconnect() }
+    }
+
+    @Test
+    fun longPressingTheLocatorLightTogglesRecordingWithoutBlockingTheSwipeUp() {
+        val vm = viewModel()
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        vm.selectAnimation(TargetPracticeAnimation.id)
+        composeRule.waitForIdle()
+        val dot = composeRule.onNodeWithTag("tree_locator_dot")
+        fun recording() = vm.uiState.value.playback.flashlightRecording
+
+        // A quick tap does nothing.
+        dot.performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertFalse(recording())
+
+        // A long press turns recording on, and another turns it off.
+        dot.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertTrue(recording())
+        composeRule.onNodeWithTag("tree_locator_dot")
+            .assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "recording"
+            ))
+        dot.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertFalse(recording())
+
+        // A swipe up that starts on the light still opens the parameters, and records nothing.
+        dot.performTouchInput { swipeUp(startY = centerY, endY = centerY - 400f, durationMillis = 150) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("params_sheet").assertIsDisplayed()
+        assertFalse(recording())
     }
 
     private lateinit var lastController: PlaybackController

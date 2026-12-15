@@ -8,6 +8,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -31,8 +34,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -58,11 +65,24 @@ enum class LocatorState {
  * "Tree Located". The amber dot pulses while the tracker is actually [searching] (the animation is
  * playing); before Play it stays still.
  *
+ * With [onRecordToggle], a long press on the status light calls it (debug builds use it to start
+ * and stop recording what the tracker sees). The light turns red while [recording] is on and
+ * breathes while frames are actually being [captured]. Only the light takes the long press, and it
+ * does not consume anything until the press fires, so a swipe up that starts on it still opens the
+ * parameters; the pill around it lets every touch through to the strip below.
+ *
  * The glow is drawn inside the badge's own bounds (an outer margin of [GLOW_MARGIN]): a fade
  * renders the badge into a layer the size of its bounds, which would cut off a glow drawn outside.
  */
 @Composable
-fun TreeLocatorBadge(state: LocatorState, searching: Boolean, modifier: Modifier = Modifier) {
+fun TreeLocatorBadge(
+    state: LocatorState,
+    searching: Boolean,
+    modifier: Modifier = Modifier,
+    recording: Boolean = false,
+    captured: Boolean = false,
+    onRecordToggle: (() -> Unit)? = null
+) {
     val target =
         when (state) {
             LocatorState.WAITING -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -121,13 +141,21 @@ fun TreeLocatorBadge(state: LocatorState, searching: Boolean, modifier: Modifier
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        StatusDot(accent, pulse = searching && state == LocatorState.SEARCHING)
+        StatusDot(
+            color = if (recording) RECORDING_RED else accent,
+            pulse = if (recording) captured else searching && state == LocatorState.SEARCHING,
+            onLongPress = onRecordToggle,
+            recording = recording
+        )
     }
 }
 
-/** The status light at the pill's end, with a halo; it breathes while [pulse]. */
+/**
+ * The status light at the pill's end, with a halo; it breathes while [pulse]. With [onLongPress]
+ * it takes a long press (with a haptic tick), also offered to accessibility services.
+ */
 @Composable
-private fun StatusDot(color: Color, pulse: Boolean) {
+private fun StatusDot(color: Color, pulse: Boolean, onLongPress: (() -> Unit)?, recording: Boolean) {
     val glow =
         if (pulse) {
             val t = rememberInfiniteTransition(label = "locator pulse")
@@ -141,10 +169,34 @@ private fun StatusDot(color: Color, pulse: Boolean) {
         } else {
             1f
         }
+    val haptics = LocalHapticFeedback.current
+    // The caller's lambda changes with every status update; the gesture must not restart for it.
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val press =
+        if (onLongPress == null) {
+            Modifier
+        } else {
+            Modifier
+                .testTag("tree_locator_dot")
+                .semantics {
+                    stateDescription = if (recording) "recording" else "not recording"
+                    onLongClick(if (recording) "Stop recording" else "Record") {
+                        onLongPress()
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectLongPressOnly {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnLongPress?.invoke()
+                    }
+                }
+        }
     Box(
         contentAlignment = Alignment.Center,
         modifier =
         Modifier
+            .then(press)
             .size(18.dp)
             .drawBehind {
                 drawCircle(
@@ -159,6 +211,33 @@ private fun StatusDot(color: Color, pulse: Boolean) {
     }
 }
 
+/**
+ * Calls [onLongPress] when a finger rests here for the long-press time without moving past the
+ * touch slop. Until then it consumes nothing, so ancestors (the swipe up to the parameters) see
+ * the gesture as usual; once it fires it consumes the rest of the gesture, so the hold does not
+ * also end as a swipe.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectLongPressOnly(onLongPress: () -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val endedEarly =
+            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed || change.isConsumed) break
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                }
+            }
+        if (endedEarly != null) return@awaitEachGesture
+        onLongPress()
+        do {
+            val event = awaitPointerEvent()
+            event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+private val RECORDING_RED = Color(0xFFEF4444)
 private const val WAITING = "Waiting to connect..."
 private const val LOCATED = "Tree Located"
 private const val SEARCHING = "Searching... Point phone at tree"

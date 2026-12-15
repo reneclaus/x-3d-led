@@ -1054,3 +1054,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - Every-frame tracking in `PhoneTracker` is unchanged; only its search after a loss (or at the start) uses the scorer.
   - `AimSource.setUseGpu`, `PlaybackController.setFlashlightGpu` and the `flashlightGpu` state are gone. Debug builds keep the Record chip and the line showing the time per frame and the scorer in use (`gpu+cpu x1`, or `cpu x1` after a fallback).
 - **Not yet checked on the phone**: the phone tracker's search sharing the GPU with its spot pipeline (`SpotGlPipeline`) has not been measured. Tests and replays score on the CPU, so they are unaffected.
+
+### 6.55 Long-Press the Locator Light to Record (2026-12-15)
+
+- **Why**: the debug Record chip sits in the caption at the top; the tree locator badge at the bottom is where the eye already is while pointing the phone at the tree.
+- **Gesture**: in debug builds, a long press on the status light at the right end of the `TreeLocatorBadge` toggles the same recording as the Record chip (`setFlashlightRecording`), with a haptic tick. The light turns red while recording is on and breathes while frames are actually being captured (`AimStatus.recording`). Accessibility services get it as a long-click action ("Record" / "Stop recording"). The Record chip is still there.
+- **Other gestures**: only the 18 dp light takes touches; the rest of the pill still passes every touch through to the strip. The light's detector consumes nothing until the long press fires, so a swipe up that starts on it still opens the parameters, and a quick tap does nothing. Two side effects: a sideways swipe that starts exactly on the light does not change animation (siblings in Compose do not share touches), and holding the light in Depth Slice or Hide and Seek no longer counts as touching the tree. Once the long press fires, the rest of that touch is consumed so it cannot also end as a swipe.
+- **Test**: `longPressingTheLocatorLightTogglesRecordingWithoutBlockingTheSwipeUp` (tap does nothing, long press on and off, swipe up from the light opens the parameters).

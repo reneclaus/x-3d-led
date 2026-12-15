@@ -248,7 +248,16 @@ fun PlayScreen(
                             playback.isPlaying && playback.aimStatus?.located == true -> LocatorState.LOCATED
                             else -> LocatorState.SEARCHING
                         },
-                        searching = playback.isPlaying
+                        searching = playback.isPlaying,
+                        // Debug builds: long-press the light to record what the tracker sees.
+                        recording = playback.flashlightRecording,
+                        captured = playback.aimStatus?.recording == true,
+                        onRecordToggle =
+                        if (BuildConfig.DEBUG) {
+                            { viewModel.setFlashlightRecording(!playback.flashlightRecording) }
+                        } else {
+                            null
+                        }
                     )
                 }
                 PageDots(
