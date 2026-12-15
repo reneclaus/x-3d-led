@@ -67,7 +67,9 @@ cd android
 
 ### App Icon
 
-The icon sources are the SVGs in `android/app/icon/`: `ic_launcher-adaptive.svg` (108 dp adaptive-icon canvas, badge scaled into the safe zone) and `ic_launcher-playstore.svg` (tighter crop for the 512 × 512 Play Store listing icon). After editing either, regenerate the launcher mipmaps (`res/mipmap-*/ic_launcher_{background,foreground}.png`) and `android/app/icon/ic_launcher-playstore.png`:
+The icon sources are the SVGs in `android/app/icon/`: `ic_launcher-adaptive.svg` (108 dp adaptive-icon canvas, badge scaled into the safe zone) and `ic_launcher-playstore.svg` (tighter crop for the 512 × 512 Play Store listing icon).
+- The launcher icon (`res/mipmap-anydpi/ic_launcher.xml`) uses the VectorDrawables `res/drawable/ic_launcher_background.xml` and `ic_launcher_foreground.xml`: the designer's conversion of `ic_launcher-adaptive.svg`, split at its full-bleed `outerBg` rect. If the adaptive SVG changes, get a new VectorDrawable and split it the same way.
+- After editing `ic_launcher-playstore.svg`, regenerate `android/app/icon/ic_launcher-playstore.png`:
 ```bash
 uv run scripts/render_app_icon.py
 ```

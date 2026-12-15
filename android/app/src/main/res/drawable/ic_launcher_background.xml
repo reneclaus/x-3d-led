@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon background layer: the designer's VectorDrawable of android/app/icon/ic_launcher-adaptive.svg (its outerBg rect). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+  <path
+      android:pathData="M0.00,0.00 H512.00 V512.00 H0.00 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:type="radial" android:centerX="256.00" android:centerY="245.76" android:gradientRadius="348.16">
+        <item android:offset="0.00" android:color="#FF0F4C31" />
+        <item android:offset="0.55" android:color="#FF093421" />
+        <item android:offset="1.00" android:color="#FF052014" />
+      </gradient>
+    </aapt:attr>
+  </path>
+</vector>
