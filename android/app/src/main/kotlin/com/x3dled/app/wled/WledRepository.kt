@@ -3,7 +3,6 @@ package com.x3dled.app.wled
 import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.model.WledDevice
 import com.x3dled.core.model.WledInfo
-import com.x3dled.core.wled.DemoWledTransport
 import com.x3dled.core.wled.JvmWledTransport
 import com.x3dled.core.wled.WledClient
 import com.x3dled.core.wled.WledTransport
@@ -23,18 +22,10 @@ sealed interface ConnectionState {
 }
 
 /**
- * Owns the active [WledClient] session, supporting physical WLED controllers and Demo Mode.
+ * Owns the active [WledClient] session for a physical WLED controller.
  */
 class WledRepository(
-    private val transportFactory: (WledDevice) -> WledTransport = { device ->
-        if (device.isDemo) {
-            DemoWledTransport(
-                ledCount = device.ledCount ?: 500
-            )
-        } else {
-            JvmWledTransport()
-        }
-    }
+    private val transportFactory: (WledDevice) -> WledTransport = { JvmWledTransport() }
 ) {
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -67,20 +58,6 @@ class WledRepository(
                 host = cleanHost,
                 httpPort = httpPort,
                 ddpPort = ddpPort,
-                isDemo = false
-            )
-        return connectDevice(device)
-    }
-
-    suspend fun connectDemo(ledCount: Int = 500): Result<WledInfo> {
-        val device =
-            WledDevice(
-                name = "Demo Virtual Tree",
-                host = "demo.local",
-                httpPort = 80,
-                ddpPort = 4048,
-                ledCount = ledCount,
-                isDemo = true
             )
         return connectDevice(device)
     }

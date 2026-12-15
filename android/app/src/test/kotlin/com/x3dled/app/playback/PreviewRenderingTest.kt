@@ -6,6 +6,8 @@ import com.x3dled.app.data.AnimationSettingsStore
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.ui.components.TreeDiorama
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.HelixSpiralAnimation
 import com.x3dled.core.anim.VolumetricPlasmaAnimation
@@ -36,7 +38,7 @@ class PreviewRenderingTest {
         SentFrames.listener = null
     }
 
-    private fun controller(repo: WledRepository = WledRepository()) =
+    private fun controller(repo: WledRepository = fakeWledRepository()) =
         PlaybackController(
             appContext = ctx,
             treeProfileStore = store,
@@ -67,8 +69,8 @@ class PreviewRenderingTest {
 
     @Test
     fun theTreeStillGetsTheSettingsAsSet() {
-        val repo = WledRepository()
-        runBlocking { repo.connectDemo(500).getOrThrow() }
+        val repo = fakeWledRepository()
+        runBlocking { repo.connectFake(500).getOrThrow() }
         val c = controller(repo)
         c.selectAnimation(HelixSpiralAnimation.id)
         c.updateParams { it.copy(brightness = 0.2f) }

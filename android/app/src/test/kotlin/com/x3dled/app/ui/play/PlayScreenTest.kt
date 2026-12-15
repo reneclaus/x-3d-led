@@ -25,6 +25,8 @@ import com.x3dled.app.playback.AimStatus
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import com.x3dled.core.anim.Fireworks3DAnimation
@@ -50,7 +52,7 @@ class PlayScreenTest {
     fun swipesBetweenAnimationsAndOpensParameters() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -93,7 +95,7 @@ class PlayScreenTest {
     fun fireworksParametersShowOneLineExplanationsAndToggle() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -133,7 +135,7 @@ class PlayScreenTest {
     fun swipingDownOnTheParametersPanelClosesIt() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -156,8 +158,8 @@ class PlayScreenTest {
     fun singlePlayButtonStartsAndStops() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
-        runBlocking { repo.connectDemo(500).getOrThrow() }
+        val repo = fakeWledRepository()
+        runBlocking { repo.connectFake(500).getOrThrow() }
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -289,7 +291,7 @@ class PlayScreenTest {
     fun theProjectionsParametersPickTheGif() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val gifs = com.x3dled.app.data.GifLibrary(null)
         val picked = gifs.add(com.x3dled.app.data.GifLibraryTest.tinyGif(200))!!
         gifs.select(null)
@@ -323,7 +325,7 @@ class PlayScreenTest {
     fun phoneAnimationsShowWhetherTheTreeIsLocated() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
                 // A phone tracker that finds the tree as soon as it starts.
         val tracker =
             object : AimSource {
@@ -363,7 +365,7 @@ class PlayScreenTest {
         // No controller yet: nothing can play, so nothing is searched for.
         composeRule.onNodeWithContentDescription("Waiting to connect...").assertIsDisplayed()
 
-        runBlocking { repo.connectDemo(500).getOrThrow() }
+        runBlocking { repo.connectFake(500).getOrThrow() }
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             vm.uiState.value.canPlay
@@ -394,7 +396,7 @@ class PlayScreenTest {
     private fun viewModel(): PlayViewModel {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,

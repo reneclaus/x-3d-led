@@ -46,12 +46,12 @@ class WledRepositoryTest {
     }
 
     @Test
-    fun `connectDemo sets connected state with 500 virtual LEDs`() = runTest {
-        val repo = WledRepository()
-        val res = repo.connectDemo(500)
+    fun `connectFake sets connected state with 500 LEDs`() = runTest {
+        val repo = fakeWledRepository()
+        val res = repo.connectFake(500)
         assertTrue(res.isSuccess)
         val state = repo.connectionState.value as ConnectionState.Connected
-        assertEquals("Demo Virtual Tree", state.info.name)
+        assertEquals("Fake Tree", state.info.name)
         assertEquals(500, state.info.ledCount)
         repo.disconnect()
     }

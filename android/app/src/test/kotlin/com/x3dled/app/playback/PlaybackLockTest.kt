@@ -4,6 +4,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.flashlight.CamPose
@@ -69,8 +71,8 @@ class PlaybackLockTest {
 
     private fun controller(connected: Boolean = true): PlaybackController {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val repo = WledRepository()
-        if (connected) runBlocking { repo.connectDemo(500).getOrThrow() }
+        val repo = fakeWledRepository()
+        if (connected) runBlocking { repo.connectFake(500).getOrThrow() }
         return PlaybackController(
             appContext = ctx,
             treeProfileStore = TreeProfileStore(ctx),

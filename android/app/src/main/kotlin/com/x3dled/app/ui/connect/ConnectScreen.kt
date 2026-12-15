@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,7 +35,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -59,10 +60,12 @@ import com.x3dled.app.data.DeviceEntry
 import com.x3dled.app.ui.components.ConnectedGreen
 import com.x3dled.app.wled.ConnectionState
 
+/** The red of the Disconnect button. */
+private val DisconnectRed = Color(0xFFD32F2F)
+
 @Composable
 fun ConnectScreen(
     viewModel: ConnectViewModel,
-    onContinueToTrees: () -> Unit,
     modifier: Modifier = Modifier,
     /** Shown as an X beside the title when the screen sits in a panel that can be closed. */
     onClose: (() -> Unit)? = null
@@ -101,8 +104,7 @@ fun ConnectScreen(
             connectionState = uiState.connectionState,
             statusBanner = uiState.statusBanner,
             onTestFlash = viewModel::testFlash,
-            onDisconnect = viewModel::disconnect,
-            onContinueToTrees = onContinueToTrees
+            onDisconnect = viewModel::disconnect
         )
 
         DevicesCard(uiState = uiState, viewModel = viewModel)
@@ -169,8 +171,6 @@ private fun DevicesCard(uiState: ConnectUiState, viewModel: ConnectViewModel) {
                     Spacer(Modifier.width(6.dp))
                     Text("Add controller")
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = viewModel::connectDemoMode) { Text("Demo Mode") }
             }
             if (uiState.hiddenCount > 0) {
                 TextButton(onClick = viewModel::toggleShowHidden) {
@@ -209,7 +209,6 @@ private fun DeviceRow(
 ) {
     val connected =
         connectionState is ConnectionState.Connected &&
-            !connectionState.device.isDemo &&
             connectionState.device.host == entry.host &&
             connectionState.device.httpPort == entry.httpPort
     val connecting = connectionState is ConnectionState.Connecting && connectionState.host == entry.host
@@ -365,8 +364,7 @@ private fun ConnectionStatusCard(
     connectionState: ConnectionState,
     statusBanner: String?,
     onTestFlash: () -> Unit,
-    onDisconnect: () -> Unit,
-    onContinueToTrees: () -> Unit
+    onDisconnect: () -> Unit
 ) {
     val containerColor =
         when (connectionState) {
@@ -427,9 +425,6 @@ private fun ConnectionStatusCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onContinueToTrees) {
-                            Text("Go to Trees")
-                        }
                         FilledTonalButton(onClick = onTestFlash) {
                             Icon(
                                 Icons.Filled.FlashOn,
@@ -439,7 +434,10 @@ private fun ConnectionStatusCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Flash")
                         }
-                        OutlinedButton(onClick = onDisconnect) {
+                        Button(
+                            onClick = onDisconnect,
+                            colors = ButtonDefaults.buttonColors(containerColor = DisconnectRed, contentColor = Color.White)
+                        ) {
                             Text("Disconnect")
                         }
                     }

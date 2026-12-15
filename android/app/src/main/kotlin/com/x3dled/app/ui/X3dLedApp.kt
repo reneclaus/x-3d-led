@@ -49,6 +49,8 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
     val navController = rememberNavController()
     val connection by container.wledRepository.connectionState.collectAsStateWithLifecycle()
     val connected = connection is ConnectionState.Connected
+    // With no tree selected, Play runs on the built-in demo tree and the Trees icon glows.
+    val activeTree by container.treeProfileStore.activeProfile.collectAsStateWithLifecycle()
     var showConnect by rememberSaveable { mutableStateOf(false) }
 
     fun openTrees() {
@@ -77,10 +79,9 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     }
                 PlayScreen(
                     viewModel = vm,
-                    onScanTree = ::openTrees,
                     topBarActions = {
                         // Connect rightmost, where it sits on the Trees page too.
-                        TreesButton(onClick = ::openTrees)
+                        TreesButton(onClick = ::openTrees, glowing = activeTree.isDemo)
                         ConnectButton(connected = connected, onClick = { showConnect = true })
                     }
                 )
@@ -125,18 +126,14 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
     if (showConnect) {
         ConnectPanel(
             container = container,
-            onDismiss = { showConnect = false },
-            onContinueToTrees = {
-                showConnect = false
-                openTrees()
-            }
+            onDismiss = { showConnect = false }
         )
     }
 }
 
 /** The connection settings, as a panel over whichever page opened it. */
 @Composable
-private fun ConnectPanel(container: AppContainer, onDismiss: () -> Unit, onContinueToTrees: () -> Unit) {
+private fun ConnectPanel(container: AppContainer, onDismiss: () -> Unit) {
     // Scoped to the activity, so the panel keeps its inputs and discovered devices between openings.
     val vm: ConnectViewModel =
         viewModel(key = "connect") {
@@ -152,7 +149,7 @@ private fun ConnectPanel(container: AppContainer, onDismiss: () -> Unit, onConti
             tonalElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp).testTag("connect_panel")
         ) {
-            ConnectScreen(viewModel = vm, onContinueToTrees = onContinueToTrees, onClose = onDismiss)
+            ConnectScreen(viewModel = vm, onClose = onDismiss)
         }
     }
 }

@@ -1018,3 +1018,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Caption**: unchanged; it still carries the details (distance, brightening, camera problems) and the debug Record and GPU chips.
 - **Waiting to connect**: without a connected WLED controller the badge is gray and says "Waiting to connect..." (nothing can play, so nothing is searched for).
 - **Glow during the fade**: the glow was drawn outside the badge's bounds, and a fade draws the badge into a layer the size of its bounds, so the glow was cut off until the fade ended and then snapped in. The badge now has a margin for its glow inside its own bounds.
+
+### 6.50 Demo Mode Removed (2026-12-15)
+
+- **Why**: a demo controller was only ever a stand-in for hardware, and the connect screen offered it beside real controllers.
+- **Removed**: the "Demo Mode" button, `WledRepository.connectDemo`, the in-memory `DemoWledTransport` (moved to the test sources as `FakeWledTransport` for the tests that need a connected controller), and `WledDevice.isDemo`. Scan no longer checks for it.
+- **Connect**: the connected card has Flash and a red Disconnect button; "Go to Trees" is gone (the Trees icon is still in the top bar).
+- **No tree selected**: Play still runs on the built-in demo tree, but instead of the "Demo tree. Scan yours to see it lit." line, the Trees icon in the top right glows red and pulses until a tree is scanned or chosen.

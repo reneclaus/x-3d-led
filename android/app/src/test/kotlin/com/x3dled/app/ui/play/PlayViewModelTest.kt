@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import kotlinx.coroutines.runBlocking
@@ -23,8 +25,8 @@ class PlayViewModelTest {
     fun togglesPlaybackSwitchesEffectsAndStreamsToDemoWled() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
-        repo.connectDemo(500).getOrThrow()
+        val repo = fakeWledRepository()
+        repo.connectFake(500).getOrThrow()
 
         var serviceStarts = 0
         var serviceStops = 0
@@ -75,7 +77,7 @@ class PlayViewModelTest {
     fun eachAnimationKeepsItsOwnSettingsAcrossRestarts() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         fun newController() =
             PlaybackController(
                 appContext = ctx,
@@ -114,7 +116,7 @@ class PlayViewModelTest {
     fun playNeedsAConnectedTree() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         var serviceStarts = 0
         val controller =
             PlaybackController(

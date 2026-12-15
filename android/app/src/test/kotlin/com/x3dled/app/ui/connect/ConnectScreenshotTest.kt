@@ -77,7 +77,7 @@ class ConnectScreenshotTest {
                     tonalElevation = 6.dp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp)
                 ) {
-                    ConnectScreen(viewModel = vm, onContinueToTrees = {}, onClose = {})
+                    ConnectScreen(viewModel = vm, onClose = {})
                 }
             }
         }

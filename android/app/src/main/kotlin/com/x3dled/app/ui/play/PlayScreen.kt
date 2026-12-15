@@ -119,7 +119,6 @@ fun PlayScreen(
     viewModel: PlayViewModel,
     modifier: Modifier = Modifier,
     /** Opens the Trees page, where a tree is scanned. */
-    onScanTree: () -> Unit = {},
     /** Buttons at the right of the top bar, after the animation picker (connection, Trees). */
     topBarActions: @Composable () -> Unit = {}
 ) {
@@ -189,10 +188,6 @@ fun PlayScreen(
                     modifier = Modifier.weight(1f)
                 )
                 topBarActions()
-            }
-
-            if (uiState.activeProfile.isDemo) {
-                DemoHint(onScanTree)
             }
 
             Box(
@@ -477,25 +472,6 @@ private fun Modifier.pullDownToDismiss(scrollState: ScrollState, onDismiss: () -
             } while (event.changes.any { it.pressed })
         }
     }
-
-/** Shown while Play runs on the built-in demo set because no tree has been scanned. */
-@Composable
-private fun DemoHint(onScanTree: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().testTag("play_demo_hint"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            "Demo tree. Scan yours to see it lit.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        TextButton(onClick = onScanTree, modifier = Modifier.testTag("play_scan_tree")) {
-            Text("Scan your tree")
-        }
-    }
-}
 
 /**
  * The selected animation's name at the top left; tapping it opens a list of every animation by

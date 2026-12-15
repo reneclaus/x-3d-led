@@ -314,9 +314,7 @@ class ScanController(
     }
 
     private fun connectedWled(): ConnectionState.Connected? =
-        (wledRepository.connectionState.value as? ConnectionState.Connected)?.takeIf {
-            !it.device.isDemo
-        }
+        wledRepository.connectionState.value as? ConnectionState.Connected
 
     private fun startLedDriver() {
         val st = connectedWled()

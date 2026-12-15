@@ -13,8 +13,7 @@ data class WledDevice(
     val ddpPort: Int = 4048,
     val ledCount: Int? = null,
     val version: String? = null,
-    val mac: String? = null,
-    val isDemo: Boolean = false
+    val mac: String? = null
 )
 
 /**

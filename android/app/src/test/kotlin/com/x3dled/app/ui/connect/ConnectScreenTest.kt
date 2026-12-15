@@ -47,24 +47,19 @@ class ConnectScreenTest {
     }
 
     @Test
-    fun discoversOnOpenAndConnectsDemoMode() {
+    fun discoversOnOpenWithoutDemoMode() {
         val vm = ConnectViewModel(WledRepository(), discoveryOf(WledDevice(name = "LivingRoomTree", host = "192.168.1.42")))
-        var continued = false
 
         composeRule.setContent {
             X3dLedTheme {
-                ConnectScreen(viewModel = vm, onContinueToTrees = { continued = true })
+                ConnectScreen(viewModel = vm)
             }
         }
 
         composeRule.onNodeWithText("Not connected").assertIsDisplayed()
         // Discovery runs when the screen opens; no button press needed.
         composeRule.onNodeWithText("LivingRoomTree").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithText("Demo Mode").performScrollTo().performClick()
-        waitForText("Connected: Demo Virtual Tree")
-        composeRule.onNodeWithText("Go to Trees").performScrollTo().performClick()
-        assertTrue(continued)
+        composeRule.onNodeWithText("Demo Mode").assertDoesNotExist()
     }
 
     @Test
@@ -83,7 +78,7 @@ class ConnectScreenTest {
 
             composeRule.setContent {
                 X3dLedTheme {
-                    ConnectScreen(viewModel = vm, onContinueToTrees = {})
+                    ConnectScreen(viewModel = vm)
                 }
             }
 
@@ -124,7 +119,7 @@ class ConnectScreenTest {
     fun discoveredControllersHideAndUnhide() {
         val vm = ConnectViewModel(WledRepository(), discoveryOf(WledDevice(name = "Garage", host = "192.168.1.30")))
         composeRule.setContent {
-            X3dLedTheme { ConnectScreen(viewModel = vm, onContinueToTrees = {}) }
+            X3dLedTheme { ConnectScreen(viewModel = vm) }
         }
 
         composeRule.onNodeWithContentDescription("More options for Garage").performScrollTo().performClick()

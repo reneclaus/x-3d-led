@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.X3dLedApplication
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledContainer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,8 +26,9 @@ class AnimationPlaybackServiceTest {
     fun foregroundServicePostsNotificationHandlesPauseAndStopIntents() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val app = ctx.applicationContext as X3dLedApplication
+        app.container = fakeWledContainer(ctx)
         val controller = app.container.playbackController
-        runBlocking { app.container.wledRepository.connectDemo(500).getOrThrow() }
+        runBlocking { app.container.wledRepository.connectFake(500).getOrThrow() }
 
         val serviceController = Robolectric.buildService(AnimationPlaybackService::class.java)
         val service = serviceController.create().get()
@@ -67,10 +70,11 @@ class AnimationPlaybackServiceTest {
         runBlocking {
             val ctx = ApplicationProvider.getApplicationContext<Context>()
             val app = ctx.applicationContext as X3dLedApplication
+            app.container = fakeWledContainer(ctx)
             val controller = app.container.playbackController
             val wledRepo = app.container.wledRepository
 
-            wledRepo.connectDemo(500).getOrThrow()
+            wledRepo.connectFake(500).getOrThrow()
             val shadowApp = shadowOf(app)
             shadowApp.clearStartedServices()
 

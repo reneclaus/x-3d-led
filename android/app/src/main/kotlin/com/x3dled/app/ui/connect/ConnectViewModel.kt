@@ -142,12 +142,6 @@ class ConnectViewModel(
         refreshDevices()
     }
 
-    fun connectDemoMode() {
-        viewModelScope.launch {
-            wledRepository.connectDemo(ledCount = 500)
-        }
-    }
-
     fun testFlash() {
         viewModelScope.launch {
             val res = wledRepository.testFlash()

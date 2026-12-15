@@ -14,6 +14,8 @@ import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
@@ -38,8 +40,8 @@ class TreesScreenTest {
     fun showsCountsScanDateSwitchesTreesAndTogglesStatusOnTree() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
-        runBlocking { repo.connectDemo(500) }
+        val repo = fakeWledRepository()
+        runBlocking { repo.connectFake(500) }
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -117,7 +119,7 @@ class TreesScreenTest {
     fun withoutTreesOffersTheFirstScan() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -147,7 +149,7 @@ class TreesScreenTest {
     fun rescanButtonSelectsTheTreeAndOpensTheScan() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -191,7 +193,7 @@ class TreesScreenTest {
     fun saveExportWritesTheTreeJsonAndFileNameIsSafe() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
@@ -226,7 +228,7 @@ class TreesScreenTest {
     fun importScanAddsTheExportedTreeAsActiveAndRejectsOtherFiles() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
-        val repo = WledRepository()
+        val repo = fakeWledRepository()
         val controller =
             PlaybackController(
                 appContext = ctx,
