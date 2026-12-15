@@ -287,8 +287,8 @@ Desktop time per frame: 1.5–2 ms (2–5 ms in the simulator, with more spots).
   Flashlight beside it.
 - **Real scan take**: `./gradlew :core:runTrackScan --args="<take> [dump.json] [--map-err m]
   [--drop p] [--clutter n] [--every k] [--tilt deg] [--rot-delay ms] [--old]"`.
-- **Phone recordings**: the Record chip on the Play page (debug builds, shown for the animations
-  that follow the phone) writes
+- **Phone recordings**: a long press on the tree locator light on the Play page (debug builds,
+  shown for the animations that follow the phone) writes
   `files/flashlight/track_<stamp>/` (`spots.bin.gz`: each frame's spots before undistortion with
   timing, rotation and intrinsics; `sent.bin.gz`; `tree.json`; `outcomes.csv`). Replay with
   `./gradlew :core:runTrackReplay --args="<dir> [--orientation 90] [--search-delay ms] [--verbose]"`.

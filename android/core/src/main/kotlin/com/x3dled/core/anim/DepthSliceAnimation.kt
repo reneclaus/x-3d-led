@@ -25,9 +25,8 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     override val id: String = "depth_slice"
     override val displayName: String = "Depth Slice"
     override val description: String =
-        "Point the phone at the tree, then touch and hold: a slice of light moves through the tree away from you."
-
-    override val touchHint: String = "Touch and hold the tree to push the slice away from you; let go to leave it there."
+        "A slice of light, square to your view, moves through the tree away from you. " +
+            "Touch and hold the tree to push it deeper; let go to leave it there."
 
     override val usesPhonePose: Boolean = true
 

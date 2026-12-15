@@ -1,6 +1,6 @@
 # Flashlight Algorithm: Finding the Phone by Search — `x-3d-led`
 
-The **Flashlight** animation lights the tree like a torch from wherever the phone points. To do
+The **Flashlight** animation lights the tree like a flashlight from wherever the phone points. To do
 that it must know where the phone is, in the tree's frame, while the viewer walks around. It
 finds out from ordinary camera frames of the tree as it plays: the app knows which LEDs it lit
 and the scanned map knows where they are, but not which spot in the image is which LED. This
@@ -238,7 +238,7 @@ frame costs no more (HISTORY 6.38a).
   50 ms by the gyro's rate, for the time a frame takes to reach the LEDs. The beam's direction is
   the camera axis of that orientation, turned by the heading offset and tilt correction.
 - A new position, heading or tilt from the camera is eased in with a 0.1 s time constant.
-- Before the first fix there is no beam, only the glow ("Point the phone at the tree…").
+- Before the first fix there is no beam, only the glow ("Looking for the tree...").
 - Off the tree, the last position holds and the beam follows the sensor, pointing away.
 - Threads: sensors, camera and localizer each have their own; frames that arrive while the
   localizer is busy are dropped. The localizer runs at display priority with a performance hint
@@ -271,7 +271,7 @@ searches are too slow to follow the phone; that is what the phone tracker addres
 
 ## Tools
 
-- **Recording**: in debug builds, the Record chip on the Flashlight page writes
+- **Recording**: in debug builds, a long press on the tree locator light on the Flashlight page writes
   `files/flashlight/rec_<stamp>/`: `meta.json`, `tree.json`, `frames.bin.gz` (the downsampled
   image, exposure and rotation per processed frame), `sent.bin.gz` (every frame sent) and
   `outcomes.csv` (the phone's result per frame). Pull with

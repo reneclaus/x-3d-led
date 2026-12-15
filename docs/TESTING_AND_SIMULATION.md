@@ -68,7 +68,7 @@ Both trackers have three ways to be tested off the phone (details and options in
 [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md), "Tools"):
 
 ```bash
-# Phone recordings (debug builds: the Record chip on the Play page; formats in ARCHITECTURE.md)
+# Phone recordings (debug builds: long-press the tree locator light on the Play page; formats in ARCHITECTURE.md)
 adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight <rec_or_track_dir> | tar xf -
 cd android && ./gradlew :core:runFlashlightReplay --args="<rec_dir> [--out outcomes.csv] [--dump dir]"
 cd android && ./gradlew :core:runTrackReplay --args="<track_dir> [--verbose]"

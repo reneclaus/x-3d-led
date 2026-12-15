@@ -27,7 +27,7 @@ data class FlashlightAim(
 object FlashlightAnimation : LedAnimation {
     override val id: String = "flashlight"
     override val displayName: String = "Flashlight"
-    override val description: String = "Point your phone at the tree and light it up like a torch."
+    override val description: String = "Your phone is a flashlight: wherever its beam falls, the tree lights up."
 
     /** Latest phone pose from the tracker; null when no tracker is running or it is still looking. */
     @Volatile var aim: FlashlightAim? = null

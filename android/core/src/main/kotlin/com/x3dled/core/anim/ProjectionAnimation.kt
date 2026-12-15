@@ -24,7 +24,7 @@ object ProjectionAnimation : LedAnimation {
     override val id: String = "gif_projection"
     override val displayName: String = "Projected GIF"
     override val description: String =
-        "Hold the phone up to the tree from where you will watch: the tree plays the GIF for that view."
+        "The tree plays a GIF that looks right from where you stand, as if the tree were a screen."
 
     override val usesPhonePose: Boolean = true
 

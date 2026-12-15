@@ -15,7 +15,7 @@ import com.x3dled.core.phonetrack.TrackingVisibility
 object Flashlight2Animation : LedAnimation {
     override val id: String = "flashlight2"
     override val displayName: String = "Flashlight 2"
-    override val description: String = "Point your phone at the tree and light it up like a torch (frame-by-frame tracking)."
+    override val description: String = "Your phone is a flashlight: wherever its beam falls, the tree lights up. This version tracks the phone frame by frame."
 
     override val usesPhonePose: Boolean = true
 

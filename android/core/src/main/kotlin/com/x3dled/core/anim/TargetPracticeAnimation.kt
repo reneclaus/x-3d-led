@@ -29,7 +29,8 @@ object TargetPracticeAnimation : LedAnimation {
     override val id: String = "target_practice"
     override val displayName: String = "Target Practice"
     override val description: String =
-        "Shine your phone's beam on the glowing ball and hold it there until it bursts into sparkles."
+        "Glowing balls appear in the tree for you to burst with your flashlight beam. " +
+            "Keep the beam on a ball until it bursts into sparkles."
 
     override val usesPhonePose: Boolean = true
 

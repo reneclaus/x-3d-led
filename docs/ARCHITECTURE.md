@@ -169,7 +169,7 @@ With "Keep raw recording" on, a scan writes `files/scans/scan_<yyyyMMdd_HHmmss>/
 Pull a take with `adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -` and replay it with `./gradlew :core:runColorScan --args="<take> --tree-out cloud.json"` or `python -m sim.colorscan <take>`. Takes recorded by the earlier capture lab (`files/lab/lab_*`) use the same files and replay the same way.
 
 ### Phone-tracking recordings
-Debug builds have a Record chip on the Play page for the animations that follow the phone. Recordings go to `files/flashlight/` on the phone and pull the same way as takes (`-C files/flashlight <name>`).
+In debug builds, a long press on the tree locator light on the Play page records for the animations that follow the phone. Recordings go to `files/flashlight/` on the phone and pull the same way as takes (`-C files/flashlight <name>`).
 
 | Recording | Files | Replay |
 |---|---|---|

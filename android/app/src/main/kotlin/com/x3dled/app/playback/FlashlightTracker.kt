@@ -539,6 +539,6 @@ class FlashlightTracker(private val context: Context) : AimSource {
         const val LOW = 70f
         const val LOW_LOST = 120f
         const val HIGH = 200f
-        const val SEARCHING = "Point the phone at the tree to find where you are."
+        const val SEARCHING = "Looking for the tree..."
     }
 }

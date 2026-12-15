@@ -30,9 +30,8 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     override val id: String = "hide_and_seek"
     override val displayName: String = "Hide and Seek"
     override val description: String =
-        "A ball is hidden in the tree: your beam turns from blue to red as you point closer. Tap to send a shockwave that shows it if it is in your beam."
-
-    override val touchHint: String = "Tap to send a shockwave from where the beam hits; tap again once found to hide it somewhere new."
+        "A ball is hidden in the tree, and your flashlight beam turns from blue to red as it gets closer. " +
+            "Tap to send a shockwave that reveals the ball if it is in the beam; tap again to hide a new one."
 
     override val usesPhonePose: Boolean = true
 

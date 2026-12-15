@@ -25,7 +25,7 @@ Brightness; the other parameters are listed.
 | 3D Radar Sweep | A rotating beam with a decaying trail | speed, scale, palette |
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
-| Flashlight | A torch beam from wherever the phone points, over a dim glow | cone width, background glow, warmth |
+| Flashlight | A flashlight beam from wherever the phone points, over a dim glow | cone width, background glow, warmth |
 | Flashlight 2 | The same beam, from the shared phone tracker | as Flashlight |
 | Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, scale |
 | Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, background glow |
@@ -110,13 +110,16 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
 - **Touch** (`TouchAnimation`): the tree view reports press and release (a swipe counts as
   release) and taps (a touch that lifts within the long-press time without moving).
 - **Tracker controls**: for the Flashlight and the animations that follow the phone, a status
-  line shows what the tracker is doing; debug builds add a Record chip.
+  line under the description shows what the tracker is doing while it plays; debug builds add its
+  time per frame. Recording (debug builds) is a long press on the tree locator light.
 - **Demo tree**: until a tree is scanned, Play uses a built-in 600-LED demo tree (a trunk and 9 tiers of branches, `assets/demo_tree.csv`); the Trees icon in the top right glows red and pulses to say so.
 
 ## Adding an animation
 
 1. Implement `LedAnimation` in `core/anim` (an `object`), with an `id`, name, description and the
-   `parameters` it reads. Add new settings to `AnimationParams` (and a `ParamSpec` with range and
+   `parameters` it reads. The description starts with a sentence on the idea, then, only if
+   needed, how to play (it is the only instruction the Play page shows). Leave out what is
+   obvious: pressing Play, pointing the phone at the tree. Say "flashlight", not "torch". Add new settings to `AnimationParams` (and a `ParamSpec` with range and
    display), and override `defaults` if it should start differently.
 2. Add it to `AnimationRegistry.all`.
 3. `AnimationParametersTest` checks automatically that every listed parameter changes the picture
@@ -126,5 +129,5 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
    `TrackingVisibility` policy (and call its `reset()` from `reset()`), make it preview without
    a tracker, and consider adding it as `--content` to the tracking simulator (`FlashSim`,
    `runTrackSim`) to check it leaves the tracker enough to see.
-5. If it reacts to touch, implement `TouchAnimation` and its `touchHint`.
+5. If it reacts to touch, implement `TouchAnimation` and say how to touch in the description.
 6. Check it on the Play page: `PlayScreenshotTest` writes each page to `app/build/screenshots/`.

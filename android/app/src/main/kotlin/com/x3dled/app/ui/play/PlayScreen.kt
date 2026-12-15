@@ -315,7 +315,6 @@ private fun AnimationPanel(
         AnimationCaption(animation) {
             if (live && animation.id == ProjectionAnimation.id) ProjectionControls(viewModel)
             if (live && followsPhone(animation)) TrackerControls(viewModel)
-            if (live && animation is TouchAnimation) TouchHint(animation.touchHint)
         }
     }
 }
@@ -352,17 +351,6 @@ private fun Modifier.pressAndHold(key: Any, onPress: (Boolean) -> Unit, onTap: (
             }
         }
     }
-
-@Composable
-private fun TouchHint(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = Color.White.copy(alpha = 0.8f),
-        textAlign = TextAlign.Center,
-        modifier = Modifier.testTag("touch_hint")
-    )
-}
 
 @Composable
 private fun TreeView(cloud: LedCloud, rgb: ByteArray?, modifier: Modifier = Modifier) {
@@ -590,19 +578,15 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
 /**
  * The phone tracker (the flashlight's, or the shared one) finds the phone by itself while the
  * animation plays: the camera watches the lit tree. This shows what the tracker is doing; debug
- * builds can record what it sees, to replay offline, and show its time per frame and scorer.
+ * builds also show its time per frame and scorer (recording is a long press on the tree locator
+ * light).
  */
 @Composable
 private fun TrackerControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
     val pb = state.playback
     val status = pb.aimStatus
-    val text =
-        when {
-            !pb.isPlaying -> "Press play, then point the phone at the tree."
-            status != null -> status.message
-            else -> null
-        }
+    val text = if (pb.isPlaying) status?.message else null
     if (text != null) {
         Text(
             text = text,
@@ -612,24 +596,12 @@ private fun TrackerControls(viewModel: PlayViewModel) {
             modifier = Modifier.testTag("flashlight_status")
         )
     }
-    if (BuildConfig.DEBUG) {
-        FilterChip(
-            selected = pb.flashlightRecording,
-            onClick = { viewModel.setFlashlightRecording(!pb.flashlightRecording) },
-            label = {
-                Text(
-                    if (status?.recording == true) "Recording (${status.recordedFrames})" else "Record"
-                )
-            },
-            modifier = Modifier.testTag("flashlight_record")
+    if (BuildConfig.DEBUG && status != null && status.cameraOn) {
+        Text(
+            text = "%.0f ms · %s".format(status.lastMs, status.scorer),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.5f)
         )
-        if (status != null && status.cameraOn) {
-            Text(
-                text = "%.0f ms · %s".format(status.lastMs, status.scorer),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.5f)
-            )
-        }
     }
 }
 

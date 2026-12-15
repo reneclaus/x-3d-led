@@ -65,9 +65,6 @@ interface LedAnimation {
  * [onTap] after a short touch that lifted without moving.
  */
 interface TouchAnimation {
-    /** What the Play page tells the user about touching. */
-    val touchHint: String
-
     fun onPress(down: Boolean) {}
 
     fun onTap() {}
