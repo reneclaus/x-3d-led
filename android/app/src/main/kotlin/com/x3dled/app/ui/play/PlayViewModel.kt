@@ -2,31 +2,31 @@ package com.x3dled.app.ui.play
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.x3dled.app.data.GifLibrary
 import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.playback.PlaybackState
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
-import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.AnimationParams
+import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
-import com.x3dled.core.model.LedCloud
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.anim.ProjectionAnimation
-import com.x3dled.app.data.GifLibrary
 import com.x3dled.core.gif.GifFrames
+import com.x3dled.core.model.LedCloud
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PlayUiState(
     val activeProfile: TreeProfile,

@@ -4,11 +4,11 @@ import android.content.Context
 import com.x3dled.app.data.GifLibrary
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.data.WledDeviceStore
-import java.io.File
 import com.x3dled.app.playback.PlaybackController
 import com.x3dled.app.wled.NsdWledDiscovery
 import com.x3dled.app.wled.WledDiscoveryService
 import com.x3dled.app.wled.WledRepository
+import java.io.File
 
 /**
  * Lightweight dependency container owned by [com.x3dled.app.X3dLedApplication].

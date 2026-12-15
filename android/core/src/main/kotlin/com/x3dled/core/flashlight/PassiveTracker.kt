@@ -264,7 +264,6 @@ class PassiveTracker(
 
     private fun angle(a: Double) = atan2(sin(a), cos(a))
 
-
     /** [tilt] plus a pitch of [deg] about the horizontal axis across the camera's view. */
     private fun withPitch(rot: DoubleArray, tilt: DoubleArray?, deg: Double): DoubleArray {
         // The back camera looks along -z of the device frame.

@@ -1,8 +1,8 @@
 package com.x3dled.core.phonetrack
 
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import kotlin.random.Random
 
 class LatencyEstimatorTest {
     /**

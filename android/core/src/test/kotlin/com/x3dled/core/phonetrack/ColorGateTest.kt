@@ -1,10 +1,10 @@
 package com.x3dled.core.phonetrack
 
+import kotlin.math.pow
+import kotlin.random.Random
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.pow
-import kotlin.random.Random
 
 class ColorGateTest {
     /** The camera's colors: the LEDs' linear light, crosstalk between channels, then gamma. */

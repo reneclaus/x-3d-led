@@ -1,10 +1,10 @@
 package com.x3dled.core.phonetrack
 
+import kotlin.math.exp
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.exp
-import kotlin.math.hypot
 
 class ColorSpotFinderTest {
     private val w = 320

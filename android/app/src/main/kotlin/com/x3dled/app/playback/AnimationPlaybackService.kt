@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.x3dled.app.MainActivity
@@ -61,18 +60,16 @@ class AnimationPlaybackService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val mgr = getSystemService(NotificationManager::class.java) ?: return
-            val channel =
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "3D LED Animation Streaming",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Keeps live 3D animations streaming to WLED over Wi-Fi."
-                }
-            mgr.createNotificationChannel(channel)
-        }
+        val mgr = getSystemService(NotificationManager::class.java) ?: return
+        val channel =
+            NotificationChannel(
+                CHANNEL_ID,
+                "3D LED Animation Streaming",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps live 3D animations streaming to WLED over Wi-Fi."
+            }
+        mgr.createNotificationChannel(channel)
     }
 
     private fun buildNotification(isPlaying: Boolean): Notification {
@@ -86,21 +83,12 @@ class AnimationPlaybackService : Service() {
 
         val actionIntent = if (isPlaying) pauseIntent(this) else startIntent(this)
         val toggleIntent =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                PendingIntent.getForegroundService(
-                    this,
-                    1,
-                    actionIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            } else {
-                PendingIntent.getService(
-                    this,
-                    1,
-                    actionIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            }
+            PendingIntent.getForegroundService(
+                this,
+                1,
+                actionIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
         val stopPendingIntent =
             PendingIntent.getService(
                 this,

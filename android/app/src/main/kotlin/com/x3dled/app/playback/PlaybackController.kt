@@ -6,19 +6,20 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.x3dled.app.data.AnimationSettingsStore
 import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.ui.components.TreeDiorama
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
+import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.PreviewBoost
-import com.x3dled.app.ui.components.TreeDiorama
-import com.x3dled.core.model.LedCloud
-import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TouchAnimation
 import com.x3dled.core.flashlight.SentFrames
+import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +31,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class PlaybackState(
     /** Frames go to the WLED tree. The 3D view on the Play page animates either way. */

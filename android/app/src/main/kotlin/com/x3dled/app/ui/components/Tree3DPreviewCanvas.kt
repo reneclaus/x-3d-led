@@ -104,7 +104,7 @@ fun Tree3DPreviewCanvas(
             val sinAz = sin(azimuthRad.toDouble())
             val cosEl = cos(elevationRad.toDouble())
             val sinEl = sin(elevationRad.toDouble())
-            val camDist = (if (scene != null) TreeDiorama.CAMERA_DISTANCE else 3.2) 
+            val camDist = (if (scene != null) TreeDiorama.CAMERA_DISTANCE else 3.2)
             val focalPx = min(size.width, size.height) * (if (scene != null) 2.0f else 1.18f)
             val cx = size.width * 0.5f
             val cy = size.height * (if (scene != null) 0.5f else 0.52f)

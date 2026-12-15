@@ -5,8 +5,8 @@ import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.model.WledDevice
 import com.x3dled.core.model.TreeNormalizer
+import com.x3dled.core.model.WledDevice
 import com.x3dled.core.wled.WledClient
 import kotlin.math.PI
 import kotlin.math.cos

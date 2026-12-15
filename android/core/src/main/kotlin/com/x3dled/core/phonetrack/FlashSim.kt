@@ -2,11 +2,11 @@ package com.x3dled.core.phonetrack
 
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.DepthSliceAnimation
+import com.x3dled.core.anim.FlashlightAim
+import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.HideAndSeekAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TargetPracticeAnimation
-import com.x3dled.core.anim.FlashlightAim
-import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.CsMath
 import com.x3dled.core.flashlight.CameraModel

@@ -9,16 +9,21 @@ import com.x3dled.core.flashlight.CpuPoseScorer
 import com.x3dled.core.flashlight.PassiveTracker
 import com.x3dled.core.flashlight.Pnp
 import com.x3dled.core.flashlight.Spots
-import com.x3dled.core.phonetrack.TrackingEngine
+import com.x3dled.core.model.LedCloud
+import com.x3dled.core.model.LedStatus
 import com.x3dled.core.phonetrack.InlineSearchRunner
 import com.x3dled.core.phonetrack.ListShownFrames
 import com.x3dled.core.phonetrack.LocalSearch
 import com.x3dled.core.phonetrack.RawSpots
 import com.x3dled.core.phonetrack.SpotFrame
-import com.x3dled.core.model.LedCloud
-import com.x3dled.core.model.LedStatus
+import com.x3dled.core.phonetrack.TrackingEngine
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.acos
+import kotlin.math.sqrt
+import kotlin.random.Random
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -26,12 +31,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.acos
-import kotlin.math.sqrt
-import kotlin.random.Random
 
 /**
  * Replays a recorded color-scan take through Flashlight2 (and, with `--old`, through the original
@@ -366,6 +365,6 @@ object TrackScanMain {
             out[t] = p.center() + p.r
             kept++
         }
-        if (kfs is JsonArray) System.err.println("truth: $kept of ${kfs.size} keyframes registered")
+        System.err.println("truth: $kept of ${kfs.size} keyframes registered")
     }
 }
