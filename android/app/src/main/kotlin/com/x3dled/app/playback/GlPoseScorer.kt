@@ -8,11 +8,11 @@ import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLES31
 import android.util.Log
-import com.x3dled.core.flashlight.CpuHoughVoter
-import com.x3dled.core.flashlight.HoughJob
-import com.x3dled.core.flashlight.HoughResult
-import com.x3dled.core.flashlight.HoughVoter
-import com.x3dled.core.flashlight.PoseScorer
+import com.x3dled.core.phonetrack.CpuHoughVoter
+import com.x3dled.core.phonetrack.HoughJob
+import com.x3dled.core.phonetrack.HoughResult
+import com.x3dled.core.phonetrack.HoughVoter
+import com.x3dled.core.phonetrack.PoseScorer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

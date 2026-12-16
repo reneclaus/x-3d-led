@@ -11,9 +11,9 @@ import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.HelixSpiralAnimation
 import com.x3dled.core.anim.VolumetricPlasmaAnimation
-import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.SentFrames
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -45,7 +45,7 @@ class PreviewRenderingTest {
             wledRepository = repo,
             startServiceHook = { _, _ -> },
             stopServiceHook = { _, _ -> },
-            aimSource = object : AimSource {
+            phoneTracker = object : AimSource {
                 override fun start(cloud: LedCloud) = Unit
 
                 override fun stop() = Unit

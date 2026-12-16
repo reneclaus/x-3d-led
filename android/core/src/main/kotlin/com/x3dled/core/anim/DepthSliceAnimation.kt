@@ -1,9 +1,9 @@
 package com.x3dled.core.anim
 
-import com.x3dled.core.flashlight.LockState
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhonePose
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility

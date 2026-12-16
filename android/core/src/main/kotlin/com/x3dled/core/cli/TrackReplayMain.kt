@@ -1,6 +1,6 @@
 package com.x3dled.core.cli
 
-import com.x3dled.core.flashlight.CpuPoseScorer
+import com.x3dled.core.phonetrack.CpuPoseScorer
 import com.x3dled.core.phonetrack.InlineSearchRunner
 import com.x3dled.core.phonetrack.LocalSearch
 import com.x3dled.core.phonetrack.TrackingEngine

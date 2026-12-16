@@ -1,10 +1,5 @@
 package com.x3dled.core.phonetrack
 
-import com.x3dled.core.flashlight.CamPose
-import com.x3dled.core.flashlight.CameraModel
-import com.x3dled.core.flashlight.PassiveTracker
-import com.x3dled.core.flashlight.PoseScorer
-import com.x3dled.core.flashlight.Spots
 import com.x3dled.core.model.LedCloud
 
 /** A finished search: the frame it ran on and the pose it found there (null: none). */
@@ -28,7 +23,7 @@ interface SearchRunner {
 }
 
 /**
- * The search itself: Flashlight's [PassiveTracker] (Hough seeds, polishing on the [PoseScorer],
+ * The search itself: [PassiveTracker] (Hough seeds, polishing on the [PoseScorer],
  * refinement, its acceptance tests and second-agreeing-fix rule) on the tracker's spots. Those
  * are undistorted, so it sees them through an ideal pinhole camera with the same focal length.
  * Not thread-safe: use it on one thread (the GPU scorer's). [scorer] is asked before each
@@ -47,7 +42,7 @@ class LocalSearch(private val cloud: LedCloud, private val sensorOrientation: In
             h = frame.height
             f = frame.fxPx
             val cam = CameraModel(w / 2.0 / f, h / 2.0 / f, sensorOrientation)
-            PassiveTracker(cloud, cam, w, h, 1, scorer()).also { tracker = it }
+            PassiveTracker(cloud, cam, w, h, scorer()).also { tracker = it }
         }
         // The scorer may change between searches.
         val sc = scorer()

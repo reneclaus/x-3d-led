@@ -47,7 +47,7 @@ class PlayScreenshotTest {
                 wledRepository = repo,
                 startServiceHook = { _, _ -> },
                 stopServiceHook = { _, _ -> },
-                aimSource = object : AimSource {
+                phoneTracker = object : AimSource {
                     override fun start(cloud: LedCloud) = Unit
 
                     override fun stop() = Unit

@@ -1,10 +1,13 @@
 package com.x3dled.app.ui.play
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,9 +21,6 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
@@ -107,7 +107,7 @@ class PlayScreenTest {
                 wledRepository = repo,
                 startServiceHook = { _, _ -> },
                 stopServiceHook = { _, _ -> },
-                aimSource = object : AimSource {
+                phoneTracker = object : AimSource {
                     override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
 
                     override fun stop() = Unit
@@ -352,11 +352,6 @@ class PlayScreenTest {
                 wledRepository = repo,
                 startServiceHook = { _, _ -> },
                 stopServiceHook = { _, _ -> },
-                aimSource = object : AimSource {
-                    override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
-
-                    override fun stop() = Unit
-                },
                 phoneTracker = tracker
             )
         val vm = PlayViewModel(store, repo, controller)
@@ -441,7 +436,7 @@ class PlayScreenTest {
                 wledRepository = repo,
                 startServiceHook = { _, _ -> },
                 stopServiceHook = { _, _ -> },
-                aimSource = object : AimSource {
+                phoneTracker = object : AimSource {
                     override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
 
                     override fun stop() = Unit

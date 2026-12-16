@@ -1,11 +1,11 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
 
 /**
  * Whether the lock sweep is playing, shared by every animation that can be locked to the phone
- * (the projection and the flashlight). While it plays those animations show [renderSweep] instead
+ * (the projection and the animations that follow the phone). While it plays those animations show [renderSweep] instead
  * of their own picture; the phone-side tracker reads [elapsedSec] to line camera frames up with it.
  */
 object LockState {

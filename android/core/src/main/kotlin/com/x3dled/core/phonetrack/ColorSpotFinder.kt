@@ -1,6 +1,5 @@
 package com.x3dled.core.phonetrack
 
-import com.x3dled.core.flashlight.SpotFinder
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min

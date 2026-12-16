@@ -9,11 +9,6 @@ import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TargetPracticeAnimation
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.CsMath
-import com.x3dled.core.flashlight.CameraModel
-import com.x3dled.core.flashlight.CpuPoseScorer
-import com.x3dled.core.flashlight.FlashlightPose
-import com.x3dled.core.flashlight.PassiveTracker
-import com.x3dled.core.flashlight.Spots
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
@@ -35,10 +30,8 @@ import kotlin.random.Random
  * auto-exposure, color crosstalk and saturation, a map that is a few millimeters off, room
  * lights and flicker.
  *
- * It runs either Flashlight2 ([TrackingEngine] and [PoseFilter], searches handed back after
- * [Config.searchDelayMs]) or the original Flashlight ([PassiveTracker] and [FlashlightPose], one
- * frame at a time with frames dropped while it works, as on the phone) and reports how well the
- * beam followed the phone.
+ * It runs the phone tracker ([TrackingEngine] and [PoseFilter], searches handed back after
+ * [Config.searchDelayMs]) and reports how well the beam followed the phone.
  */
 class FlashSim(private val cloud: LedCloud, private val config: Config = Config()) {
     data class Config(
@@ -64,31 +57,19 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val pxNoise: Double = 0.35,
         val clutter: Int = 25,
         val flicker: Int = 4,
-        /** Flashlight2: a search's result arrives this long after its frame (null: as long as it took here). */
+        /** A search's result arrives this long after its frame (null: as long as it took here). */
         val searchDelayMs: Double? = 100.0,
         val ambient: Float = 0.12f,
         val coneDeg: Float = 20f,
         val brightness: Float = 0.85f,
         val leadSec: Double = 0.05,
-        /** Run the original Flashlight instead of Flashlight2. */
-        val old: Boolean = false,
-        /** The original's camera model: its focal length this far off (it has no calibration). */
-        val oldFocalErr: Double = 0.02,
-        /**
-         * The original's time per frame on the phone (HISTORY.md 6.42: tracking 8 ms, searches
-         * about 80 ms with the GPU), and its camera's rate (LumaCamera, 30 fps); null measures
-         * this machine's time instead.
-         */
-        val oldTrackMs: Double? = 8.0,
-        val oldSearchMs: Double? = 80.0,
-        val oldFps: Double = 30.0,
-        /** Flashlight2's time to process a frame on the phone (its fixes reach the beam that much later). */
+        /** The tracker's time to process a frame on the phone (its fixes reach the beam that much later). */
         val trackDelayMs: Double = 8.0,
         /** Faintest spot the detector finds (peak, 0..255). */
         val detectFloor: Double = 14.0,
         val useColor: Boolean = true,
         /**
-         * What the tree shows (the tracker only, not the original): flashlight (the beam from the
+         * What the tree shows: flashlight (the beam from the
          * tracked pose), slice (Depth Slice: pushed through the tree from the tracked view every
          * few seconds, parked in between) or gif (the projected GIF for the tracked eye), each with
          * its animation's visibility glow.
@@ -261,7 +242,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
     private class SimSpots(val raw: RawSpots, val trueLed: IntArray)
 
     /** The spots the detector would report for a frame exposed around [tm] (seconds). */
-    private fun see(tm: Double, shown: ListShownFrames, buf: ByteArray, lumaOnly: Boolean, latencyS: Double): SimSpots {
+    private fun see(tm: Double, shown: ListShownFrames, buf: ByteArray, latencyS: Double): SimSpots {
         val (eye, dRot) = truth(tm)
         val rcw = camOf(dRot)
         val r = CsMath.transpose3(rcw)
@@ -290,7 +271,6 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
             return doubleArrayOf(u, v, c[2])
         }
         fun encode(lin: Double) = 255.0 * lin.coerceIn(0.0, 1.0).pow(1 / 2.2)
-        fun lumaW(rgb: DoubleArray) = if (lumaOnly) (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / maxOf(rgb[0], rgb[1], rgb[2]).coerceAtLeast(1e-9) else 1.0
         for (i in mapped) {
             var q = proj(truePos[i]) ?: continue
             if (config.rollingGeometry) {
@@ -312,7 +292,7 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
             if (maxOf(lr, lg, lb) < 6 / 255.0) continue
             val cam = CsMath.mulVec3(cm, doubleArrayOf(lr, lg, lb))
             val scale = 1.5 / (q[2] * q[2]) * expGain
-            val lin = maxOf(cam[0], cam[1], cam[2]) * scale * lumaW(cam)
+            val lin = maxOf(cam[0], cam[1], cam[2]) * scale
             val peak = encode(lin)
             if (peak < config.detectFloor) continue
             // A saturated spot's color comes from its unsaturated halo: the color, not as bright.
@@ -391,20 +371,9 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val rgb = RgbBuffer(cloud.ledCount)
         val intr = ColorScanSession.Intrinsics(config.fxPx, config.fxPx, config.width / 2.0, config.height / 2.0, config.dist)
 
-        // Flashlight2
         val inline = InlineSearchRunner(LocalSearch(cloud, config.sensorOrientation) { CpuPoseScorer(1) }, config.searchDelayMs?.let { (it * 1e6).toLong() })
-        val engine = if (!config.old) TrackingEngine(cloud, config.sensorOrientation, inline, useColor = config.useColor) else null
+        val engine = TrackingEngine(cloud, config.sensorOrientation, inline, useColor = config.useColor)
         val beam = PoseFilter()
-        // The original
-        val oldW = 1280
-        val oldH = 960
-        val oldScale = oldW.toDouble() / config.width
-        val oldF = config.fxPx * oldScale * (1 + config.oldFocalErr)
-        val oldModel = CameraModel(oldW / 2.0 / oldF, oldH / 2.0 / oldF, config.sensorOrientation)
-        val oldTracker = if (config.old) PassiveTracker(cloud, oldModel, oldW, oldH, 2, CpuPoseScorer(1)) else null
-        val oldPose = if (config.old) FlashlightPose(treeTop, oldModel).apply { easeSec = 0.1 } else null
-        var oldBusyUntil = 0.0
-        var oldNextFrame = 0.0
         val pending = ArrayDeque<Pair<Double, () -> Unit>>()
 
         val dtRender = 1.0 / 60
@@ -421,8 +390,6 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         var adoptions = 0
         var trackMs = 0.0
         var trackN = 0
-        var oldSearchMs = 0.0
-        var oldSearches = 0
         val misses = ArrayList<Double>()
         val eyeErrs = ArrayList<Double>()
         var ticks = 0
@@ -437,14 +404,8 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                 nextRender += dtRender
                 val now = ns(t)
                 val rot = sensor(t)
-                val pose = if (!config.old) beam.pose(rot, gyro(t), engine?.leadSec ?: config.leadSec, now) else null
-                val aim: FlashlightAim? =
-                    if (!config.old) {
-                        pose?.toAim()
-                    } else {
-                        val p = oldPose!!
-                        if (p.calibrated) p.update(PoseFilter.lead(rot, gyro(t), config.leadSec), null, now) else null
-                    }
+                val pose = beam.pose(rot, gyro(t), engine.leadSec, now)
+                val aim: FlashlightAim? = pose?.toAim()
                 val signal = TrackingSignal(true, 1, if (lastFixT.isInfinite()) Long.MIN_VALUE else ns(lastFixT))
                 when (config.content) {
                     "slice" -> renderSlice(pose, t, params, rgb, visibility, signal, now)
@@ -482,122 +443,73 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                 nextFrame += dtFrame
                 frames++
                 val lat = (config.latencyMs + (rnd.nextDouble() * 2 - 1) * config.latencyJitterMs) / 1000
-                val (eyeT, _) = truth(t)
-                if (!config.old) {
-                    val ss = see(t, shown, buf, lumaOnly = false, latencyS = lat)
-                    val f = SpotFrame.of(
-                        ns(t), (config.exposureMs * 1e6).toLong(), (config.rollingSkewMs * 1e6).toLong(), sensor(t),
-                        ss.raw, intr, config.width, config.height
-                    )
-                    val out = engine!!.onFrame(f, shown)
-                    processed++
-                    trackMs += out.ms
-                    trackN++
-                    if (out.adopted != null) adoptions++
-                    out.track?.let { tr -> if (!tr.accepted) { reasons[tr.reason] = (reasons[tr.reason] ?: 0) + 1; if (DEBUG) rejectedAt.add("%.0f s: %s".format(t, tr.reason)) } }
-                    val e = out.eye
-                    val c = out.corr
-                    if (e != null && c != null) {
-                        val fixNs = if (out.track?.accepted == true) f.timeNs else out.adopted!!.frame.timeNs
-                        val v = if (out.track?.accepted == true) engine.tracker.velocity else null
-                        val ec = e.copyOf()
-                        val cc = c.copyOf()
-                        pending.addLast(t + config.trackDelayMs / 1000 to { beam.onFix(ec, cc, fixNs, v) })
-                        fixes++
-                        lastFixT = t
-                        if (firstFix.isNaN()) firstFix = t
-                        val fixT = if (out.track?.accepted == true) t else (out.adopted!!.frame.timeNs - t0Ns) / 1e9
-                        val err = dist(e, truth(fixT).first)
-                        eyeErrs.add(err * 100)
-                        if (err > 0.25) wrong++
-                    }
-                    out.track?.takeIf { it.accepted }?.let { tr ->
-                        for (k in tr.spots.indices) {
-                            idTot++
-                            val tl = ss.trueLed[tr.spots[k]]
-                            if (tl != tr.leds[k]) {
-                                // Under the map's error a neighbor a few pixels away is often the
-                                // nearer LED; gross errors are a clutter spot or an LED far off.
-                                val (ey, dr) = truth(t)
-                                val rr = CsMath.transpose3(camOf(dr))
-                                fun px(p: DoubleArray): DoubleArray {
-                                    val c = CsMath.mulVec3(rr, doubleArrayOf(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2]))
-                                    return doubleArrayOf(c[0] / c[2] * config.fxPx, c[1] / c[2] * config.fxPx)
-                                }
-                                val a = px(truePos[tr.leds[k]])
-                                val dpx = if (tl < 0) -1.0 else px(truePos[tl]).let { b -> hypot(a[0] - b[0], a[1] - b[1]) }
-                                val bin = when { tl < 0 -> 0; dpx < 2 -> 1; dpx < 5 -> 2; dpx < 10 -> 3; else -> 4 }
-                                idHist[bin]++
-                                if (bin == 0 || bin == 4) idErr++
+                val ss = see(t, shown, buf, latencyS = lat)
+                val f = SpotFrame.of(
+                    ns(t), (config.exposureMs * 1e6).toLong(), (config.rollingSkewMs * 1e6).toLong(), sensor(t),
+                    ss.raw, intr, config.width, config.height
+                )
+                val out = engine.onFrame(f, shown)
+                processed++
+                trackMs += out.ms
+                trackN++
+                if (out.adopted != null) adoptions++
+                out.track?.let { tr -> if (!tr.accepted) { reasons[tr.reason] = (reasons[tr.reason] ?: 0) + 1; if (DEBUG) rejectedAt.add("%.0f s: %s".format(t, tr.reason)) } }
+                val e = out.eye
+                val c = out.corr
+                if (e != null && c != null) {
+                    val fixNs = if (out.track?.accepted == true) f.timeNs else out.adopted!!.frame.timeNs
+                    val v = if (out.track?.accepted == true) engine.tracker.velocity else null
+                    val ec = e.copyOf()
+                    val cc = c.copyOf()
+                    pending.addLast(t + config.trackDelayMs / 1000 to { beam.onFix(ec, cc, fixNs, v) })
+                    fixes++
+                    lastFixT = t
+                    if (firstFix.isNaN()) firstFix = t
+                    val fixT = if (out.track?.accepted == true) t else (out.adopted!!.frame.timeNs - t0Ns) / 1e9
+                    val err = dist(e, truth(fixT).first)
+                    eyeErrs.add(err * 100)
+                    if (err > 0.25) wrong++
+                }
+                out.track?.takeIf { it.accepted }?.let { tr ->
+                    for (k in tr.spots.indices) {
+                        idTot++
+                        val tl = ss.trueLed[tr.spots[k]]
+                        if (tl != tr.leds[k]) {
+                            // Under the map's error a neighbor a few pixels away is often the
+                            // nearer LED; gross errors are a clutter spot or an LED far off.
+                            val (ey, dr) = truth(t)
+                            val rr = CsMath.transpose3(camOf(dr))
+                            fun px(p: DoubleArray): DoubleArray {
+                                val c = CsMath.mulVec3(rr, doubleArrayOf(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2]))
+                                return doubleArrayOf(c[0] / c[2] * config.fxPx, c[1] / c[2] * config.fxPx)
                             }
+                            val a = px(truePos[tr.leds[k]])
+                            val dpx = if (tl < 0) -1.0 else px(truePos[tl]).let { b -> hypot(a[0] - b[0], a[1] - b[1]) }
+                            val bin = when { tl < 0 -> 0; dpx < 2 -> 1; dpx < 5 -> 2; dpx < 10 -> 3; else -> 4 }
+                            idHist[bin]++
+                            if (bin == 0 || bin == 4) idErr++
                         }
                     }
-                } else {
-                    // The original processes a frame only when it is free.
-                    if (t < oldBusyUntil) continue
-                    // Its camera runs at oldFps: skip the frames it does not take.
-                    if (t < oldNextFrame - 1e-6) continue
-                    oldNextFrame = t + 1 / config.oldFps
-                    val ss = see(t, shown, buf, lumaOnly = true, latencyS = lat)
-                    val n = ss.raw.n
-                    val spots = Spots(
-                        n, FloatArray(n) { (ss.raw.px[it] * oldScale).toFloat() }, FloatArray(n) { (ss.raw.py[it] * oldScale).toFloat() },
-                        ss.raw.peak.copyOf()
-                    )
-                    val nowNs = ns(t)
-                    val lv = IntArray(cloud.ledCount).also { l ->
-                        if (shown.maxOver(nowNs - 500_000_000L, nowNs - 30_000_000L, buf)) {
-                            for (i in l.indices) l[i] = maxOf(buf[3 * i].toInt() and 0xFF, buf[3 * i + 1].toInt() and 0xFF, buf[3 * i + 2].toInt() and 0xFF)
-                        }
-                    }
-                    val ms0 = System.nanoTime()
-                    val tr = oldTracker!!
-                    val step = tr.processSpots(spots, nowNs, sensor(t), lv)
-                    val ms = (System.nanoTime() - ms0) / 1e6
-                    processed++
-                    if (step.outcome.searched) {
-                        oldSearchMs += ms
-                        oldSearches++
-                    }
-                    val busyMs = (if (step.outcome.searched) config.oldSearchMs else config.oldTrackMs) ?: ms
-                    oldBusyUntil = t + busyMs / 1000
-                    val eye = tr.eye
-                    // The fix reaches the beam once the frame has been processed.
-                    val applyAt = t + busyMs / 1000
-                    val tilt = if (eye != null) tr.tiltAt(nowNs) else null
-                    if (step.accepted && eye != null) {
-                        val e = eye.copyOf()
-                        val yaw = tr.yawRad
-                        pending.addLast(applyAt to { oldPose!!.calibrate(e, yaw) })
-                        fixes++
-                        lastFixT = t
-                        if (firstFix.isNaN()) firstFix = t
-                        val err = dist(eye, eyeT)
-                        eyeErrs.add(err * 100)
-                        if (err > 0.25) wrong++
-                    }
-                    if (tilt != null) pending.addLast(applyAt to { oldPose!!.setTilt(tilt) })
                 }
             }
         }
-        if (DEBUG) println("rejected: $reasons gate keep ${engine?.gate?.keepRate}")
+        if (DEBUG) println("rejected: $reasons gate keep ${engine.gate.keepRate}")
         if (DEBUG) println("rejected by second: ${rejectedAt.groupingBy { it }.eachCount()}")
         if (DEBUG) println("id errors by distance between the true and assigned LEDs' images: clutter ${idHist[0]}, <2px ${idHist[1]}, 2-5 ${idHist[2]}, 5-10 ${idHist[3]}, >10 ${idHist[4]}")
         misses.sort()
         eyeErrs.sort()
         fun pct(l: List<Double>, p: Double) = if (l.isEmpty()) Double.NaN else l[((l.size - 1) * p).toInt()]
-        val name = "${if (config.old) "Flashlight" else "Tracker"} ${config.scenario}${if (config.content != "flashlight") " " + config.content else ""}"
-        if (System.getenv("F2_LAT") != null) engine?.latency?.let { println("latency curve $name: " + it.curve()) }
+        val name = "Tracker ${config.scenario}${if (config.content != "flashlight") " " + config.content else ""}"
+        if (System.getenv("F2_LAT") != null) println("latency curve $name: " + engine.latency.curve())
         return Report(
             name, config.seconds, frames, processed, fixes, firstFix, beamTicks.toDouble() / ticks.coerceAtLeast(1),
             pct(misses, 0.5), pct(misses, 0.9), pct(eyeErrs, 0.5), wrong, idErr, idTot,
-            if (config.old) oldSearches else inline.searches, adoptions, (engine?.latency?.latencyNs ?: 0L) / 1e6,
-            engine?.gate?.active ?: false, if (trackN > 0) trackMs / trackN else 0.0,
-            if (config.old) oldSearchMs / oldSearches.coerceAtLeast(1) else inline.totalMs / inline.searches.coerceAtLeast(1),
+            inline.searches, adoptions, engine.latency.latencyNs / 1e6,
+            engine.gate.active, if (trackN > 0) trackMs / trackN else 0.0,
+            inline.totalMs / inline.searches.coerceAtLeast(1),
             lostTicks / 60.0
         ).also {
-            engine?.close()
-            oldTracker?.close()
+            engine.close()
         }
     }
 

@@ -16,7 +16,6 @@ object AnimationRegistry {
             Fireworks3DAnimation,
             SnakeAnimation,
             FlashlightAnimation,
-            Flashlight2Animation,
             ProjectionAnimation,
             DepthSliceAnimation,
             TargetPracticeAnimation,

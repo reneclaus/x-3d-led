@@ -1,9 +1,11 @@
 package com.x3dled.core.anim
 
-import com.x3dled.core.flashlight.LockState
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.LockState
+import com.x3dled.core.phonetrack.PhoneTracking
+import com.x3dled.core.phonetrack.TrackingVisibility
 import kotlin.math.acos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -20,29 +22,26 @@ data class FlashlightAim(
 )
 
 /**
- * A cone of light cast into the tree from wherever the phone points. The app's tracker publishes
- * the phone's pose in [aim]; with no tracker running the beam sweeps over the tree by itself, so
- * the effect still previews.
+ * A cone of light cast into the tree from wherever the phone points, over a dim glow. The phone's
+ * pose comes from the shared phone tracker (`PhoneTracker` in the app: GPU spot detection on every
+ * camera frame, LED identities carried from frame to frame, a search only to find the tree again;
+ * its pose in [PhoneTracking]). With no tracker running the beam sweeps over the tree by itself,
+ * so the effect still previews.
  */
 object FlashlightAnimation : LedAnimation {
     override val id: String = "flashlight"
     override val displayName: String = "Flashlight"
     override val description: String = "Your phone is a flashlight: wherever its beam falls, the tree lights up."
 
-    /** Latest phone pose from the tracker; null when no tracker is running or it is still looking. */
-    @Volatile var aim: FlashlightAim? = null
-
-    /** A tracker is running but has not found the phone yet: glow only, no beam. */
-    @Volatile var searching: Boolean = false
+    override val usesPhonePose: Boolean = true
 
     /**
-     * How far the tracker has raised the glow because the camera cannot find the tree (the glow
-     * too dim for it), 0..1, read each frame; null for none. At 1 every LED shows a neutral
-     * [FIND_LEVEL] (times the brightness), which the camera sees far better than the dim blue glow.
+     * The flashlight draws its own glow, raised with the find ramp alone: the glow is the beam's
+     * background, so it rises on every LED.
      */
-    @Volatile var findBoost: com.x3dled.core.flashlight.GlowBoost? = null
+    val visibility = TrackingVisibility(TrackingVisibility.Policy())
 
-    /** The boosted glow's level per channel at [findBoost] 1 (before brightness). */
+    /** The boosted glow's level per channel at full find boost (before brightness). */
     const val FIND_LEVEL = 110.0
 
     override val parameters: List<ParamSpec> =
@@ -74,6 +73,8 @@ object FlashlightAnimation : LedAnimation {
             )
         )
 
+    override fun reset() = visibility.reset()
+
     override fun render(
         cloud: LedCloud,
         timeSec: Double,
@@ -82,13 +83,16 @@ object FlashlightAnimation : LedAnimation {
     ) {
         if (cloud.leds.isEmpty() || outBuffer.ledCount == 0) return
         if (LockState.renderSweep(cloud, outBuffer)) return
-        val a = aim ?: if (searching) null else demoAim(TreeBounds.of(cloud), timeSec)
-        renderBeam(cloud, params, a, (findBoost?.levelAt(System.nanoTime()) ?: 0.0), outBuffer)
+        val now = System.nanoTime()
+        val signal = PhoneTracking.signal()
+        // No beam while the tracker looks for the phone: a guessed one points anywhere.
+        val a = PhoneTracking.pose?.toAim() ?: if (signal.running) null else demoAim(TreeBounds.of(cloud), timeSec)
+        renderBeam(cloud, params, a, visibility.level(now, signal), outBuffer)
     }
 
     /**
      * The flashlight's picture: the beam from [a] (none if null) over the glow, raised [boost]
-     * (0..1) towards the find level. Shared with Flashlight2 and its simulator.
+     * (0..1) towards the find level. Shared with the simulator.
      */
     fun renderBeam(cloud: LedCloud, params: AnimationParams, a: FlashlightAim?, boost0: Double, outBuffer: RgbBuffer) {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)

@@ -10,7 +10,7 @@ flowchart TB
     T["Real scan takes"] --> R1["Kotlin replay<br/>./gradlew :core:runColorScan"]
     T --> R2["Python reference<br/>python -m sim.colorscan"]
     T --> R3["Tracking on a scan take<br/>./gradlew :core:runTrackScan"]
-    P["Phone tracking recordings"] --> R4["./gradlew :core:runFlashlightReplay<br/>./gradlew :core:runTrackReplay"]
+    P["Phone tracking recordings"] --> R4["./gradlew :core:runTrackReplay"]
     F["Tracking simulator (FlashSim)"] --> R5["./gradlew :core:runTrackSim, TrackSimTest"]
     S["Synthetic takes (sim/colorscan/synth.py,<br/>ColorScanTest)"] --> U["Unit tests<br/>:core:test, pytest"]
     A["Robolectric + Compose UI tests<br/>:app:testDebugUnitTest"]
@@ -63,30 +63,27 @@ New takes are compared to it after a similarity alignment.
 
 ## Layer 1b: Phone Tracking: Recordings, Scan Takes and the Simulator
 
-Both trackers have three ways to be tested off the phone (details and options in
-[ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
+The phone tracker has three ways to be tested off the phone (details and options in
 [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md), "Tools"):
 
 ```bash
 # Phone recordings (debug builds: long-press the tree locator light on the Play page; formats in ARCHITECTURE.md)
-adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight <rec_or_track_dir> | tar xf -
-cd android && ./gradlew :core:runFlashlightReplay --args="<rec_dir> [--out outcomes.csv] [--dump dir]"
+adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight <track_dir> | tar xf -
 cd android && ./gradlew :core:runTrackReplay --args="<track_dir> [--verbose]"
 
 # A scan take as real camera data for tracking: real spots, rotation sensor, intrinsics and sent
-# frames; truth from the scan dump's keyframes registered to the map. --old runs the Flashlight too.
+# frames; truth from the scan dump's keyframes registered to the map.
 cd android && ./gradlew :core:runColorScan --args="<take> --dump dump.json"
-cd android && ./gradlew :core:runTrackScan --args="<take> dump.json [--map-err m] [--drop p] [--clutter n] [--tilt deg] [--old]"
+cd android && ./gradlew :core:runTrackScan --args="<take> dump.json [--map-err m] [--drop p] [--clutter n] [--tilt deg]"
 
 # Closed-loop simulator on a tree map: scripted walks, sensor errors, latency, rolling shutter,
 # clutter; the animation is rendered from the tracked pose and fed back.
-cd android && ./gradlew :core:runTrackSim --args="<tree.json> --scenario all [--both] [--content flashlight|slice|gif|target|seek]"
+cd android && ./gradlew :core:runTrackSim --args="<tree.json> --scenario all [--content flashlight|slice|gif|target|seek]"
 ```
 
-The Flashlight replay has environment switches for diagnosis (`PL_DEBUG`, `PL_BEAMLOG`,
-`PL_ROTSHIFT`, `PL_CFG`, `PL_LOC`, ...). The debug APK runs the replay on the phone itself through
-`app_process`, for phone timings and the GPU scorer ([ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md)).
-Judge tracking changes by fixes, wrong fixes against pseudo-truth or the scan's keyframes, eye
+The search has environment switches for diagnosis (`PL_DEBUG`, `PL_TILT`, `PL_TRUTH`). The
+debug APK's `PoseScorerBench` times the search on the phone itself through `app_process`, with
+the GPU scorer. Judge tracking changes by fixes, wrong fixes against the scan's keyframes, eye
 error and beam error, over several takes and all simulator scenarios.
 
 ---
@@ -106,14 +103,13 @@ error and beam error, over several takes and all simulator scenarios.
   - Code determinism and color levels; take files round-trip through `TakeIo`/`TakeReplay`.
   - Rescan (`ScanKeyframesTest`): a second synthetic walk places LEDs the first never saw,
     keyframe files round-trip, earlier takes are thinned to the budget, prior coverage counts.
-- **Flashlight** (`PassiveLocalizerTest`, `SpotFinderTest`, `TreeConeTest`, `GlowBoostTest`,
-  `FlashlightPoseTest`, `FlashlightGlowTest`, `FlashlightRecordingTest`, `LockDecoderTest`,
-  `QuantilesTest`): localization of rendered and synthetic frames at several lit densities,
-  rejection of random lights, the beam, the glow ramp, recordings round-trip, the lock sweep.
 - **Phone tracker** (`TrackSimTest`, `ColorSpotFinderTest`, `ColorGateTest`,
-  `LatencyEstimatorTest`, `PhonePoseTest`, `TrackingVisibilityTest`, `TrackingRecordingTest`):
-  short simulator runs under several contents, the detector, color gate and latency estimate,
-  the pose and the visibility policies.
+  `LatencyEstimatorTest`, `PhonePoseTest`, `TrackingVisibilityTest`, `TrackingRecordingTest`,
+  `PassiveLocalizerTest`, `SpotFinderTest`, `TreeConeTest`, `GlowBoostTest`, `QuantilesTest`,
+  `LockDecoderTest`, `FlashlightGlowTest`): short simulator runs under several contents, the
+  detector, color gate and latency estimate, the pose and the visibility policies; the search on
+  rendered and synthetic frames at several lit densities and its rejection of random lights; the
+  glow ramp; recordings round-trip; the lock sweep.
 - **Models**: `LedCloud` JSON (including legacy profiles with extra keys) and `TreeNormalizer`.
 - **Animations** (`AnimationEngineTest`, `AnimationParametersTest`, `NewAnimationsTest`,
   `PreviewRenderTest`, `ProjectionAnimationTest`, `DepthSliceAnimationTest`, `BeamGamesTest`,
@@ -140,8 +136,9 @@ error and beam error, over several takes and all simulator scenarios.
 - `WledRepositoryTest`: HTTP and UDP against `MockWebServer` and a local socket.
 - `ConnectScreenTest`, `PlayScreenTest`, `PlayViewModelTest`, `AnimationPlaybackServiceTest`.
 - `PlaybackLockTest`: the lock sets the projection's eye (a failed lock keeps the old one) and
-  hands the Flashlight its position and heading; it needs a connected tree, only the projection
-  and Flashlight can be locked, and leaving the animation cancels it.
+  pins the phone tracker at its position and heading; it needs a connected tree, only the
+  projection and the animations that follow the phone can be locked, and leaving the animation
+  cancels it.
 - `PreviewRenderingTest`: the on-screen view ignores the brightness slider and is brighter than
   the tree, while the tree gets the settings as set; the view's camera matches the canvas.
 - `GifLibraryTest`: the GIF list keeps the newest few, remembers the choice and refuses non-GIFs.

@@ -10,8 +10,7 @@ Why it is built this way: [DECISIONS.md](DECISIONS.md) S1–S13. The measurement
 behind it: [HISTORY.md](HISTORY.md) 6.21–6.32, cited below as "HISTORY 6.xx". The Kotlin
 implementation is `android/core/.../colorscan` (shared by the phone and the desktop replay
 CLI). `sim/colorscan` is the Python reference it was ported from. The other algorithms that use
-the map this scan produces: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
-[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
+the map this scan produces: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 ## Pipeline Overview
 

@@ -17,8 +17,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
-import com.x3dled.core.flashlight.SpotFinder
 import com.x3dled.core.phonetrack.ColorSpotFinder
+import com.x3dled.core.phonetrack.SpotFinder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer

@@ -6,7 +6,6 @@ measurements and the story behind each one are in [HISTORY.md](HISTORY.md), cite
 "HISTORY 6.xx".
 
 How the algorithms work in detail: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md),
-[ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md),
 [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 **Keeping this file current**
@@ -35,9 +34,8 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 
 ### G2. Tune on real data, replayed; judge with paired comparisons
 - **Decision**: Algorithm changes are made against recordings of the real tree (scan takes,
-  flashlight and tracking recordings) replayed through the desktop CLIs, checked against a
-  reference (the merged color-scan map; pseudo-truth from agreeing fixes; the scan's own
-  keyframes), plus simulators for what recordings cannot show. A change is judged by paired
+  phone-tracking recordings) replayed through the desktop CLIs, checked against a reference
+  (the merged color-scan map; the scan's own keyframes), plus simulators for what recordings cannot show. A change is judged by paired
   before/after runs over several takes or seeds, not a single run.
 - **Why**: Single runs are noisy (±1–2 LEDs per session in the old simulator, HISTORY 6.17), and
   simulator-only tuning chose gates that failed on real scans (HISTORY 6.20).
@@ -66,15 +64,14 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
   (`glClientWaitSync` with a zero timeout) or a few frames later, never with a blocking wait.
   Applies to the scan's blob pipeline, the phone tracker's spot pipeline and the GPU pose scorer.
 - **Why**: A thread blocked in the driver looks idle, and the phone then clocks the CPU down: on the
-  Pixel 8a, code that never touched the GPU ran 6–8 times slower. Polling cut flashlight searches
-  from 290 ms to about 80 ms. (HISTORY 6.42)
+  Pixel 8a, code that never touched the GPU ran 6–8 times slower. Polling cut searches from
+  290 ms to about 80 ms. (HISTORY 6.42)
 
 ### G7. Latency-bound worker threads ask for the fast cores
-- **Decision**: Threads whose per-frame time matters (the flashlight's localizer, the phone
-  tracker and its search, the phone tracker's GL thread) run at display priority and, on Android
-  12+, report
-  their work to a performance hint session.
-- **Why**: Bursty threads were scheduled on the small cores: the flashlight search took 650 ms in
+- **Decision**: Threads whose per-frame time matters (the phone tracker and its search, the phone
+  tracker's GL thread) run at display priority and, on Android 12+, report their work to a
+  performance hint session.
+- **Why**: Bursty threads were scheduled on the small cores: a search took 650 ms in
   the app against 136 ms for the same work in `app_process` (about 600 ms when pinned to the
   small cores). (HISTORY 6.41)
 
@@ -262,8 +259,7 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 
 ## P. Phone pose
 
-How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original Flashlight) and
-[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md) (everything else that follows the phone).
+How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 ### P1. Find the phone from whatever the tree shows
 - **Decision**: The phone's position comes from ordinary camera frames of the animation that is
@@ -285,31 +281,29 @@ How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original F
 ### P3. Never a confident wrong fix
 - **Decision**: A fix must match well over what a wrong pose matches by chance (from the projected
   LED density), explain a fair share of the spots inside the tree's outline, and fit the tree's
-  shape (eye outside the tree's cone). The Flashlight also needs a distinct runner-up to score
-  clearly worse, a second agreeing fix for a jump, and stricter shares for retries.
+  shape (eye outside the tree's cone). The search (when the tracker is lost) also needs a
+  distinct runner-up to score clearly worse, a second agreeing fix for a jump, and stricter
+  shares for retries; the tracker needs its fix close to its prediction.
 - **Why**: A missed frame costs a few tens of milliseconds; a wrong fix throws the beam across the
   room. In replays since HISTORY 6.38b no take has had a wrong accepted fix. (HISTORY 6.34, 6.35,
   6.38a, 6.38b)
 
 ### P4. Little smoothing
-- **Decision**: New fixes are taken in quickly (Flashlight: 0.7 of the position, 0.5 of the
-  heading, eased over 0.1 s; phone tracker: eased with a 0.06 s time constant, snapping beyond
-  0.6 m).
+- **Decision**: New fixes are taken in quickly: eased with a 0.06 s time constant, snapping
+  beyond 0.6 m.
 - **Why**: The state lagging real moves costs more than the fixes' noise: slow blending caused the
   beam to shift, then drift for 1–2 s. (HISTORY 6.38b)
 - **Rejected**: More smoothing, turn-rate-gated blending and down-weighting fixes while turning all
   made the beam worse. (HISTORY 6.38b, 6.42)
 
-### P5. Two trackers side by side until the new one is proven
-- **Decision**: The original Flashlight keeps its own search-every-frame tracker
-  (`FlashlightTracker`, `PassiveTracker`). Every other animation that follows the phone
-  (`LedAnimation.usesPhonePose`: Flashlight 2, Projected GIF, Depth Slice, Target Practice, Hide
-  and Seek) shares one `PhoneTracker`, which tracks LED identities every frame and falls back to
-  the Flashlight's search when lost. Once the phone tracker holds up on the phone, Flashlight 2
-  replaces Flashlight.
+### P5. One tracker that carries LED identities; search only when lost
+- **Decision**: Every animation that follows the phone (`LedAnimation.usesPhonePose`: Flashlight,
+  Projected GIF, Depth Slice, Target Practice, Hide and Seek) shares one `PhoneTracker`, which
+  tracks LED identities every frame and falls back to the search (`PassiveTracker`) when lost.
 - **Why**: Per-frame tracking gives about twice the fixes per second and a third of the eye error
-  in simulation and on a real scan take, but its phone side has not run yet. Keeping both allows
-  an A/B in the app. (HISTORY 6.43, 6.44)
+  of searching every frame, in simulation and on a real scan take, and worked well on the phone.
+  The search-every-frame Flashlight was kept beside it for an A/B in the app, then removed.
+  (HISTORY 6.43, 6.44, 6.58)
 
 ### P6. Spots are round, isolated dots
 - **Decision**: Spot detection uses the Hessian of a lightly blurred brightness image: both
@@ -322,16 +316,17 @@ How it works: [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) (the original F
 ### P7. Search on the GPU when available
 - **Decision**: The search's inner loops (Hough vote, pose scoring) have GPU compute versions
   (`GlPoseScorer`); `HybridPoseScorer` sends batches of 300+ poses to the GPU.
-  Both trackers' searches use it, falling back to one CPU thread (`CpuPoseScorer`) if the GPU
+  The search uses it, falling back to one CPU thread (`CpuPoseScorer`) if the GPU
   scorer cannot be made; with a GPU scorer the search also tries more tilts.
 - **Why**: With fence polling (G6) the GPU path made searches about twice as fast (78–84 ms against
   144–200 ms on the Pixel 8a). (HISTORY 6.41, 6.42, 6.54)
 - **Rejected**: A brute-force search over every pose (about 10^13 poses). (HISTORY 6.41)
 
 ### P8. Rotation timing per camera
-- **Decision**: The Flashlight reads the rotation 35 ms before mid-exposure (`ROT_DELAY_NS`); the
-  phone tracker, on the scan's camera, reads it at the first row's mid-exposure with no shift.
-- **Why**: These shifts made consecutive fixes most consistent in replays of each camera's takes.
+- **Decision**: The phone tracker, on the scan's camera, reads the rotation at the first row's
+  mid-exposure with no shift (`ROT_DELAY_NS` = 0).
+- **Why**: That made consecutive fixes most consistent in replays of the scan take. The rotation
+  timing depends on the camera: the first Flashlight's own camera fit best 35 ms earlier.
   (HISTORY 6.42, 6.43)
 
 ### P9. Each animation keeps the tree visible its own way

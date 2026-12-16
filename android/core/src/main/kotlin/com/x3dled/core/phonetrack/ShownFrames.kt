@@ -20,11 +20,11 @@ interface ShownFrames {
 
 /** [ShownFrames] over what the app sent lately ([SentFrames], recorded by the playback loop). */
 object SentShownFrames : ShownFrames {
-    override fun sentAt(timeNs: Long, out: ByteArray) = com.x3dled.core.flashlight.SentFrames.sentAt(timeNs, out)
+    override fun sentAt(timeNs: Long, out: ByteArray) = com.x3dled.core.phonetrack.SentFrames.sentAt(timeNs, out)
 
-    override fun maxOver(fromNs: Long, toNs: Long, out: ByteArray) = com.x3dled.core.flashlight.SentFrames.maxOver(fromNs, toNs, out)
+    override fun maxOver(fromNs: Long, toNs: Long, out: ByteArray) = com.x3dled.core.phonetrack.SentFrames.maxOver(fromNs, toNs, out)
 
-    override fun levelAt(timeNs: Long, led: Int) = com.x3dled.core.flashlight.SentFrames.levelAt(timeNs, led)
+    override fun levelAt(timeNs: Long, led: Int) = com.x3dled.core.phonetrack.SentFrames.levelAt(timeNs, led)
 }
 
 /** [ShownFrames] over recorded frames (sorted by time): replays, the simulator and tests. */

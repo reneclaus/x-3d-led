@@ -8,9 +8,9 @@ import com.x3dled.app.wled.connectFake
 import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.ProjectionAnimation
-import com.x3dled.core.flashlight.CamPose
-import com.x3dled.core.flashlight.LockResult
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.phonetrack.CamPose
+import com.x3dled.core.phonetrack.LockResult
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -79,7 +79,7 @@ class PlaybackLockTest {
             wledRepository = repo,
             startServiceHook = { _, _ -> },
             stopServiceHook = { _, _ -> },
-            aimSource = aim,
+            phoneTracker = aim,
             lockSource = lock
         )
     }
@@ -120,7 +120,7 @@ class PlaybackLockTest {
     }
 
     @Test
-    fun calibratingTheFlashlightHandsPositionAndHeadingToTheTracker() {
+    fun lockingTheFlashlightHandsPositionAndHeadingToThePhoneTracker() {
         val c = controller()
         c.selectAnimation(FlashlightAnimation.id)
         c.play()
@@ -141,7 +141,7 @@ class PlaybackLockTest {
         c.selectAnimation(FlashlightAnimation.id)
         assertFalse(aim.running)
         c.play()
-        // No lock needed: playing the flashlight starts the camera tracker.
+        // No lock needed: playing the flashlight starts the phone tracker.
         assertTrue(aim.running)
         aim.listener!!(AimStatus(cameraOn = true, located = true, message = "Found you", distanceM = 2.4))
         assertEquals("Found you", c.state.value.aimStatus!!.message)

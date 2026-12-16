@@ -11,13 +11,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.x3dled.core.flashlight.CameraGeometry
-import com.x3dled.core.flashlight.CameraModel
-import com.x3dled.core.flashlight.LockDecoder
-import com.x3dled.core.flashlight.LockResult
-import com.x3dled.core.flashlight.LockState
-import com.x3dled.core.flashlight.LockSweep
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.phonetrack.CameraGeometry
+import com.x3dled.core.phonetrack.CameraModel
+import com.x3dled.core.phonetrack.LockDecoder
+import com.x3dled.core.phonetrack.LockResult
+import com.x3dled.core.phonetrack.LockState
+import com.x3dled.core.phonetrack.LockSweep
 import kotlin.math.hypot
 
 /** How a lock ended: [message] is for the user. */
@@ -39,8 +39,8 @@ interface LockSource {
 /**
  * Plays the [LockSweep] on the tree and watches it with the back camera: the camera looks at the
  * tree, the sweep tells which LED is which (see [LockDecoder]), and PnP gives the phone's position,
- * which the projection uses as the viewer's eye and the flashlight as its origin. The rotation sensor stabilizes the
- * image against hand shake.
+ * which the projection uses as the viewer's eye and the phone tracker starts from. The rotation
+ * sensor stabilizes the image against hand shake.
  */
 class LockTracker(private val context: Context) : LockSource {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager

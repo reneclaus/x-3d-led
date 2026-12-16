@@ -7,8 +7,7 @@ in older entries may no longer exist.
 
 - The decisions that apply now are in [DECISIONS.md](DECISIONS.md), which links back here for the
   measurements behind them.
-- How the current algorithms work: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md),
-  [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md) and
+- How the current algorithms work: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md) and
   [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 This file was `DECISIONS.md` until 2026-12-14. Entry numbers are unchanged, so "DECISIONS 6.xx" in
@@ -1074,3 +1073,11 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Descriptions**: each now starts with a sentence on the idea, then, only where needed, how to play (Depth Slice, Target Practice, Hide and Seek). "Flashlight" replaces "torch"; nothing says to press Play or point the phone.
 - **Removed**: the Record chip (recording is the long press on the tree locator light, 6.55); the pre-play "Press play…" line (the tracker status line now shows only while playing); `TouchAnimation.touchHint` and its caption line, now folded into the descriptions. The trackers' searching status reads "Looking for the tree..." instead of "Point the phone at the tree to find where you are."
 - **Docs**: ANIMATIONS.md's "Adding an animation" says how to write a description.
+
+### 6.58 Original Flashlight Removed; Flashlight 2 Is the Flashlight (2026-12-16)
+
+- **Why**: on the phone, Flashlight 2 (the shared phone tracker, 6.43–6.45) works well, so the search-every-frame Flashlight it was built to replace (6.34–6.42) is no longer needed (DECISIONS.md P5).
+- **Animation**: `FlashlightAnimation` is now the phone-tracker flashlight (what `Flashlight2Animation` was): id `flashlight`, name "Flashlight", `usesPhonePose`, its own `TrackingVisibility` glow; the beam drawing is unchanged. The "Flashlight 2" entry is gone (14 animations). Settings saved under the old `flashlight2` id are not carried over; the Flashlight starts from whatever was saved for the old Flashlight (the same three settings).
+- **Removed**: the app's `FlashlightTracker` (its own camera, sensor and localizer threads); `FlashlightPose` (the beam's pose filter) and `TreeBlobDetector`; `FlashlightRecording` (the `rec_*` luma-frame recordings) and `runFlashlightReplay`; the debug `HoughBench` (it replayed `rec_*` recordings) with `HoughCheck`, and the localizer's replay-only `debugTruth`/`debugRanks`; `--old`/`--both` in `runTrackSim` and `--old` in `runTrackScan`; `PassiveTracker.process` (its own spot finding from a luma image), `csv` and the unused fields. `PlaybackController` has one tracker (`phoneTracker`); `AimSource`/`AimStatus` moved to their own file. `docs/ALGORITHM_FLASHLIGHT.md` is deleted.
+- **Kept**: the search (`PassiveTracker`, `PassiveLocalizer`, Hough, pose scorers, `TreeCone`, `Pnp`), which the phone tracker runs when lost, and the lock sweep. The package `com.x3dled.core.flashlight` was merged into `com.x3dled.core.phonetrack` (with its tests and the `tree-dec10.json` test resource). ALGORITHM_PHONE_TRACKER.md section 7 now describes the search in full (seeds, polish, scoring, refine, acceptance, session), and section 2 the spot test and exposure, which it used to cite from the Flashlight document.
+- **Checked**: unit and app tests pass; `runTrackSim` (mixed, 20 s, `tree-dec10.json`) gives the same result before and after (1088 fixes, eye error 0.5 cm, none wrong, 5 searches).

@@ -1,14 +1,14 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 /**
- * Raises the flashlight's glow while the camera cannot find the tree (a dim glow in a bright room,
+ * Raises an animation's glow while the camera cannot find the tree (a dim glow in a bright room,
  * or close up, is too faint for it), and takes it away soon after a fix: a bright glow drowns the
- * beam. Before the first fix it rises after [firstDelaySec] up to 1; once the tree has been found
+ * picture. Before the first fix it rises after [firstDelaySec] up to 1; once the tree has been found
  * it waits [lostDelaySec] and rises, more slowly, only to [lostMax].
  *
- * [update] is fed once per processed camera frame, which comes as seldom as once a second while
- * the tracker searches; [levelAt] carries the ramp on between frames, so the glow (read every LED
- * frame, see FlashlightAnimation.findBoost) changes smoothly instead of in steps. Thread-safe.
+ * [levelAt] carries the ramp on between updates, so the glow (read every LED frame, see
+ * [com.x3dled.core.phonetrack.TrackingVisibility]) changes smoothly instead of in steps.
+ * Thread-safe.
  */
 class GlowBoost(
     private val firstDelaySec: Double = 1.0,

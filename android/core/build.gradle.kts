@@ -40,13 +40,6 @@ tasks.register<JavaExec>("runAnimSmoke") {
     mainClass.set("com.x3dled.core.cli.AnimSmokeMain")
 }
 
-tasks.register<JavaExec>("runFlashlightReplay") {
-    group = "application"
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.FlashlightReplayMain")
-    maxHeapSize = "2g"
-}
-
 tasks.register<JavaExec>("runTrackSim") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath

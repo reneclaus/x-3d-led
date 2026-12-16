@@ -61,24 +61,20 @@ class NewAnimationsTest {
         val buf = RgbBuffer(500)
         val params = AnimationParams(flashlightConeDeg = 10f, flashlightAmbient = 0f)
         // From 2 m in front, aimed at the top of the tree.
-        FlashlightAnimation.aim = FlashlightAim(0.0, -2.0, 1.8, 0.0, 1.0, 0.0)
-        try {
-            FlashlightAnimation.render(c, 0.0, params, buf)
-            val top = lit(buf, 400, 500)
-            val bottom = lit(buf, 0, 100)
-            assertTrue("top should be lit ($top)", top > 5)
-            assertEquals(0, bottom)
-            // Wider cone lights more.
-            val wide = RgbBuffer(500)
-            FlashlightAnimation.render(c, 0.0, params.copy(flashlightConeDeg = 40f), wide)
-            assertTrue(lit(wide) > lit(buf))
-            // Ambient lights everything dimly.
-            val amb = RgbBuffer(500)
-            FlashlightAnimation.render(c, 0.0, params.copy(flashlightAmbient = 0.2f), amb)
-            assertEquals(500, lit(amb))
-        } finally {
-            FlashlightAnimation.aim = null
-        }
+        val aim = FlashlightAim(0.0, -2.0, 1.8, 0.0, 1.0, 0.0)
+        FlashlightAnimation.renderBeam(c, params, aim, 0.0, buf)
+        val top = lit(buf, 400, 500)
+        val bottom = lit(buf, 0, 100)
+        assertTrue("top should be lit ($top)", top > 5)
+        assertEquals(0, bottom)
+        // Wider cone lights more.
+        val wide = RgbBuffer(500)
+        FlashlightAnimation.renderBeam(c, params.copy(flashlightConeDeg = 40f), aim, 0.0, wide)
+        assertTrue(lit(wide) > lit(buf))
+        // Ambient lights everything dimly.
+        val amb = RgbBuffer(500)
+        FlashlightAnimation.renderBeam(c, params.copy(flashlightAmbient = 0.2f), aim, 0.0, amb)
+        assertEquals(500, lit(amb))
     }
 
     @Test

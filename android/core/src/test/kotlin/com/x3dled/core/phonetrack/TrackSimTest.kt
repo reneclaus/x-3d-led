@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** Closed-loop checks of the phone tracker in the simulator (see `runTrackSim` for the full runs). */
 class TrackSimTest {
-    private val cloud = LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), javaClass.getResource("/flashlight/tree-dec10.json")!!.readText())
+    private val cloud = LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), javaClass.getResource("/phonetrack/tree-dec10.json")!!.readText())
 
     private fun run(scenario: String, latencyMs: Double = 35.0) =
         FlashSim(cloud, FlashSim.Config(seconds = 8.0, scenario = scenario, latencyMs = latencyMs)).run()

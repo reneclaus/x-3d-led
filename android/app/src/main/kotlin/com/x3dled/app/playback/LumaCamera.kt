@@ -14,7 +14,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
-import com.x3dled.core.flashlight.CameraModel
+import com.x3dled.core.phonetrack.CameraModel
 
 /** One camera frame's brightness plane, valid only inside the callback (the buffer is reused). */
 class LumaFrame(

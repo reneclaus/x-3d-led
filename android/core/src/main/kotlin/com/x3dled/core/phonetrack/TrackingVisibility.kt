@@ -1,6 +1,5 @@
 package com.x3dled.core.phonetrack
 
-import com.x3dled.core.flashlight.GlowBoost
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer

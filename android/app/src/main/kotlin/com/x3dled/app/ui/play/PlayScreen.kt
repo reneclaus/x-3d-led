@@ -95,7 +95,6 @@ import com.x3dled.app.BuildConfig
 import com.x3dled.app.ui.components.Tree3DPreviewCanvas
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.core.anim.AnimationParams
-import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.ParamKind
 import com.x3dled.core.anim.ParamSpec
@@ -319,9 +318,8 @@ private fun AnimationPanel(
     }
 }
 
-/** The original Flashlight and every animation that uses the phone tracker: they need the camera. */
-private fun followsPhone(animation: LedAnimation): Boolean =
-    animation.id == FlashlightAnimation.id || animation.usesPhonePose
+/** Every animation that uses the phone tracker: they need the camera. */
+private fun followsPhone(animation: LedAnimation): Boolean = animation.usesPhonePose
 
 /**
  * Reports a finger going down on this element (true) and lifting (false), and a tap ([onTap],
@@ -576,7 +574,7 @@ private fun ProjectionControls(viewModel: PlayViewModel) {
 }
 
 /**
- * The phone tracker (the flashlight's, or the shared one) finds the phone by itself while the
+ * The phone tracker finds the phone by itself while the
  * animation plays: the camera watches the lit tree. This shows what the tracker is doing; debug
  * builds also show its time per frame and scorer (recording is a long press on the tree locator
  * light).
@@ -605,7 +603,7 @@ private fun TrackerControls(viewModel: PlayViewModel) {
     }
 }
 
-/** The flashlight finds the tree with the camera; offer the permission if it is missing. */
+/** The phone tracker finds the tree with the camera; offer the permission if it is missing. */
 @Composable
 private fun CameraAccessNote() {
     val context = LocalContext.current

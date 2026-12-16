@@ -2,8 +2,7 @@
 
 What the built-in animations do, how they are rendered and sent to the tree, and how to add one.
 Why things are this way: [DECISIONS.md](DECISIONS.md) A1–A5, W4, W5, P9. The phone pose that the
-interactive animations use comes from [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md)
-(or, for the original Flashlight, [ALGORITHM_FLASHLIGHT.md](ALGORITHM_FLASHLIGHT.md)).
+interactive animations use comes from [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 Code: `android/core/.../anim` (the animations, `AnimationParams`, `ParamSpec`, `ColorPalette`,
 `PreviewBoost`), `android/core/.../gif`, and in the app `playback/PlaybackController.kt`,
@@ -26,7 +25,6 @@ Brightness; the other parameters are listed.
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
 | Flashlight | A flashlight beam from wherever the phone points, over a dim glow | cone width, background glow, warmth |
-| Flashlight 2 | The same beam, from the shared phone tracker | as Flashlight |
 | Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, scale |
 | Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, background glow |
 | Target Practice | Hold the beam on a glowing ball until it bursts | beam width, target size, aim time, palette |
@@ -36,13 +34,12 @@ Palettes (`ColorPalette`): Classic Holiday, Rainbow, Aurora, Fire, Ice, Candy Ca
 
 ### Animations that follow the phone
 
-These have `usesPhonePose = true` (the original Flashlight uses its own tracker instead). While
-one plays on the tree, `PlaybackController` runs the phone tracker, and the animation reads
+These have `usesPhonePose = true`. While one plays on the tree, `PlaybackController` runs the phone tracker, and the animation reads
 `PhoneTracking.pose` (eye, view/up/right directions, velocity) as it renders. With no tracker
 running (the 3D view, stills, unit tests) each one previews by itself: a wandering beam, a slice
 that sweeps, the GIF seen from in front.
 
-- **Flashlight / Flashlight 2**: a cone (half-angle = Cone Width, soft edge over 35% of it) of
+- **Flashlight**: a cone (half-angle = Cone Width, soft edge over 35% of it) of
   warm-to-cool white added to a cool blue glow. No beam until the phone is found; the glow rises
   while it is being looked for (DECISIONS.md P9).
 - **Projected GIF**: every LED shows the pixel on the line from the eye through it. The picture
@@ -109,7 +106,7 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   notification (DECISIONS.md W5).
 - **Touch** (`TouchAnimation`): the tree view reports press and release (a swipe counts as
   release) and taps (a touch that lifts within the long-press time without moving).
-- **Tracker controls**: for the Flashlight and the animations that follow the phone, a status
+- **Tracker controls**: for the animations that follow the phone, a status
   line under the description shows what the tracker is doing while it plays; debug builds add its
   time per frame. Recording (debug builds) is a long press on the tree locator light.
 - **Demo tree**: until a tree is scanned, Play uses a built-in 600-LED demo tree (a trunk and 9 tiers of branches, `assets/demo_tree.csv`); the Trees icon in the top right glows red and pulses to say so.

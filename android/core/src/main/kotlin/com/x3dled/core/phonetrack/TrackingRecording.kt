@@ -20,9 +20,8 @@ import java.util.zip.GZIPOutputStream
 /**
  * A phone-tracking session on disk, for replays (`runTrackReplay`): each camera frame's spots
  * as the GPU found them (buffer pixels, before undistortion) with the frame's timing, rotation and
- * intrinsics (`spots.bin.gz`), every frame sent to the tree (`sent.bin.gz`, as
- * [com.x3dled.core.flashlight.FlashlightRecording]), the tree (`tree.json`) and what the phone made
- * of each frame (`outcomes.csv`). Spots are small, so every frame is kept.
+ * intrinsics (`spots.bin.gz`), every frame sent to the tree (`sent.bin.gz`: time, byte count,
+ * RGB bytes), the tree (`tree.json`) and what the phone made of each frame (`outcomes.csv`). Spots are small, so every frame is kept.
  */
 object TrackingRecording {
     class Frame(
@@ -161,14 +160,24 @@ object TrackingRecording {
         }
     }
 
-    /** The recorded sent frames as [ShownFrames]. */
+    /** The recorded sent frames as [ShownFrames] (none if the file is missing). */
     fun readShown(dir: File): ListShownFrames {
         val shown = ListShownFrames()
-        for (s in com.x3dled.core.flashlight.FlashlightRecording.readSent(dir)) shown.add(s.timeNs, s.rgb)
+        val f = File(dir, "sent.bin.gz")
+        if (!f.exists()) return shown
+        DataInputStream(BufferedInputStream(GZIPInputStream(FileInputStream(f)), 1 shl 16)).use { s ->
+            while (true) {
+                val t = try { s.readLong() } catch (_: EOFException) { break }
+                val b = ByteArray(s.readInt())
+                s.readFully(b)
+                shown.add(t, b)
+            }
+        }
         return shown
     }
 
-    fun readTree(dir: File): LedCloud = com.x3dled.core.flashlight.FlashlightRecording.readTree(dir)
+    fun readTree(dir: File): LedCloud =
+        LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), File(dir, "tree.json").readText())
 
     private const val MAX_PENDING = 240
 

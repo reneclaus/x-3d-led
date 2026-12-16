@@ -23,15 +23,15 @@ import com.x3dled.app.scan.ScanCamera
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.CsMath
-import com.x3dled.core.flashlight.CpuPoseScorer
-import com.x3dled.core.flashlight.HybridPoseScorer
-import com.x3dled.core.flashlight.PoseScorer
-import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.model.LedCloud
+import com.x3dled.core.phonetrack.CpuPoseScorer
+import com.x3dled.core.phonetrack.HybridPoseScorer
 import com.x3dled.core.phonetrack.LocalSearch
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.PoseFilter
+import com.x3dled.core.phonetrack.PoseScorer
 import com.x3dled.core.phonetrack.RawSpots
+import com.x3dled.core.phonetrack.SentFrames
 import com.x3dled.core.phonetrack.SentShownFrames
 import com.x3dled.core.phonetrack.SpotFrame
 import com.x3dled.core.phonetrack.ThreadSearchRunner
@@ -46,10 +46,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Follows the phone for any animation that uses its pose (Flashlight 2, Depth Slice, the projected
- * GIF; see `LedAnimation.usesPhonePose`): tracks the phone every camera frame from the LEDs it
- * already knows (see [TrackingEngine]) instead of searching every frame as [FlashlightTracker]
- * does, and publishes the pose in [PhoneTracking] for the animation to read as it renders.
+ * Follows the phone for any animation that uses its pose (Flashlight, Depth Slice, the projected
+ * GIF, the beam games; see `LedAnimation.usesPhonePose`): tracks the phone every camera frame
+ * from the LEDs it already knows (see [TrackingEngine]) instead of searching every frame, and
+ * publishes the pose in [PhoneTracking] for the animation to read as it renders.
  *
  * - The camera streams at 60 fps (a 4:3 size near 1440x1080 when the phone offers one at that
  *   rate) with manual exposure into [SpotGlPipeline], which finds the spots on the GPU.
@@ -57,7 +57,7 @@ import kotlin.math.hypot
  *   (the focal length breathes with focus) and paired with the rotation sensor's reading at
  *   mid-exposure.
  * - The tracking thread runs the engine: carried identities, color and rolling-shutter aware
- *   pairing, a full-pose refinement per frame. When it is lost, the original's search runs on its
+ *   pairing, a full-pose refinement per frame. When it is lost, a search runs on its
  *   own thread ([ThreadSearchRunner]; GPU scorer) and tracking resumes from
  *   its result. Whatever the animation shows works, as long as enough LEDs are lit: each
  *   animation keeps them lit its own way (`TrackingVisibility`).
@@ -334,9 +334,8 @@ class PhoneTracker(private val context: Context) : AimSource {
         // exposed half the readout and half the exposure later.
         val startNs = if (realtimeClock) c.timestampNs - (SystemClock.elapsedRealtimeNanos() - System.nanoTime()) else c.timestampNs
         val midNs = startNs + expNs / 2 + skewNs / 2
-        // The rotation at the first row's mid-exposure, shifted by ROT_DELAY_NS. Flashlight reads
-        // it 35 ms earlier (HISTORY.md 6.42, its own camera); with this camera (the scan's) the scan
-        // take replayed best unshifted (DECISIONS.md P8, HISTORY.md 6.43).
+        // The rotation at the first row's mid-exposure, shifted by ROT_DELAY_NS. With this camera
+        // (the scan's) the scan take replayed best unshifted (DECISIONS.md P8, HISTORY.md 6.43).
         val rot = rotationAt(startNs + expNs / 2 + ROT_DELAY_NS)
         val raw = SpotGlPipeline.toSpots(c)
         val f = SpotFrame.of(midNs, expNs, skewNs, rot, raw, k, streamW, streamH)
@@ -425,7 +424,7 @@ class PhoneTracker(private val context: Context) : AimSource {
     }
 
     /**
-     * Keeps the typical spot between [LOW] and [HIGH] (as [FlashlightTracker]): the median peak of
+     * Keeps the typical spot between [LOW] and [HIGH]: the median peak of
      * the strongest spots, which is the glow when the beam is on. Exposure stops at
      * [BLUR_EXPOSURE_US]; past that the gain goes up. While lost it aims brighter and adjusts faster.
      */

@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
@@ -29,7 +29,7 @@ import kotlin.math.sqrt
  * With a [Prior] (the last fix) it first tries tracking: the sensor's new orientation with the
  * old position and heading, refined; the search only runs when that fails.
  *
- * The whole algorithm, with its parameters: docs/ALGORITHM_FLASHLIGHT.md.
+ * The whole algorithm, with its parameters: docs/ALGORITHM_PHONE_TRACKER.md, section 7.
  */
 class PassiveLocalizer(
     cloud: LedCloud,
@@ -508,10 +508,6 @@ class PassiveLocalizer(
         }
         val tP = System.nanoTime()
         val polished = polish(seeds).sortedByDescending { it.second }
-        debugTruth?.let { tr ->
-            fun near(h: Hyp) = dist(h.eye(), tr) < 0.35 && kotlin.math.abs(wrap(h.yaw - tr[3])) < 6 * PI / 180
-            debugRanks = intArrayOf(seeds.indexOfFirst { near(it) }, polished.indexOfFirst { near(it.first) })
-        }
         if (DEBUG) println("  coarse+polish so far: ${ms(tH)} ms, polish ${ms(tP)}")
         val tF = System.nanoTime()
         // Refine the best few; the polished score (spots within a tight gate) stands in for the rest.
@@ -865,24 +861,9 @@ class PassiveLocalizer(
         )
         val res = houghResult.also { it.ensure(job.cells) }
         val gpu = scorer.hough
-        HoughCheck.lastJob = job
         val tv = System.nanoTime()
         (gpu ?: cpuVoter).vote(job, res)
         if (DEBUG) println("    vote ${job.cells} cells x ${job.len} bins, ${job.nSpots} spots x ${job.nLeds} leds: ${ms(tv)} ms (setup ${(tv - tSetup) / 1e6})")
-        if (gpu != null && HoughCheck.enabled) {
-            // Debug: the GPU's cells against the CPU's.
-            val ref = HoughResult(job.cells)
-            cpuVoter.vote(job, ref)
-            var diff = 0
-            var cellDiff = 0
-            for (k in 0 until job.cells) {
-                if (kotlin.math.abs(ref.best[k] - res.best[k]) > 1) diff++
-                if (ref.cell[k] != res.cell[k]) cellDiff++
-            }
-            HoughCheck.stats[0] += job.cells
-            HoughCheck.stats[1] += diff
-            HoughCheck.stats[2] += cellDiff
-        }
         val peaks = ArrayList<Peak>(job.cells)
         for (a in 0 until job.nAz) for (di in 0 until job.nDist) {
             val k = a * job.nDist + di
@@ -1105,11 +1086,6 @@ class PassiveLocalizer(
         val DEBUG = System.getenv("PL_DEBUG") != null
         val TILT = System.getenv("PL_TILT") != null
 
-        /** Debug (replays): the true eye and heading [x, y, z, yawRad] of the next frame, or null. */
-        @JvmStatic var debugTruth: DoubleArray? = null
-
-        /** Debug: where the truth ranked among the last search's seeds and polished candidates (-1: absent). */
-        @JvmStatic var debugRanks: IntArray? = null
         /** Debug: "az,d,h,yawDeg" of the true pose, to see what the Hough search makes of it. */
         val truth = System.getenv("PL_TRUTH")?.split(",")?.map { it.toDouble() }
         const val MAX_SAMPLE = 160

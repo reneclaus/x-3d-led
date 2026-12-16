@@ -1,11 +1,18 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import kotlin.math.sqrt
 
 /**
+ * How the camera sees: [tanHalfX] / [tanHalfY] are tan(half the field of view) along the image
+ * buffer's x / y axes, and [sensorOrientation] is the clockwise rotation (0/90/180/270) that turns
+ * the buffer upright on a phone held in its natural orientation.
+ */
+data class CameraModel(val tanHalfX: Double, val tanHalfY: Double, val sensorOrientation: Int)
+
+/**
  * Converts between the image buffer's normalized coordinates (x/z, y/z with x right and y down in
  * the buffer) and world directions, given the phone's rotation sensor reading. Shared by the
- * flashlight tracker and the lock: both turn camera pixels into directions in the gyro's frame.
+ * phone tracker's search and the lock: both turn camera pixels into directions in the gyro's frame.
  */
 class CameraGeometry(val camera: CameraModel) {
     /** Unit world direction through buffer point ([ax], [ay]) (tangent-plane units). */

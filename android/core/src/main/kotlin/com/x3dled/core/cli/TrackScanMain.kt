@@ -3,17 +3,14 @@ package com.x3dled.core.cli
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.CsMath
 import com.x3dled.core.colorscan.TakeIo
-import com.x3dled.core.flashlight.CamPose
-import com.x3dled.core.flashlight.CameraModel
-import com.x3dled.core.flashlight.CpuPoseScorer
-import com.x3dled.core.flashlight.PassiveTracker
-import com.x3dled.core.flashlight.Pnp
-import com.x3dled.core.flashlight.Spots
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
+import com.x3dled.core.phonetrack.CamPose
+import com.x3dled.core.phonetrack.CpuPoseScorer
 import com.x3dled.core.phonetrack.InlineSearchRunner
 import com.x3dled.core.phonetrack.ListShownFrames
 import com.x3dled.core.phonetrack.LocalSearch
+import com.x3dled.core.phonetrack.Pnp
 import com.x3dled.core.phonetrack.RawSpots
 import com.x3dled.core.phonetrack.SpotFrame
 import com.x3dled.core.phonetrack.TrackingEngine
@@ -33,8 +30,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
 /**
- * Replays a recorded color-scan take through Flashlight2 (and, with `--old`, through the original
- * Flashlight): real camera spots (the scan's GPU detector), the real rotation sensor, lens and
+ * Replays a recorded color-scan take through the phone tracker: real camera spots (the scan's GPU detector), the real rotation sensor, lens and
  * per-frame focal length, and what was sent to the tree. The LEDs blink the scan's color code
  * rather than show a glow and beam, which is a harder test of the lit-LED bookkeeping and gives
  * the latency estimator plenty to learn from.
@@ -46,7 +42,7 @@ import kotlinx.serialization.json.long
  * sensor tilt error.
  *
  * Usage: `<takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k]
- * [--tilt deg] [--rot-delay ms] [--old] [--seed n] [--verbose]`
+ * [--tilt deg] [--rot-delay ms] [--seed n] [--verbose]`
  */
 object TrackScanMain {
     private class Capture(val exposureNs: Long, val skewNs: Long, val fx: Double, val fy: Double, val cx: Double, val cy: Double)
@@ -54,7 +50,7 @@ object TrackScanMain {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.isEmpty()) {
-            System.err.println("usage: TrackScanMain <takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k] [--tilt deg] [--rot-delay ms] [--old] [--seed n]")
+            System.err.println("usage: TrackScanMain <takeDir> [dump.json] [--seconds s] [--drop p] [--clutter n] [--map-err m] [--every k] [--tilt deg] [--rot-delay ms] [--seed n]")
             return
         }
         val dir = File(args[0])
@@ -66,7 +62,6 @@ object TrackScanMain {
         var every = 1
         var tiltDeg = 0.0
         var rotDelayMs = 0.0
-        var old = false
         var seed = 1
         var verbose = false
         var trackerConfig = com.x3dled.core.phonetrack.IdentityTracker.Config()
@@ -80,7 +75,6 @@ object TrackScanMain {
                 "--every" -> every = args[++i].toInt()
                 "--tilt" -> tiltDeg = args[++i].toDouble()
                 "--rot-delay" -> rotDelayMs = args[++i].toDouble()
-                "--old" -> old = true
                 "--seed" -> seed = args[++i].toInt()
                 "--verbose" -> verbose = true
                 "--min-share" -> trackerConfig = trackerConfig.copy(minShare = args[++i].toDouble())
@@ -120,7 +114,7 @@ object TrackScanMain {
         System.err.println("take ${dir.name}: ${blobFrames.size} frames ${w}x$h, ${shown.size} sent frames, ${truth.size} truth keyframes")
 
         val inline = InlineSearchRunner(LocalSearch(cloud, orientation) { CpuPoseScorer(1) }, 100_000_000L)
-        val engine = if (!old) TrackingEngine(cloud, orientation, inline, trackerConfig) else null
+        val engine = TrackingEngine(cloud, orientation, inline, trackerConfig)
         val t0 = blobFrames.first().timestampNs
         var frames = 0
         var fixes = 0
@@ -133,12 +127,6 @@ object TrackScanMain {
         val reasons = HashMap<String, Int>()
         var inlierSum = 0L
 
-        // The original: its own camera model (no undistortion), 30 fps, lit levels over a window.
-        var oldTracker: PassiveTracker? = null
-        var oldNext = 0L
-        var oldBusyUntil = 0L
-        var oldSearches = 0
-
         for ((fi, bf) in blobFrames.withIndex()) {
             if (fi % every != 0) continue
             val ts = bf.timestampNs
@@ -150,58 +138,29 @@ object TrackScanMain {
             frames++
             val tr = truth[ts]
             if (tr != null) truthSeen++
-            if (!old) {
-                val f = SpotFrame.of(ts + cap.exposureNs / 2 + cap.skewNs / 2, cap.exposureNs, cap.skewNs, rot, raw, k, w, h)
-                val out = engine!!.onFrame(f, shown)
-                trackMs += out.ms
-                out.track?.let { if (!it.accepted) reasons[it.reason] = (reasons[it.reason] ?: 0) + 1 }
-                val acc = out.track?.accepted == true
-                if (out.fixed) fixes++
-                if (acc) inlierSum += out.track!!.inliers
-                if (tr != null && acc) {
-                    truthFixed++
-                    val pose = out.track!!.pose!!
-                    val e = pose.center()
-                    val d = sqrt((0 until 3).sumOf { (e[it] - tr[it]) * (e[it] - tr[it]) })
-                    errs.add(d * 100)
-                    if (d > 0.25) wrong++
-                    angErrs.add(Math.toDegrees(angle(pose.r, tr.copyOfRange(3, 12))))
-                }
-                if (verbose && fi % 30 == 0) {
-                    println(
-                        "t=%.2f n=%d mode=%s inl=%d carried=%d rms=%.2f latency=%.0f gate=%s %s".format(
-                            (ts - t0) / 1e9, f.n, out.mode, out.track?.inliers ?: 0, out.track?.carried ?: 0, out.track?.rmsPx ?: 0.0,
-                            engine.latency.latencyNs / 1e6, engine.gate.active, out.track?.reason ?: ""
-                        )
+            val f = SpotFrame.of(ts + cap.exposureNs / 2 + cap.skewNs / 2, cap.exposureNs, cap.skewNs, rot, raw, k, w, h)
+            val out = engine.onFrame(f, shown)
+            trackMs += out.ms
+            out.track?.let { if (!it.accepted) reasons[it.reason] = (reasons[it.reason] ?: 0) + 1 }
+            val acc = out.track?.accepted == true
+            if (out.fixed) fixes++
+            if (acc) inlierSum += out.track!!.inliers
+            if (tr != null && acc) {
+                truthFixed++
+                val pose = out.track!!.pose!!
+                val e = pose.center()
+                val d = sqrt((0 until 3).sumOf { (e[it] - tr[it]) * (e[it] - tr[it]) })
+                errs.add(d * 100)
+                if (d > 0.25) wrong++
+                angErrs.add(Math.toDegrees(angle(pose.r, tr.copyOfRange(3, 12))))
+            }
+            if (verbose && fi % 30 == 0) {
+                println(
+                    "t=%.2f n=%d mode=%s inl=%d carried=%d rms=%.2f latency=%.0f gate=%s %s".format(
+                        (ts - t0) / 1e9, f.n, out.mode, out.track?.inliers ?: 0, out.track?.carried ?: 0, out.track?.rmsPx ?: 0.0,
+                        engine.latency.latencyNs / 1e6, engine.gate.active, out.track?.reason ?: ""
                     )
-                }
-            } else {
-                if (ts < oldNext || ts < oldBusyUntil) continue
-                oldNext = ts + 33_333_333L
-                val ot = oldTracker ?: PassiveTracker(cloud, CameraModel(w / 2.0 / k.fx, h / 2.0 / k.fy, orientation), w, h, 1, CpuPoseScorer(1)).also { oldTracker = it }
-                val lv = IntArray(cloud.ledCount)
-                val buf = ByteArray(cloud.ledCount * 3)
-                if (shown.maxOver(ts - 500_000_000L, ts - 30_000_000L, buf)) {
-                    for (j in lv.indices) lv[j] = maxOf(buf[3 * j].toInt() and 0xFF, buf[3 * j + 1].toInt() and 0xFF, buf[3 * j + 2].toInt() and 0xFF)
-                }
-                val c0 = System.nanoTime()
-                val step = ot.processSpots(Spots(raw.n, raw.px, raw.py, raw.peak), ts, rot, lv)
-                val ms = (System.nanoTime() - c0) / 1e6
-                trackMs += ms
-                if (step.outcome.searched) {
-                    oldSearches++
-                    oldBusyUntil = ts + 80_000_000L
-                } else {
-                    oldBusyUntil = ts + 8_000_000L
-                }
-                if (step.accepted) fixes++
-                val e = ot.eye
-                if (tr != null && step.accepted && e != null) {
-                    truthFixed++
-                    val d = sqrt((0 until 3).sumOf { (e[it] - tr[it]) * (e[it] - tr[it]) })
-                    errs.add(d * 100)
-                    if (d > 0.25) wrong++
-                }
+                )
             }
         }
         errs.sort()
@@ -211,17 +170,16 @@ object TrackScanMain {
         println(
             "%s %s: frames %d, fixes %d (%.0f%%), keyframes fixed %d/%d, eye err median %.1f cm p90 %.1f cm, rot err median %.2f° p90 %.2f°, wrong %d, mean inliers %.0f, latency %s, gate %s, track %.2f ms/frame, searches %d"
                 .format(
-                    if (old) "Flashlight" else "Tracker", dir.name, frames, fixes, 100.0 * fixes / frames.coerceAtLeast(1),
+                    "Tracker", dir.name, frames, fixes, 100.0 * fixes / frames.coerceAtLeast(1),
                     truthFixed, truthSeen, pct(errs, 0.5), pct(errs, 0.9), pct(angErrs, 0.5), pct(angErrs, 0.9), wrong,
                     inlierSum.toDouble() / fixes.coerceAtLeast(1),
-                    engine?.let { "%.0f ms".format(it.latency.latencyNs / 1e6) } ?: "-",
-                    engine?.gate?.active ?: "-", trackMs / frames.coerceAtLeast(1),
-                    if (old) oldSearches else inline.searches
+                    "%.0f ms".format(engine.latency.latencyNs / 1e6),
+                    engine.gate.active, trackMs / frames.coerceAtLeast(1),
+                    inline.searches
                 )
         )
-        if (!old) println("rejected: $reasons")
-        engine?.close()
-        oldTracker?.close()
+        println("rejected: $reasons")
+        engine.close()
         System.err.println("take length %.1f s".format(secs))
     }
 

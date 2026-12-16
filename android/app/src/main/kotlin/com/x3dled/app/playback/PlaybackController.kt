@@ -11,14 +11,13 @@ import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.anim.AnimationParams
 import com.x3dled.core.anim.AnimationRegistry
-import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.LedAnimation
 import com.x3dled.core.anim.PreviewBoost
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TouchAnimation
-import com.x3dled.core.flashlight.SentFrames
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.SentFrames
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +46,9 @@ data class PlaybackState(
     val isLocking: Boolean = false,
     /** What the last lock attempt said, for the user; null before any. */
     val lockMessage: String? = null,
-    /** The flashlight's phone tracker, while it runs. */
+    /** The phone tracker, while it runs. */
     val aimStatus: AimStatus? = null,
-    /** Record the flashlight tracker's camera frames (for testing). */
+    /** Record the phone tracker's camera frames (for testing). */
     val flashlightRecording: Boolean = false
 ) {
     /** The selected animation's settings. */
@@ -79,10 +78,9 @@ class PlaybackController(
         runCatching { ctx.stopService(intent) }
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val aimSource: AimSource = FlashlightTracker(appContext),
     /**
      * The phone tracker for every animation that follows the phone ([LedAnimation.usesPhonePose]:
-     * Flashlight 2, Depth Slice, the projected GIF); [aimSource] is the original Flashlight's own.
+     * Flashlight, Depth Slice, the projected GIF, the beam games).
      */
     private val phoneTracker: AimSource = PhoneTracker(appContext),
     private val lockSource: LockSource = LockTracker(appContext),
@@ -107,15 +105,13 @@ class PlaybackController(
     private var simTimeSec: Double = 0.0
 
     init {
-        aimSource.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
         phoneTracker.setStatusListener { st -> _state.update { it.copy(aimStatus = st) } }
         renderSingleFrame()
     }
 
-    /** Starts or stops recording what the flashlight tracker sees (written while it runs). */
+    /** Starts or stops recording what the phone tracker sees (written while it runs). */
     fun setFlashlightRecording(on: Boolean) {
         _state.update { it.copy(flashlightRecording = on) }
-        aimSource.setRecording(on)
         phoneTracker.setRecording(on)
     }
 
@@ -141,22 +137,18 @@ class PlaybackController(
             wledRepository.connectionState.value is ConnectionState.Connected
 
     /**
-     * Runs a phone tracker only while an animation that follows the phone is actually playing:
-     * the original Flashlight's own, or the shared one for any animation that uses the phone's
-     * pose (it keeps running, and keeps its fix, when switching between two of those).
+     * Runs the phone tracker only while an animation that follows the phone is actually playing
+     * (it keeps running, and keeps its fix, when switching between two of those).
      */
     private fun syncAimSource() {
         val s = _state.value
         // The lock needs the camera to itself.
         val on = s.isPlaying && !s.isLocking
-        val anim = AnimationRegistry.byId(s.selectedAnimationId)
-        val wantOld = on && anim.id == FlashlightAnimation.id
-        val wantPhone = on && anim.usesPhonePose
-        // Stop first: the two trackers share the camera.
-        if (!wantOld) aimSource.stop()
-        if (!wantPhone) phoneTracker.stop()
-        if (wantOld) aimSource.start(treeProfileStore.activeProfile.value.cloud)
-        if (wantPhone) phoneTracker.start(treeProfileStore.activeProfile.value.cloud)
+        if (on && AnimationRegistry.byId(s.selectedAnimationId).usesPhonePose) {
+            phoneTracker.start(treeProfileStore.activeProfile.value.cloud)
+        } else {
+            phoneTracker.stop()
+        }
     }
 
     /**
@@ -174,13 +166,13 @@ class PlaybackController(
 
     /**
      * Finds where the phone is: plays the lock sweep on the tree while the camera watches it. The
-     * projection then shows its picture for that viewpoint; the flashlight starts its beam from
-     * there and with the sensor's heading matched to the tree's; the phone tracker starts from it.
+     * projection then shows its picture for that viewpoint; the phone tracker starts from there,
+     * with the sensor's heading matched to the tree's.
      */
     fun startLock() {
         val id = _state.value.selectedAnimationId
         val followsPhone = AnimationRegistry.byId(id).usesPhonePose
-        if ((id != ProjectionAnimation.id && id != FlashlightAnimation.id && !followsPhone) || _state.value.isLocking) return
+        if ((id != ProjectionAnimation.id && !followsPhone) || _state.value.isLocking) return
         if (!_state.value.isPlaying && !hasController()) {
             _state.update { it.copy(lockMessage = "Connect to the tree's WLED controller first.") }
             return
@@ -193,7 +185,6 @@ class PlaybackController(
             if (outcome.success && r != null) {
                 if (id == ProjectionAnimation.id) ProjectionAnimation.eye = r.eye
                 val yaw = r.yawRad
-                if (id == FlashlightAnimation.id && yaw != null) aimSource.calibrate(r.eye, yaw)
                 if (followsPhone && yaw != null) pendingPin = r.eye to yaw
             }
             _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
@@ -269,7 +260,6 @@ class PlaybackController(
     /** Stops sending to the tree and hands it back to WLED's own effects; the 3D view carries on. */
     fun stop(notifyService: Boolean = true) {
         cancelLock()
-        aimSource.stop()
         phoneTracker.stop()
         _state.update {
             it.copy(

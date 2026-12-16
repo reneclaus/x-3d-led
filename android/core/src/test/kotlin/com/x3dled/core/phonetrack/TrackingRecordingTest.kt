@@ -13,7 +13,7 @@ class TrackingRecordingTest {
 
     @Test
     fun roundTripsFramesAndSentFrames() {
-        val cloud = LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), javaClass.getResource("/flashlight/tree-dec10.json")!!.readText())
+        val cloud = LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), javaClass.getResource("/phonetrack/tree-dec10.json")!!.readText())
         val dir = tmp.newFolder("rec")
         val w = TrackingRecording.Writer(dir, cloud)
         val spots = RawSpots(2, floatArrayOf(10f, 20f), floatArrayOf(30f, 40f), floatArrayOf(100f, 200f), floatArrayOf(9f, 8f), floatArrayOf(1f, 2f), floatArrayOf(3f, 4f), floatArrayOf(5f, 6f))

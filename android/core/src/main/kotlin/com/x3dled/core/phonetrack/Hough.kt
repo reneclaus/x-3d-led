@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import kotlin.math.sqrt
 
@@ -245,15 +245,4 @@ internal fun fastAtan2(y: Double, x: Double): Double {
     if (ay > ax) r = kotlin.math.PI / 2 - r
     if (x < 0) r = kotlin.math.PI - r
     return if (y < 0) -r else r
-}
-
-/** Debug: with a GPU voter, the localizer also votes on the CPU and counts the cells that differ. */
-object HoughCheck {
-    @JvmStatic @Volatile var enabled = false
-
-    /** The last job voted (for benches). */
-    @JvmStatic @Volatile var lastJob: HoughJob? = null
-
-    /** Cells compared, scores off by more than 1, best bins different. */
-    @JvmStatic val stats = LongArray(3)
 }

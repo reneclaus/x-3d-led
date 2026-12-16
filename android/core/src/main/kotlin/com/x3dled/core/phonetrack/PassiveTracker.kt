@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.model.LedCloud
 import kotlin.math.atan2
@@ -7,26 +7,22 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Keeps the phone located from a stream of camera frames, the same on the phone and in replays:
- * finds the spots in each downsampled frame, asks [PassiveLocalizer] where the phone is (tracking
- * from the last fix while it is fresh), and smooths the fixes into [eye] and [yawRad]. A fix far
- * from the current position is only taken once a second frame agrees, so one wrong answer cannot
- * throw the beam across the room.
+ * The phone tracker's search session ([com.x3dled.core.phonetrack.LocalSearch]): asks
+ * [PassiveLocalizer] where the phone is in each frame it is given (tracking from the last fix
+ * while it is fresh, then searching near it, then everywhere), and smooths the fixes into [eye]
+ * and [yawRad]. A fix far from the current position is only taken once a second frame agrees, so
+ * one wrong answer cannot throw the phone across the room.
  */
 class PassiveTracker(
     cloud: LedCloud,
     camera: CameraModel,
     private val fullWidth: Int,
     private val fullHeight: Int,
-    private val step: Int,
     scorer: PoseScorer = CpuPoseScorer(),
     private val config: Config = Config(),
     localizerConfig: PassiveLocalizer.Config = PassiveLocalizer.Config()
 ) {
     data class Config(
-        /** The tree shows a frame this long after it was sent (the window searched for lit LEDs). */
-        val minDelaySec: Double = 0.03,
-        val maxDelaySec: Double = 0.5,
         /** Track from the last fix while it is younger than this. */
         val priorMaxAgeSec: Double = 1.5,
         /** Search near the last fix (before the full search) while it is younger than this. */
@@ -73,10 +69,7 @@ class PassiveTracker(
         val minBrightRatio: Double = 8.0
     )
 
-    val ledCount = cloud.ledCount
     private val localizer = PassiveLocalizer(cloud, CameraGeometry(camera), fullWidth, fullHeight, localizerConfig, scorer)
-    private val finder = SpotFinder()
-    private var floats = FloatArray(0)
 
     var scorer: PoseScorer
         get() = localizer.scorer
@@ -105,38 +98,15 @@ class PassiveTracker(
         return DoubleArray(3) { tiltRaw[it] * f }
     }
 
-    var lastSpots: Spots = Spots.NONE
-        private set
-
-    /** What [process] found, and whether it moved the smoothed position. */
+    /** What [processSpots] found, and whether it moved the smoothed position. */
     class Step(val outcome: PassiveLocalizer.Outcome, val accepted: Boolean)
 
     /**
-     * @param img the downsampled brightness image (`w * h` bytes, [step] buffer pixels per pixel).
-     * @param levels each LED's brightest channel (0..255) between two times (System.nanoTime), or
-     *   null if unknown.
-     */
-    fun process(
-        img: ByteArray,
-        w: Int,
-        h: Int,
-        timeNs: Long,
-        rot: DoubleArray,
-        levels: (Long, Long) -> IntArray?
-    ): Step {
-        if (floats.size < w * h) floats = FloatArray(w * h)
-        for (i in 0 until w * h) floats[i] = (img[i].toInt() and 0xFF).toFloat()
-        val spots = finder.find(floats, w, h, step)
-        return processSpots(spots, timeNs, rot, levels(timeNs - (config.maxDelaySec * 1e9).toLong(), timeNs - (config.minDelaySec * 1e9).toLong()))
-    }
-
-    /**
-     * [process] for spots found elsewhere (buffer pixels of the camera this tracker was made for,
-     * strongest first), with [lv] each LED's brightest channel while the frame was taken (null:
+     * Locates the phone from [spots] (buffer pixels of the camera this tracker was made for,
+     * strongest first) at [rot], the rotation sensor's reading, with [lv] each LED's brightest channel while the frame was taken (null:
      * unknown).
      */
     fun processSpots(spots: Spots, timeNs: Long, rot: DoubleArray, lv: IntArray?): Step {
-        lastSpots = spots
         val mask = lv?.let { l -> BooleanArray(l.size) { l[it] >= config.litLevel } }
         // When a few LEDs are much brighter than the rest (the beam over a dim glow), those are
         // what the camera sees best: they alone vote in the search.
@@ -235,20 +205,6 @@ class PassiveTracker(
 
     /** Stops the localizer's worker threads. */
     fun close() = localizer.close()
-
-    /** One `outcomes.csv` line (see [FlashlightRecording.OUTCOME_HEADER]) for a [Step]. */
-    fun csv(s: Step, exposureUs: Int): String {
-        val o = s.outcome
-        val e = eye
-        val res = if (s.accepted) "fix" else if (o.fix != null) "held" else o.reason
-        return listOf(
-            o.spots, o.litLeds, o.inliers, o.inTree, o.runnerUp, "%.2f".format(o.rmsPx),
-            o.tracked, o.searched, o.hypotheses, "%.1f".format(o.ms), "%.1f".format(o.scoreMs), res,
-            e?.get(0)?.let { "%.3f".format(it) } ?: "", e?.get(1)?.let { "%.3f".format(it) } ?: "",
-            e?.get(2)?.let { "%.3f".format(it) } ?: "", if (e != null) "%.2f".format(Math.toDegrees(yawRad)) else "",
-            exposureUs
-        ).joinToString(",")
-    }
 
     private val localizerTolDeg = localizerConfig.yawHintTolDeg
 

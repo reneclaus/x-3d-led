@@ -1,4 +1,4 @@
-package com.x3dled.core.flashlight
+package com.x3dled.core.phonetrack
 
 import com.x3dled.core.colorscan.CsMath
 import com.x3dled.core.model.LedCloud
@@ -24,7 +24,7 @@ class PassiveLocalizerTest {
     private val cam90 = CameraModel(0.61, 0.4575, 90)
 
     internal val cloud: LedCloud by lazy {
-        val text = javaClass.getResource("/flashlight/tree-dec10.json")!!.readText()
+        val text = javaClass.getResource("/phonetrack/tree-dec10.json")!!.readText()
         LedCloud.jsonFormat.decodeFromString(LedCloud.serializer(), text)
     }
 

@@ -6,10 +6,9 @@ import java.io.File
 
 /**
  * Runs the tracking simulator ([FlashSim]) on a tree map: the phone tracker under the flashlight
- * (and, with --both, the original Flashlight side by side) or under other animations' content
- * (--content).
+ * or under other animations' content (--content).
  *
- * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--both] [--old] [--no-color] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
+ * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--no-color] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
  */
 object TrackSimMain {
     @JvmStatic
@@ -17,7 +16,6 @@ object TrackSimMain {
         var tree: File? = null
         var scenarios = listOf("mixed")
         var cfg = FlashSim.Config()
-        var both = false
         var seeds = 1
         var i = 0
         while (i < args.size) {
@@ -26,9 +24,6 @@ object TrackSimMain {
                 "--seconds" -> cfg = cfg.copy(seconds = args[++i].toDouble())
                 "--fps" -> cfg = cfg.copy(fps = args[++i].toInt())
                 "--seeds" -> seeds = args[++i].toInt()
-                "--both" -> both = true
-                "--old" -> cfg = cfg.copy(old = true)
-                "--old-desktop-timing" -> cfg = cfg.copy(oldTrackMs = null, oldSearchMs = null)
                 "--no-color" -> cfg = cfg.copy(useColor = false)
                 "--search-delay" -> cfg = cfg.copy(searchDelayMs = args[++i].let { if (it == "measured") null else it.toDouble() })
                 "--tilt" -> cfg = cfg.copy(tiltErrDeg = args[++i].toDouble())
@@ -46,7 +41,6 @@ object TrackSimMain {
         for (sc in scenarios) {
             for (seed in 1..seeds) {
                 val c = cfg.copy(scenario = sc, seed = seed)
-                if (both) println(FlashSim(cloud, c.copy(old = true)).run())
                 println(FlashSim(cloud, c).run())
             }
         }
