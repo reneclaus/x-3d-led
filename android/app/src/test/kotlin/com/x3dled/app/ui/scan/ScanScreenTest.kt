@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.scan.LiveColorScan
 import com.x3dled.app.scan.ScanUiState
+import com.x3dled.app.ui.components.ConnectButton
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.colorscan.ScanKeyframes
@@ -39,23 +40,45 @@ class ScanScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun withoutCameraOrWledStartIsDisabledAndPointsToConnect() {
+    fun withoutCameraOrWledStartIsDisabledAndTheConnectionButtonGlows() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val vm = ScanViewModel(ctx, WledRepository(), TreeProfileStore(ctx))
         var openedConnect = 0
         composeRule.setContent {
             X3dLedTheme {
-                ScanScreen(viewModel = vm, onTreeSaved = {}, onOpenConnect = { openedConnect++ })
+                ScanScreen(
+                    viewModel = vm,
+                    onTreeSaved = {},
+                    topBarActions = { ConnectButton(connected = false, onClick = { openedConnect++ }, glowing = true) }
+                )
             }
         }
 
         composeRule.onNodeWithTag("scan_grant_camera").assertIsDisplayed()
-        composeRule.onNodeWithTag("scan_no_wled").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("scan_start").assertIsNotEnabled()
         composeRule.onNodeWithTag("scan_pause").assertIsNotEnabled()
         composeRule.onNodeWithTag("scan_inspect").assertIsNotEnabled()
-        composeRule.onNodeWithTag("scan_open_connect").performScrollTo().performClick()
+        // No notice or button of its own: the connection button at the top right is the way.
+        composeRule.onNodeWithTag("scan_no_wled").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_open_connect").assertDoesNotExist()
+        composeRule.onNodeWithTag("connect_button").performClick()
         assertEquals(1, openedConnect)
+    }
+
+    @Test
+    fun closingRemovesTheCameraAtOnce() {
+        // A SurfaceView ignores the page's fade-out: it must not outlive the close.
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)
+        val vm = ScanViewModel(app, WledRepository(), TreeProfileStore(app))
+        var closed = 0
+        composeRule.setContent {
+            X3dLedTheme { ScanScreen(viewModel = vm, onTreeSaved = {}, onClose = { closed++ }) }
+        }
+        composeRule.onNodeWithTag("scan_camera").assertExists()
+        composeRule.onNodeWithTag("scan_close").performClick()
+        assertEquals(1, closed)
+        composeRule.onNodeWithTag("scan_camera").assertDoesNotExist()
     }
 
     @Test
@@ -64,7 +87,7 @@ class ScanScreenTest {
         val vm = ScanViewModel(ctx, WledRepository(), TreeProfileStore(ctx))
         composeRule.setContent {
             X3dLedTheme {
-                ScanScreen(viewModel = vm, onTreeSaved = {}, onOpenConnect = {})
+                ScanScreen(viewModel = vm, onTreeSaved = {})
             }
         }
 
@@ -102,7 +125,7 @@ class ScanScreenTest {
         store.requestRescan(tree.id)
         composeRule.setContent {
             X3dLedTheme {
-                ScanScreen(viewModel = vm, onTreeSaved = {}, onOpenConnect = {})
+                ScanScreen(viewModel = vm, onTreeSaved = {})
             }
         }
         composeRule.waitUntil(5_000) { vm.state.value.rescan != null }
@@ -135,7 +158,7 @@ class ScanScreenTest {
             ScanUiState(previewing = true, scanning = true, wledLabel = "Tree · 3 LEDs", live = LiveColorScan.Snapshot(ledCount = 3, captured = 1, weak = 1, unseen = 1))
         )
         composeRule.setContent {
-            X3dLedTheme { ScanPage(state = state, actions = actions, onClose = {}, onOpenConnect = {}) }
+            X3dLedTheme { ScanPage(state = state, actions = actions, onClose = {}) }
         }
         // Scanning: the guide views and progress show, Inspect waits for a pause, the page can't be left.
         composeRule.onNodeWithTag("scan_side_view").assertIsDisplayed()

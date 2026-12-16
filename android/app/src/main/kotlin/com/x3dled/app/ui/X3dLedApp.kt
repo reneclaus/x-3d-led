@@ -117,9 +117,9 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     viewModel = vm,
                     onTreeSaved = ::leaveScan,
                     onClose = ::leaveScan,
-                    onOpenConnect = { showConnect = true },
                     topBarActions = {
-                        ConnectButton(connected = connected, onClick = { showConnect = true })
+                        // The scan needs the tree's controller: without one the button pulses red.
+                        ConnectButton(connected = connected, onClick = { showConnect = true }, glowing = !connected)
                     }
                 )
             }

@@ -2,12 +2,16 @@ package com.x3dled.app.ui.scan
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.scan.ScanController
 import com.x3dled.app.scan.ScanUiState
 import com.x3dled.app.wled.WledRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the scan page's controls do ([ScanPage]). */
 interface ScanActions {
@@ -56,9 +60,18 @@ class ScanViewModel(
 
     override fun setInspecting(on: Boolean) = controller.setInspecting(on)
 
-    fun saveResult(name: String): TreeProfile? = controller.saveResult(name)
+    /** Saves the result as a new tree off the main thread (files and the tree list), then [onDone] (saved?) on it. */
+    fun saveResult(name: String, onDone: (Boolean) -> Unit) = inBackground(onDone) { controller.saveResult(name) }
 
-    fun updateRescannedTree(): TreeProfile? = controller.updateRescannedTree()
+    /** A rescan: replaces the tree's map off the main thread, then [onDone] (saved?) on it. */
+    fun updateRescannedTree(onDone: (Boolean) -> Unit) = inBackground(onDone) { controller.updateRescannedTree() }
+
+    private fun inBackground(onDone: (Boolean) -> Unit, save: () -> TreeProfile?) {
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.IO) { runCatching(save).getOrNull() }
+            onDone(profile != null)
+        }
+    }
 
     override fun cancelRescan() = controller.cancelRescan()
 

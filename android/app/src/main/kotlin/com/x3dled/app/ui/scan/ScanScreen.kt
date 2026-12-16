@@ -96,7 +96,6 @@ fun ScanScreen(
     viewModel: ScanViewModel,
     /** The result was saved or applied to a tree: leave the scan page for that tree. */
     onTreeSaved: () -> Unit,
-    onOpenConnect: () -> Unit,
     modifier: Modifier = Modifier,
     /** Leave the scan page without a result (back to the trees). */
     onClose: () -> Unit = {},
@@ -140,29 +139,51 @@ fun ScanScreen(
         }
     }
 
-    val result = state.result
+    // Leaving: the page fades out over the next one, and a SurfaceView ignores the fade, so the
+    // camera goes at once. A result being saved stays on screen while it is written and the page
+    // fades (the controller clears it once saved).
+    var leaving by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<com.x3dled.app.scan.ScanResult?>(null) }
+    fun leave(then: () -> Unit) {
+        leaving = true
+        then()
+    }
+    fun saved(ok: Boolean) {
+        if (ok) leave(onTreeSaved) else saving = null
+    }
+
+    val result = state.result ?: saving
     if (result != null) {
         ScanResultPage(
             result = result,
-            onSave = { name -> if (viewModel.saveResult(name) != null) onTreeSaved() },
-            onUpdate = { if (viewModel.updateRescannedTree() != null) onTreeSaved() },
+            onSave = { name ->
+                saving = result
+                viewModel.saveResult(name, ::saved)
+            },
+            onUpdate = {
+                saving = result
+                viewModel.updateRescannedTree(::saved)
+            },
             onDiscard = viewModel::discardResult,
+            saving = saving != null,
             modifier = modifier
         )
         return
     }
 
-    BackHandler(enabled = !state.busy, onBack = onClose)
+    val close = { leave(onClose) }
+    BackHandler(enabled = !state.busy && !leaving, onBack = close)
 
     ScanPage(
         state = state,
         actions = viewModel,
-        onClose = onClose,
-        onOpenConnect = onOpenConnect,
+        onClose = close,
         topBarActions = topBarActions,
         modifier = modifier
     ) {
-        if (!hasCamera) {
+        if (leaving) {
+            // No camera while the page fades out.
+        } else if (!hasCamera) {
             Button(
                 onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
                 modifier = Modifier.align(Alignment.Center).testTag("scan_grant_camera")
@@ -171,7 +192,7 @@ fun ScanScreen(
             }
         } else {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("scan_camera"),
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
                         holder.addCallback(
@@ -207,7 +228,6 @@ fun ScanPage(
     state: ScanUiState,
     actions: ScanActions,
     onClose: () -> Unit,
-    onOpenConnect: () -> Unit,
     modifier: Modifier = Modifier,
     topBarActions: @Composable RowScope.() -> Unit = {},
     camera: @Composable BoxScope.() -> Unit = {}
@@ -300,7 +320,7 @@ fun ScanPage(
                             Modifier.weight(1f).fillMaxHeight().testTag("scan_top_view")
                         )
                     }
-                    else -> BeforeScan(state, actions, onOpenConnect, Modifier.fillMaxSize())
+                    else -> BeforeScan(state, actions, Modifier.fillMaxSize())
                 }
             }
             ScanControls(state, actions)
@@ -346,25 +366,15 @@ private fun ScanControls(state: ScanUiState, actions: ScanActions) {
     }
 }
 
-/** Before a scan: what is needed and what to do, the rescan, the last message; debug recordings. */
+/** Before a scan: the controller, what to do, the rescan, the last message; debug recordings. */
 @Composable
-private fun BeforeScan(state: ScanUiState, actions: ScanActions, onOpenConnect: () -> Unit, modifier: Modifier) {
+private fun BeforeScan(state: ScanUiState, actions: ScanActions, modifier: Modifier) {
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (state.wledLabel == null) {
-            Text(
-                "Connect to the tree's WLED controller to scan: the tree's LEDs play a color " +
-                    "code that identifies each one.",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("scan_no_wled")
-            )
-            OutlinedButton(onClick = onOpenConnect, modifier = Modifier.testTag("scan_open_connect")) {
-                Text("Go to Connect")
-            }
-        } else {
+        // Without a controller the connection button pulses red (the top bar); Start waits for it.
+        if (state.wledLabel != null) {
             Text(
                 "${state.status} · ${state.wledLabel}",
                 style = MaterialTheme.typography.bodySmall,

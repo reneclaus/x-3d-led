@@ -81,7 +81,9 @@ fun ScanResultPage(
     onSave: (String) -> Unit,
     onUpdate: () -> Unit,
     onDiscard: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Being saved: the buttons wait. */
+    saving: Boolean = false
 ) {
     val rescan = result.rescan
     val cloud = result.cloud
@@ -92,7 +94,7 @@ fun ScanResultPage(
         )
     }
     var confirmDiscard by remember { mutableStateOf(false) }
-    BackHandler { confirmDiscard = true }
+    BackHandler(enabled = !saving) { confirmDiscard = true }
 
     if (confirmDiscard) {
         AlertDialog(
@@ -179,12 +181,14 @@ fun ScanResultPage(
         if (rescan != null) {
             Button(
                 onClick = onUpdate,
+                enabled = !saving,
                 modifier = Modifier.fillMaxWidth().testTag("scan_update")
             ) { Text("Update \"${rescan.name}\"") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = { confirmDiscard = true },
+                enabled = !saving,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
@@ -194,11 +198,13 @@ fun ScanResultPage(
             if (rescan != null) {
                 OutlinedButton(
                     onClick = save,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f).testTag("scan_save")
                 ) { Text("Save as new tree", maxLines = 1) }
             } else {
                 Button(
                     onClick = save,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f).testTag("scan_save")
                 ) { Text("Save tree") }
             }

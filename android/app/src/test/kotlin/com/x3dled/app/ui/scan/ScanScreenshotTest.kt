@@ -58,15 +58,15 @@ class ScanScreenshotTest {
     @Test
     fun rendersTheScanPage() {
         val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
-        var state by mutableStateOf(ScanUiState(previewing = true, status = "Ready", wledLabel = "Tree · 600 LEDs"))
+        var connected by mutableStateOf(false)
+        var state by mutableStateOf(ScanUiState(previewing = true, status = "Camera closed"))
         composeRule.setContent {
             X3dLedTheme {
                 ScanPage(
                     state = state,
                     actions = NoActions,
                     onClose = {},
-                    onOpenConnect = {},
-                    topBarActions = { ConnectButton(connected = true, onClick = {}) }
+                    topBarActions = { ConnectButton(connected = connected, onClick = {}, glowing = !connected) }
                 ) {
                     androidx.compose.foundation.layout.Box(
                         Modifier.fillMaxSize().background(
@@ -76,6 +76,9 @@ class ScanScreenshotTest {
                 }
             }
         }
+        shoot(dir, "scan_not_connected")
+        connected = true
+        state = ScanUiState(previewing = true, status = "Ready", wledLabel = "Tree · 600 LEDs")
         shoot(dir, "scan_ready")
         val scanning = halfWalkedScan()
         state = scanning
