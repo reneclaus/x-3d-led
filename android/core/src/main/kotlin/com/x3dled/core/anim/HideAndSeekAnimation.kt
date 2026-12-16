@@ -36,7 +36,15 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
 
     override val usesPhonePose: Boolean = true
 
-    override val defaults: AnimationParams = AnimationParams(glowBrightness = 0.065f)
+    // Tuned on the real tree (2026-12-16): a big red ball in a straight beam.
+    override val defaults: AnimationParams =
+        AnimationParams(
+            beamCylinder = true,
+            glowBrightness = 0.065f,
+            targetSize = 0.179f,
+            targetColorHue = 0f,
+            targetColorSaturation = 0.81f
+        )
 
     private const val BALL = "Revealed Ball"
     private const val SPHERE = "Search Sphere"

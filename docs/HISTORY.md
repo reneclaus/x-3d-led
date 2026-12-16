@@ -1116,3 +1116,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Also**: connecting from the scan page's connection panel now starts the LED driver without reopening the camera (it used to need the page reopened).
 - **Checked**: unit tests for the guide (strand filling, up and foot, the heading offset; `LiveMapper` on a simulated walk with a turned IMU heading: heights in proportion, each LED's offset to the viewer's right within 2 cm of the truth's), the track break, the Inspect colors and the buttons. Replaying the real take `lab_20261210_105600` through the live map: the guide stands 1.54–1.59 m tall, and an LED's right offset in the side view correlates 0.95–0.995 with its place in the image along the IMU's horizontal right, all through the walk (so neither mirrored nor turned). `ScanScreenshotTest` renders the page before a scan, scanning and inspecting with a made-up half-walked scan of the demo tree.
 - **Not yet checked on the phone**.
+
+### 6.61 Defaults From the Phone; Beam Angle Up to 40° (2026-12-16)
+
+- **Why**: the user tried 6.59/6.60 on the tree and asked for a wider beam range and for the settings they had chosen on the phone to become the defaults.
+- **Beam**: Beam Angle runs 1–40° (was 20°), 10° by default (was 5°). Target Practice and Hide and Seek start with a cylindrical beam; the Flashlight keeps the cone.
+- **Defaults** (from the phone's `animation_settings.json`, values rounded): Target Practice target size 16.4 cm, Fire palette, explosion size 1 m, glow 6.7% (beam brightness and color as before); Hide and Seek ball 17.9 cm, ball color red (hue 0°, saturation 81%), glow 6.5%; Depth Slice thickness 7.5 cm; Projected GIF size 0.66x; Snowdrift speed 0.58x, snowfall 15%. Everything else on the phone already matched the defaults (the phone's stale `flashlight2` entry is ignored).
+- **Checked**: unit and app tests; `runTrackSim` (mixed, 20 s) for flashlight, target and seek: 1094 fixes each, eye error 0.5 cm, none wrong.

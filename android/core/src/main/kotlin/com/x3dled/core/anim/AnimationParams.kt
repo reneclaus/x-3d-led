@@ -29,7 +29,7 @@ data class AnimationParams(
      * share of the tree's height); its level (0..1) and color.
      */
     val beamCylinder: Boolean = false,
-    val beamAngleDeg: Float = 5f,
+    val beamAngleDeg: Float = 10f,
     val beamDiameter: Float = 0.125f,
     val beamBrightness: Float = 1f,
     val beamColorHue: Float = 35f,

@@ -303,7 +303,7 @@ class PlayScreenTest {
         for (heading in listOf("Overall", "Beam", "Glow")) composeRule.onNodeWithText(heading).performScrollTo().assertIsDisplayed()
         // A cone: its angle shows, not the cylinder's diameter.
         composeRule.onNodeWithTag("param_beamAngleDeg").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("5.0°").assertExists()
+        composeRule.onNodeWithText("10.0°").assertExists()
         assertTrue(composeRule.onAllNodesWithTag("param_beamDiameter").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("param_beamCylinder").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         org.robolectric.shadows.ShadowLooper.idleMainLooper()

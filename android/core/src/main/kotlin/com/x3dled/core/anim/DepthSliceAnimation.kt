@@ -32,6 +32,9 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
 
     override val usesPhonePose: Boolean = true
 
+    // Tuned on the real tree (2026-12-16).
+    override val defaults: AnimationParams = AnimationParams(sliceThickness = 0.075f)
+
     private const val SLICE = "Slice"
 
     override val parameters: List<ParamSpec> =

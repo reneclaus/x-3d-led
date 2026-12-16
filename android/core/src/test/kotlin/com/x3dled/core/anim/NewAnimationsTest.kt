@@ -47,15 +47,17 @@ class NewAnimationsTest {
     }
 
     @Test
-    fun theBeamAngleRunsToTwentyDegreesInHalfDegreeSteps() {
+    fun theBeamAngleRunsToFortyDegreesInHalfDegreeSteps() {
         for (anim in listOf(FlashlightAnimation, TargetPracticeAnimation, HideAndSeekAnimation)) {
             val angle = anim.parameters.first { it.key == "beamAngleDeg" }
             val diameter = anim.parameters.first { it.key == "beamDiameter" }
-            assertEquals(20f, angle.max)
-            assertEquals(5f, anim.defaults.beamAngleDeg)
+            assertEquals(40f, angle.max)
+            assertEquals(10f, anim.defaults.beamAngleDeg)
             assertEquals(7.5f, AnimationParams().with(angle.key, 7.3f, angle).beamAngleDeg, 1e-6f)
             assertEquals(0.5f, diameter.max)
             assertEquals(0.125f, anim.defaults.beamDiameter)
+            // The games start with a straight beam, the flashlight with a cone.
+            assertEquals(anim != FlashlightAnimation, anim.defaults.beamCylinder)
             // One or the other shows, never both.
             for (cyl in listOf(false, true)) {
                 val p = anim.defaults.copy(beamCylinder = cyl)

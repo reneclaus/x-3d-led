@@ -24,6 +24,9 @@ object SnowdriftAnimation : LedAnimation {
     override val description: String =
         "Snow falls and piles up at the base, then a gust blows it away."
 
+    // Tuned on the real tree (2026-12-16).
+    override val defaults: AnimationParams = AnimationParams(speed = 0.58f, density = 0.15f)
+
     override val parameters: List<ParamSpec> =
         listOf(
             ParamSpec.BRIGHTNESS,

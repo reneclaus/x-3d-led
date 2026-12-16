@@ -38,10 +38,10 @@ Their panels group the parameters in sections (Overall, then the animation's own
 each with a description written for that animation. The shared ones (`TrackingParams`):
 
 - **Beam** (Flashlight, Target Practice, Hide and Seek): **Cylindrical Beam** switches between a
-  cone and a straight beam; the panel shows only the one width that applies. The cone's **Beam
-  Angle** is the full angle, edge to edge: 1–20° in 0.5° steps, 5° by default. The cylinder's
-  **Beam Diameter** is a share of the tree's height (shown in cm for the tree in use): 2–50%, 12.5%
-  by default. Both are measured at the middle of the soft edge (35% of the half-width each side).
+  cone and a straight beam (the Flashlight starts with a cone, the games with a straight beam);
+  the panel shows only the one width that applies. The cone's **Beam Angle** is the full angle,
+  edge to edge: 1–40° in 0.5° steps, 10° by default. The cylinder's **Beam Diameter** is a share
+  of the tree's height (shown in cm for the tree in use): 2–50%, 12.5% by default. Both are measured at the middle of the soft edge (35% of the half-width each side).
   **Beam Brightness** and **Beam Color** (hue and saturation, each on its own slider) set the light;
   Hide and Seek has no beam color, since its color is the hint.
 - **Glow** (all five): **Glow Brightness** (the brightest channel's level, 0–30%) and **Glow Color**:
@@ -58,7 +58,7 @@ These have `usesPhonePose = true`. While one plays on the tree, `PlaybackControl
 running (the 3D view, stills, unit tests) each one previews by itself: a wandering beam, a slice
 that sweeps, the GIF seen from in front.
 
-- **Flashlight**: the beam (by default a warm white 5° cone) added to the glow (by default a dim
+- **Flashlight**: the beam (by default a warm white 10° cone) added to the glow (by default a dim
   cool blue). No beam until the phone is found; the glow rises while it is being looked for
   (DECISIONS.md P9).
 - **Projected GIF**: every LED shows the pixel on the line from the eye through it. The picture

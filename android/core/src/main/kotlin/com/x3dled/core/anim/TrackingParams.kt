@@ -22,7 +22,7 @@ object TrackingParams {
             "Beam Angle",
             description,
             min = 1f,
-            max = 20f,
+            max = 40f,
             step = 0.5f,
             display = ParamDisplay.TENTHS_OF_DEGREES,
             section = BEAM,

@@ -28,6 +28,9 @@ object ProjectionAnimation : LedAnimation {
 
     override val usesPhonePose: Boolean = true
 
+    // Tuned on the real tree (2026-12-16).
+    override val defaults: AnimationParams = AnimationParams(scale = 0.66f)
+
     /**
      * Keeps the tracker going through dark frames: when the picture lights fewer than 60 LEDs, a
      * third of the LEDs (scattered) keep a faint neutral glow where the picture is darker, and

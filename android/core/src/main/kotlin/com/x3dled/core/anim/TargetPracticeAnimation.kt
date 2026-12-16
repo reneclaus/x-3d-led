@@ -34,8 +34,18 @@ object TargetPracticeAnimation : LedAnimation {
 
     override val usesPhonePose: Boolean = true
 
+    // Tuned on the real tree (2026-12-16).
     override val defaults: AnimationParams =
-        AnimationParams(beamBrightness = 0.47f, beamColorHue = 36f, beamColorSaturation = 0.17f, glowBrightness = 0.065f)
+        AnimationParams(
+            beamCylinder = true,
+            beamBrightness = 0.47f,
+            beamColorHue = 36f,
+            beamColorSaturation = 0.17f,
+            glowBrightness = 0.067f,
+            targetSize = 0.164f,
+            paletteId = ColorPalette.FIRE.id,
+            explosionSize = 1.0f
+        )
 
     private const val TARGET = "Target"
     private const val EXPLOSION = "Explosion"
