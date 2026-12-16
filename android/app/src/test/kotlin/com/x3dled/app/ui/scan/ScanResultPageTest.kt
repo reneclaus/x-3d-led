@@ -4,7 +4,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.scan.RescanTarget
 import com.x3dled.app.scan.ScanResult
@@ -21,7 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w411dp-h800dp")
 class ScanResultPageTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -63,10 +62,10 @@ class ScanResultPageTest {
         }
         composeRule.onNodeWithTag("scan_result_headline").assertIsDisplayed()
         composeRule.onNodeWithTag("scan_result_3d").assertIsDisplayed()
-        composeRule.onNodeWithTag("scan_result_legend").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("scan_update").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scan_result_legend").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_update").performClick()
         assertEquals(1, updated)
-        composeRule.onNodeWithTag("scan_save").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scan_save").performClick()
         assertEquals("Porch Fir (rescan)", saved)
     }
 
@@ -84,10 +83,15 @@ class ScanResultPageTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("scan_save").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("scan_discard").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scan_save").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_discard").performClick()
         assertEquals(0, discarded)
         composeRule.onNodeWithTag("scan_discard_confirm").performClick()
         assertEquals(1, discarded)
+    }
+
+    @Test
+    fun missingLedsArePurpleAsTheSavedTreeShowsThem() {
+        assertEquals(com.x3dled.app.ui.components.LedStatusColors.Estimated, LedChangeColors.of(LedChange.MISSING))
     }
 }

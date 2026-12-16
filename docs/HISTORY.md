@@ -1123,3 +1123,9 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Beam**: Beam Angle runs 1–40° (was 20°), 10° by default (was 5°). Target Practice and Hide and Seek start with a cylindrical beam; the Flashlight keeps the cone.
 - **Defaults** (from the phone's `animation_settings.json`, values rounded): Target Practice target size 16.4 cm, Fire palette, explosion size 1 m, glow 6.7% (beam brightness and color as before); Hide and Seek ball 17.9 cm, ball color red (hue 0°, saturation 81%), glow 6.5%; Depth Slice thickness 7.5 cm; Projected GIF size 0.66x; Snowdrift speed 0.58x, snowfall 15%. Everything else on the phone already matched the defaults (the phone's stale `flashlight2` entry is ignored).
 - **Checked**: unit and app tests; `runTrackSim` (mixed, 20 s) for flashlight, target and seek: 1094 fixes each, eye error 0.5 cm, none wrong.
+
+### 6.62 Scan Result Page: Bigger 3D View, Red Discard Beside Save, Missing LEDs Purple (2026-12-16)
+
+- **Why**: on the result page the 3D view was a fixed 280 dp in a scrolling column, Discard was a small text button under the save buttons, and missing LEDs were red although the saved tree shows them purple ("Estimated", placed along the strand).
+- **Change** (`ScanResultPage`): the page no longer scrolls; the 3D view takes all the height the rest leaves. Discard is a red button in one row with Save tree (or, for a rescan, with Save as new tree, under the full-width Update button); it still asks for confirmation, now with a red Discard in the dialog. `LedChangeColors.Missing` is `LedStatusColors.Estimated` (purple), in the 3D view, the strip and the legend.
+- **Tests**: `ScanResultPageTest` runs on a 411×800 dp screen (the 3D view needs the height); missing is purple; `ScanScreenshotTest` also renders the result page (`scan_result.png`).

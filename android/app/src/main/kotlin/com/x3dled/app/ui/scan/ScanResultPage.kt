@@ -6,12 +6,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,7 +42,8 @@ object LedChangeColors {
     val Kept = LedStatusColors.Measured
     val New = Color(0xFF38BDF8)
     val Moved = Color(0xFFFBBF24)
-    val Missing = LedStatusColors.NotFound
+    /** Purple, as the saved tree will show them (placed along the strand, "Estimated"). */
+    val Missing = LedStatusColors.Estimated
 
     fun of(change: LedChange?): Color =
         when (change) {
@@ -72,8 +71,9 @@ fun changeLegend(comparison: ScanComparison): List<LegendItem> =
     }
 
 /**
- * What a finished scan found: the tree in 3D and as a strip, colored by what changed against
- * the tree's earlier map, then save (a new tree, or an update of the rescanned one) or discard.
+ * What a finished scan found: the tree in 3D (all the spare height) and as a strip, colored by
+ * what changed against the tree's earlier map, then save (a new tree, or an update of the
+ * rescanned one) or discard (red, asks first).
  */
 @Composable
 fun ScanResultPage(
@@ -103,7 +103,7 @@ fun ScanResultPage(
                 TextButton(
                     onClick = onDiscard,
                     modifier = Modifier.testTag("scan_discard_confirm")
-                ) { Text("Discard") }
+                ) { Text("Discard", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDiscard = false }) { Text("Keep") }
@@ -115,7 +115,6 @@ fun ScanResultPage(
         modifier =
         modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(16.dp)
             .testTag("scan_result"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -156,7 +155,7 @@ fun ScanResultPage(
         TreeMapView(
             cloud = cloud,
             ledColor = { LedChangeColors.of(changeByIndex.getOrNull(it.index)) },
-            modifier = Modifier.fillMaxWidth().height(280.dp).testTag("scan_result_3d")
+            modifier = Modifier.fillMaxWidth().weight(1f).testTag("scan_result_3d")
         )
         LedStripStatusBar(
             cloud = cloud,
@@ -182,21 +181,27 @@ fun ScanResultPage(
                 onClick = onUpdate,
                 modifier = Modifier.fillMaxWidth().testTag("scan_update")
             ) { Text("Update \"${rescan.name}\"") }
-            OutlinedButton(
-                onClick = save,
-                modifier = Modifier.fillMaxWidth().testTag("scan_save")
-            ) { Text("Save as new tree") }
-        } else {
-            Button(
-                onClick = save,
-                modifier = Modifier.fillMaxWidth().testTag("scan_save")
-            ) { Text("Save tree") }
         }
-        Row {
-            TextButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
                 onClick = { confirmDiscard = true },
-                modifier = Modifier.testTag("scan_discard")
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.weight(1f).testTag("scan_discard")
             ) { Text("Discard") }
+            if (rescan != null) {
+                OutlinedButton(
+                    onClick = save,
+                    modifier = Modifier.weight(1f).testTag("scan_save")
+                ) { Text("Save as new tree", maxLines = 1) }
+            } else {
+                Button(
+                    onClick = save,
+                    modifier = Modifier.weight(1f).testTag("scan_save")
+                ) { Text("Save tree") }
+            }
         }
     }
 }
