@@ -41,7 +41,9 @@ class LiveMapperTest {
         /** Share of the anchors seen per view once dark (a real walk saw 13-50 LEDs per view). */
         darkSeen: Double = 1.0,
         /** Share of observations labeled with the wrong LED (false identifications). */
-        mislabeled: Double = 0.0
+        mislabeled: Double = 0.0,
+        /** Gives each keyframe an IMU orientation whose heading is this far (radians) from the truth's. */
+        imuYaw: Double? = null
     ): List<LiveMapper.Keyframe> {
         val rnd = Random(seed)
         return List(count) { k ->
@@ -63,8 +65,57 @@ class LiveMapperTest {
                 xn.add((c[0] + t[0]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
                 xn.add((c[1] + t[1]) / (c[2] + t[2]) + rnd.nextDouble(-0.5, 0.5) / fx)
             }
-            LiveMapper.Keyframe(k.toLong(), k * 100_000_000L, leds.toIntArray(), xn.toDoubleArray())
+            val imu = imuYaw?.let { yaw ->
+                val rz = doubleArrayOf(cos(yaw), -sin(yaw), 0.0, sin(yaw), cos(yaw), 0.0, 0.0, 0.0, 1.0)
+                CsMath.mul3(rz, CsMath.transpose3(r))
+            }
+            LiveMapper.Keyframe(k.toLong(), k * 100_000_000L, leds.toIntArray(), xn.toDoubleArray(), worldFromCamera = imu)
         }
+    }
+
+    @Test
+    fun guideTurnsTheMapUprightAndFollowsTheCameraHeading() {
+        val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 0))
+        val kfs = keyframes(count = 120, falseLed = false, imuYaw = 1.0)
+        for (kf in kfs) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+        }
+        val g = m.guide()!!
+        // Upright and in meters: heights above the first LED in proportion to the truth's
+        // (the scale is the default LED spacing, 11% more than this tree's).
+        val placed = (0 until n).filter { g.measured[it] }
+        assertTrue(placed.size >= 0.9 * n, "placed ${placed.size}")
+        val ratio = placed.filter { tree[it][2] - tree[placed[0]][2] > 0.3 }
+            .map { (g.z(it) - g.z(placed[0])) / (tree[it][2] - tree[placed[0]][2]) }.sorted()
+        assertTrue(ratio[9 * ratio.size / 10] / ratio[ratio.size / 10] < 1.02, "height ratios ${ratio.first()}..${ratio.last()}")
+        val scale = ratio[ratio.size / 2]
+        assertTrue(scale in 0.9..1.2, "scale $scale")
+        assertTrue(g.height in 1.3f..1.8f, "height ${g.height}")
+        assertTrue(g.radius in 0.3f..0.7f, "radius ${g.radius}")
+        // The last camera's view: each LED's offset to the viewer's right matches the truth's
+        // (not mirrored, not turned), from the IMU heading alone.
+        val kf = kfs.last()
+        val az = g.viewAzimuth(kf.worldFromCamera)
+        assertFalse(az.isNaN())
+        val w = kf.worldFromCamera!!
+        val f = CsMath.mulVec3(CsMath.transpose3(doubleArrayOf(cos(1.0), -sin(1.0), 0.0, sin(1.0), cos(1.0), 0.0, 0.0, 0.0, 1.0)), doubleArrayOf(w[2], w[5], w[8]))
+        val fl = kotlin.math.hypot(f[0], f[1])
+        fun rightTrue(i: Int) = (tree[i][0] * f[1] - tree[i][1] * f[0]) / fl
+        fun rightGuide(i: Int) = (g.x(i) * sin(az) - g.y(i) * cos(az))
+        val a = placed.first()
+        val err = placed.map { kotlin.math.abs((rightGuide(it) - rightGuide(a)) - scale * (rightTrue(it) - rightTrue(a))) }.sorted()
+        assertTrue(err[err.size / 2] < 0.02, "median right offset error ${err[err.size / 2]}")
+    }
+
+    @Test
+    fun noGuideWithoutAnUpDirection() {
+        val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 0))
+        for (kf in keyframes(count = 60, falseLed = false)) {
+            m.addKeyframe(kf)
+            m.update(kf.timeNs)
+        }
+        assertEquals(null, m.guide(), "no IMU and no tree map: up is unknown")
     }
 
     private fun unit(a: DoubleArray): DoubleArray {

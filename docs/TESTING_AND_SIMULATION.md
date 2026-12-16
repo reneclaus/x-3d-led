@@ -21,7 +21,7 @@ flowchart TB
 
 ## Layer 1: Real Scan Takes and Desktop Replay
 
-Turn on **Keep raw recording** in the Scan tab (on by default). Each scan then leaves a take in
+Turn on the **record toggle** (the red dot at the top right of the scan page, debug builds; on by default). Each scan then leaves a take in
 `files/scans/scan_<stamp>/` (format in [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 ```bash

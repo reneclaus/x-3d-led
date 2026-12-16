@@ -10,6 +10,7 @@ import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.LiveMapper
+import com.x3dled.core.colorscan.ScanGuide
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TreeSolve
@@ -63,6 +64,14 @@ class LiveColorScan(
         val frames: Long = 0,
         /** Latest frame's identified blobs as (u, v) pairs in sensor pixels. */
         val identifiedUv: FloatArray = FloatArray(0),
+        /** Their LEDs, one per (u, v) pair. */
+        val identifiedLeds: IntArray = IntArray(0),
+        /** Every LED's [ColorScanSession.coverage] (empty until the first update). */
+        val coverage: ByteArray = ByteArray(0),
+        /** The live map for the guide views, once it has an up and a point. */
+        val guide: ScanGuide? = null,
+        /** Tree-frame azimuth the camera faces in the latest frame ([ScanGuide.viewAzimuth]), NaN if unknown. */
+        val viewAzimuth: Double = Double.NaN,
         /** LEDs with enough views for 3D, identified but too few views, never identified. */
         val captured: Int = 0,
         val weak: Int = 0,
@@ -117,6 +126,10 @@ class LiveColorScan(
     @Volatile private var lastFrameNs = 0L
 
     @Volatile private var mapStats = MapStats()
+
+    /** The map thread's latest [ScanGuide], and when it was built (ns, [System.nanoTime]). */
+    @Volatile private var guideNow: ScanGuide? = null
+    private var guideBuiltNs = 0L
 
     private class MapStats(
         val registered: Int = 0,
@@ -312,9 +325,11 @@ class LiveColorScan(
         var nId = 0
         for (l in res.leds) if (l >= 0) nId++
         val uv = FloatArray(2 * nId)
+        val ids = IntArray(nId)
         var j = 0
         for (i in 0 until frame.n) {
             if (res.leds[i] < 0) continue
+            ids[j / 2] = res.leds[i]
             uv[j++] = frame.u[i]
             uv[j++] = frame.v[i]
         }
@@ -324,6 +339,7 @@ class LiveColorScan(
         val cov = if (frames % 6 == 1L) session.coverageCounts() else null
         // Strand neighbors of an unlocalized LED may be dark: interpolate across anchors.
         val hints = if (cov != null) session.coverageHints(frame, res.leds, maxOf(3, anchorStride)) else prev.hints
+        val guide = guideNow
         snapshot =
             Snapshot(
                 identified = session.identifiedLedCount,
@@ -335,6 +351,10 @@ class LiveColorScan(
                 backlog = backlog.get(),
                 frames = frames,
                 identifiedUv = uv,
+                identifiedLeds = ids,
+                coverage = if (cov != null) session.coverageStates() else prev.coverage,
+                guide = guide,
+                viewAzimuth = guide?.viewAzimuth(frame.worldFromCamera) ?: Double.NaN,
                 captured = cov?.get(ColorScanSession.CAPTURED) ?: prev.captured,
                 weak = cov?.get(ColorScanSession.WEAK) ?: prev.weak,
                 unseen = cov?.get(ColorScanSession.UNSEEN) ?: prev.unseen,
@@ -362,6 +382,7 @@ class LiveColorScan(
         ).also {
             mapper = it
             if (prior.isNotEmpty()) publish(it)
+            if (prior.isNotEmpty()) updateGuide(it, force = true)
         }
         val kfs = m.takeKeyframes(session, nowNs)
         if (kfs.isEmpty()) return
@@ -394,6 +415,7 @@ class LiveColorScan(
             gateQueue.addAll(m.gateRequests())
             val ms = (System.nanoTime() - t0) / 1e6
             if (newly.isNotEmpty() || session.liveLocalized == null) publish(m)
+            updateGuide(m)
             mapStats = MapStats(
                 m.registeredCount, m.keyframeCount, m.localizedCount, mapStats.off,
                 (now - m.latestKeyframeNs) / 1e6, ms
@@ -407,6 +429,14 @@ class LiveColorScan(
             ledStatesNow = null
             session.liveLocalized = null
         }
+    }
+
+    /** Rebuilds the guide views' map, at most every [GUIDE_INTERVAL_NS] unless [force]d. */
+    private fun updateGuide(m: LiveMapper, force: Boolean = false) {
+        val now = System.nanoTime()
+        if (!force && now - guideBuiltNs < GUIDE_INTERVAL_NS) return
+        guideBuiltNs = now
+        m.guide()?.let { guideNow = it }
     }
 
     /** Publishes the mapper's localized LEDs to coverage and its off mask to the LED driver. */
@@ -492,5 +522,6 @@ class LiveColorScan(
 
     private companion object {
         const val TAG = "LiveColorScan"
+        const val GUIDE_INTERVAL_NS = 500_000_000L
     }
 }

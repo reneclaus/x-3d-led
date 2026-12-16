@@ -62,7 +62,9 @@ class LiveMapper(
         val leds: IntArray,
         val xn: DoubleArray,
         val free: IntArray = IntArray(0),
-        val freeXn: DoubleArray = DoubleArray(0)
+        val freeXn: DoubleArray = DoubleArray(0),
+        /** Camera -> world rotation from the IMU (row-major, world z up), if known. */
+        val worldFromCamera: DoubleArray? = null
     )
 
     /** A blob of a registered keyframe and the LEDs that can be there. */
@@ -72,6 +74,13 @@ class LiveMapper(
     class GateResult(val keyframeId: Long, val led: Int, val x: Double, val y: Double)
 
     private val sfm = ColorScanSfm(fxPixels, config.sfm).also { it.seedKnownPoints(priorPoints) }
+
+    /** A rescan's map starts in the tree's own frame (z up). */
+    private val priorFrame = priorPoints.size >= 8
+
+    // IMU orientation of the keyframes that had one, in the order they were added.
+    private val orientation = HashMap<Long, DoubleArray>()
+    private val oriented = ArrayList<Long>()
     private var taken = 0
 
     /** LEDs localized so far (never reset). */
@@ -128,7 +137,7 @@ class LiveMapper(
             val t = session.keyframeTimeNs(taken)
             session.resolveKeyframe(taken)?.let { (id, leds, xn) ->
                 val (free, freeXn) = if (config.gate) session.unlabeledBlobs(taken) else IntArray(0) to DoubleArray(0)
-                out.add(Keyframe(idBase + id, t, leds, xn, free, freeXn))
+                out.add(Keyframe(idBase + id, t, leds, xn, free, freeXn, session.keyframeWorldFromCamera(taken)))
             }
             taken++
         }
@@ -137,6 +146,10 @@ class LiveMapper(
 
     fun addKeyframe(kf: Keyframe) {
         sfm.addKeyframe(kf.id, kf.leds, kf.xn)
+        kf.worldFromCamera?.let {
+            orientation[kf.id] = it
+            oriented.add(kf.id)
+        }
         latestKeyframeNs = maxOf(latestKeyframeNs, kf.timeNs)
         if (kf.free.isNotEmpty()) {
             gatePending.addLast(kf)
@@ -327,6 +340,31 @@ class LiveMapper(
 
     /** LEDs a solve started from this map should place at least; fewer means it went wrong. */
     val expectedPoints: Int get() = (0.95 * localizedCount).toInt()
+
+    /**
+     * The map for the scan page's guide views ([ScanGuide]): [points] turned so that up (gravity
+     * at the registered keyframes, or z for a rescan before any) is z, scaled to meters once the
+     * scale is known. Null until there is an up and a point.
+     */
+    fun guide(): ScanGuide? {
+        val g = DoubleArray(3)
+        var n = 0
+        val views = ArrayList<ScanGuide.View>()
+        for (id in oriented) {
+            val p = sfm.poses[id] ?: continue
+            val w = orientation[id]!!
+            val u = CsMath.mulVec3(CsMath.transpose3(p.r), doubleArrayOf(w[6], w[7], w[8]))
+            for (k in 0 until 3) g[k] += u[k]
+            n++
+            views.add(ScanGuide.View(p.r, w))
+        }
+        val up = when {
+            n >= 3 -> g
+            priorFrame -> doubleArrayOf(0.0, 0.0, 1.0)
+            else -> return null
+        }
+        return ScanGuide.build(ledCount, points(), up, metersPerUnit, views)
+    }
 
     /** The live map's poses and points, to seed the final solve. */
     fun poses(): Map<Long, ColorScanSfm.Pose> = HashMap(sfm.poses)

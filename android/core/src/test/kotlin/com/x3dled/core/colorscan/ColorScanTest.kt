@@ -502,4 +502,24 @@ class ColorScanTest {
         assertTrue(byPos.any { abs(it.first - 340f) < 1e-3 && abs(it.second - 200f) < 1e-3 }, "LED 12 hint: $byPos")
         assertTrue(byPos.none { abs(it.first - 100f) < 1e-3 && abs(it.second - 50f) < 1e-3 }, "no hint on a visible LED")
     }
+
+    @Test
+    fun aBreakInTheFramesEndsEveryTrack() {
+        // A paused scan: the same blobs a frame later keep their tracks, two seconds later not.
+        val session = ColorScanSession(20)
+        val k = ColorScanSession.Intrinsics(1000.0, 1000.0, 500.0, 500.0)
+        fun frame(t: Long): ColorScanSession.Frame {
+            val n = 12
+            return ColorScanSession.Frame(
+                t, 1_000_000L, 0L, n,
+                FloatArray(n) { 100f + 50f * it }, FloatArray(n) { 200f + 30f * (it % 3) },
+                FloatArray(n) { 1f }, FloatArray(n) { 0.2f }, FloatArray(n) { 0.2f }, k
+            )
+        }
+        val a = session.onFrame(frame(0L)).trackIds
+        val b = session.onFrame(frame(16_666_667L)).trackIds
+        val c = session.onFrame(frame(2_016_666_667L)).trackIds
+        assertTrue(a.contentEquals(b), "same tracks a frame later")
+        assertTrue(c.none { it in a }, "new tracks after the break: ${c.toList()} vs ${a.toList()}")
+    }
 }

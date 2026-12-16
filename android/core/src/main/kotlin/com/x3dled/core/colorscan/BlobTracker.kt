@@ -39,6 +39,15 @@ class BlobTracker(
     var lastShiftY = 0f
         private set
 
+    /**
+     * Ends every track and forgets the previous frame (no motion estimate against it): the next
+     * frame's blobs all start new tracks. For a break in the frames, such as a paused scan.
+     */
+    fun reset() {
+        aN = 0
+        prevN = 0
+    }
+
     /** Track ids for blobs `(xs[i], ys[i])`, `i < n`. Ids are never reused. */
     fun update(xs: FloatArray, ys: FloatArray, n: Int): IntArray {
         val (sx, sy) = globalShift(xs, ys, n)

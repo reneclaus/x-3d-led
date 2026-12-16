@@ -37,7 +37,13 @@ class ColorScanSession(
          */
         val priorCaptured: Set<Int> = emptySet(),
         /** Keep [identLog] (desktop diagnosis). */
-        val logIdentifications: Boolean = false
+        val logIdentifications: Boolean = false,
+        /**
+         * Frames further apart than this end every track (a paused scan): the phone may have
+         * moved anywhere in between, so a blob near an old track's place is no evidence that it
+         * is the same LED.
+         */
+        val trackBreakNs: Long = 1_000_000_000L
     )
 
     /** Pinhole + Brown-Conrady (OpenCV order k1, k2, p1, p2, k3) for one frame. */
@@ -169,6 +175,7 @@ class ColorScanSession(
     private val trackLed = HashMap<Int, Int>()
     private val stored = ArrayList<StoredKeyframe>()
     private var lastKeyframeNs: Long? = null
+    private var lastFrameNs: Long? = null
     private var frameCount = 0L
 
     /** LEDs identified at least once, and how many windows identified each. */
@@ -216,6 +223,9 @@ class ColorScanSession(
                     ) -> CAPTURED
             else -> WEAK
         }
+
+    /** [coverage] of every LED. */
+    fun coverageStates(): ByteArray = ByteArray(ledCount) { coverage(it).toByte() }
 
     /** LEDs per coverage state: [UNSEEN, WEAK, CAPTURED]. */
     fun coverageCounts(): IntArray {
@@ -281,6 +291,8 @@ class ColorScanSession(
         decoder.onStepSent(step, sendTimeNs, symbols)
 
     fun onFrame(f: Frame): FrameResult {
+        lastFrameNs?.let { if (f.timeNs - it > config.trackBreakNs) tracker.reset() }
+        lastFrameNs = f.timeNs
         val ids = tracker.update(f.u, f.v, f.n)
         lastShiftPx = kotlin.math.hypot(tracker.lastShiftX, tracker.lastShiftY)
         val logp = DoubleArray(3 * f.n)
@@ -429,6 +441,9 @@ class ColorScanSession(
         if (config.logIdentifications) identLog.add(longArrayOf(frameCount, id.trackId.toLong(), id.led.toLong(), id.firstStep, id.lastStep, 1L))
         return id.led
     }
+
+    /** Camera -> world rotation (row-major; world z up) of the [index]-th keyframe, if known. */
+    fun keyframeWorldFromCamera(index: Int): DoubleArray? = stored[index].worldFromCamera?.copyOf()
 
     /** Up (unit, camera coordinates) at the [index]-th keyframe from its orientation, if known. */
     fun keyframeGravityUpCam(index: Int): DoubleArray? =

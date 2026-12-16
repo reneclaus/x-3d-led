@@ -1,6 +1,11 @@
 package com.x3dled.app.ui.scan
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -11,6 +16,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.data.TreeProfileStore
+import com.x3dled.app.scan.LiveColorScan
+import com.x3dled.app.scan.ScanUiState
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.colorscan.ScanKeyframes
@@ -44,7 +51,9 @@ class ScanScreenTest {
 
         composeRule.onNodeWithTag("scan_grant_camera").assertIsDisplayed()
         composeRule.onNodeWithTag("scan_no_wled").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("scan_start").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("scan_start").assertIsNotEnabled()
+        composeRule.onNodeWithTag("scan_pause").assertIsNotEnabled()
+        composeRule.onNodeWithTag("scan_inspect").assertIsNotEnabled()
         composeRule.onNodeWithTag("scan_open_connect").performScrollTo().performClick()
         assertEquals(1, openedConnect)
     }
@@ -59,7 +68,7 @@ class ScanScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("scan_keep_raw").performScrollTo().assertIsOn().performClick()
+        composeRule.onNodeWithTag("scan_keep_raw").assertIsOn().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scan_keep_raw").assertIsOff()
         assertFalse(vm.state.value.keepRawRecording)
@@ -105,5 +114,54 @@ class ScanScreenTest {
         composeRule.waitUntil(5_000) { vm.state.value.rescan == null }
         assertNull(store.rescanTarget.value)
         composeRule.onNodeWithTag("scan_rescan_banner").assertDoesNotExist()
+    }
+
+    private class RecordingActions : ScanActions {
+        val calls = ArrayList<String>()
+        override fun startScan() { calls.add("start") }
+        override fun stopScan() { calls.add("finish") }
+        override fun pauseScan() { calls.add("pause") }
+        override fun resumeScan() { calls.add("resume") }
+        override fun setInspecting(on: Boolean) { calls.add("inspect $on") }
+        override fun setKeepRawRecording(keep: Boolean) = Unit
+        override fun cancelRescan() = Unit
+        override fun deleteTake(name: String) = Unit
+    }
+
+    @Test
+    fun whileScanningPauseResumeInspectAndFinishDoWhatTheySay() {
+        val actions = RecordingActions()
+        var state by mutableStateOf(
+            ScanUiState(previewing = true, scanning = true, wledLabel = "Tree · 3 LEDs", live = LiveColorScan.Snapshot(ledCount = 3, captured = 1, weak = 1, unseen = 1))
+        )
+        composeRule.setContent {
+            X3dLedTheme { ScanPage(state = state, actions = actions, onClose = {}, onOpenConnect = {}) }
+        }
+        // Scanning: the guide views and progress show, Inspect waits for a pause, the page can't be left.
+        composeRule.onNodeWithTag("scan_side_view").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_top_view").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_progress").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_close").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_inspect").assertIsNotEnabled()
+        composeRule.onNodeWithTag("scan_pause").assertTextEquals("Pause").performClick()
+        state = state.copy(paused = true)
+        composeRule.onNodeWithTag("scan_pause").assertTextEquals("Resume")
+        composeRule.onNodeWithTag("scan_inspect").assertIsEnabled().performClick()
+        state = state.copy(inspecting = true)
+        composeRule.onNodeWithTag("scan_inspect_key").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_inspect").performClick()
+        composeRule.onNodeWithTag("scan_pause").performClick()
+        composeRule.onNodeWithTag("scan_finish").performClick()
+        assertEquals(listOf("pause", "inspect true", "inspect false", "resume", "finish"), actions.calls)
+    }
+
+    @Test
+    fun inspectShowsLocalizedGreenPartialYellowAndTheRestRed() {
+        val rgb = com.x3dled.app.scan.ScanController.inspectFrame(4, byteArrayOf(2, 1, 0))
+        fun led(i: Int) = Triple(rgb[3 * i].toInt() and 255, rgb[3 * i + 1].toInt() and 255, rgb[3 * i + 2].toInt() and 255)
+        assertEquals(Triple(0, 200, 30), led(0))
+        assertEquals(Triple(230, 150, 0), led(1))
+        assertEquals(Triple(230, 20, 0), led(2))
+        assertEquals("no coverage yet: not found", Triple(230, 20, 0), led(3))
     }
 }

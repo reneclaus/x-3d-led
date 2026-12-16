@@ -20,10 +20,11 @@ import java.net.InetAddress
 class ScanLedDriver(
     private val host: String,
     private val port: Int,
-    private val ledCount: Int,
+    val ledCount: Int,
     private val settings: ColorScanSettings
 ) {
-    private class Code(val writer: TakeIo.WledWriter?, val startNs: Long)
+    /** A run of code steps from [firstStep], the first sent at [startNs]. */
+    private class Code(val writer: TakeIo.WledWriter?, val startNs: Long, val firstStep: Long)
 
     @Volatile private var running = false
 
@@ -31,6 +32,12 @@ class ScanLedDriver(
 
     /** Idle frame: steady white (aiming) or off. */
     @Volatile var aimLights = true
+
+    /** Shown instead of the idle frame while set (RGB per LED, e.g. the scan's progress on the tree). */
+    @Volatile var idleFrame: ByteArray? = null
+
+    /** The code run that [pauseCode] stopped, for [resumeCode]. */
+    @Volatile private var paused: Code? = null
 
     @Volatile var sentSteps = 0L
         private set
@@ -69,12 +76,36 @@ class ScanLedDriver(
     fun startCode(writer: TakeIo.WledWriter?) {
         sentSteps = 0
         maxLateMs = 0.0
-        code = Code(writer, SystemClock.elapsedRealtimeNanos() + 20_000_000L)
+        paused = null
+        code = Code(writer, SystemClock.elapsedRealtimeNanos() + 20_000_000L, 0)
     }
 
     /** Returns once no further code step will be written. */
     fun stopCode() {
-        synchronized(lock) { code = null }
+        synchronized(lock) {
+            code = null
+            paused = null
+        }
+    }
+
+    /** Stops the code until [resumeCode]; the idle frame shows meanwhile. */
+    fun pauseCode() {
+        synchronized(lock) {
+            paused = code ?: return
+            code = null
+        }
+    }
+
+    /**
+     * Continues a paused code with the next step: step numbers stay consecutive (the decoder
+     * needs them so), with a gap in their send times.
+     */
+    fun resumeCode() {
+        synchronized(lock) {
+            val p = paused ?: return
+            paused = null
+            code = Code(p.writer, SystemClock.elapsedRealtimeNanos() + 20_000_000L, sentSteps)
+        }
     }
 
     fun stop() {
@@ -103,6 +134,7 @@ class ScanLedDriver(
             }
         val periodNs = (1e9 / settings.stepHz).toLong()
         var lastIdleNs = 0L
+        var lastIdleFrame: ByteArray? = null
         var active: Code? = null
         var step = 0L
         try {
@@ -111,9 +143,11 @@ class ScanLedDriver(
                 if (c == null) {
                     active = null
                     val now = SystemClock.elapsedRealtimeNanos()
-                    if (now - lastIdleNs > 400_000_000L) {
+                    val frame = idleFrame
+                    if (now - lastIdleNs > 400_000_000L || frame !== lastIdleFrame) {
                         lastIdleNs = now
-                        pattern.renderSolid(aimLights, rgb)
+                        lastIdleFrame = frame
+                        if (frame != null && frame.size == rgb.size) frame.copyInto(rgb) else pattern.renderSolid(aimLights, rgb)
                         send(socket, addr)
                     }
                     Thread.sleep(5)
@@ -121,9 +155,9 @@ class ScanLedDriver(
                 }
                 if (active !== c) {
                     active = c
-                    step = 0
+                    step = c.firstStep
                 }
-                val target = c.startNs + step * periodNs
+                val target = c.startNs + (step - c.firstStep) * periodNs
                 waitUntil(target)
                 synchronized(lock) {
                     if (code === c) {

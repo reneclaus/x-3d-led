@@ -13,6 +13,7 @@ import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.colorscan.ColorCodePattern
+import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
@@ -54,8 +55,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-/** A point on the portrait preview (0..1 coordinates); [size] is a radius in sensor pixels. */
-data class ScanDot(val x: Float, val y: Float, val size: Float)
+/**
+ * A point on the portrait preview (0..1 coordinates); [size] is a radius in sensor pixels;
+ * [state] the LED's [com.x3dled.core.colorscan.ColorScanSession.coverage], or -1 if unknown.
+ */
+data class ScanDot(val x: Float, val y: Float, val size: Float, val state: Int = -1)
 
 /** A raw recording kept on the phone for desktop replay. */
 data class ScanTakeInfo(val name: String, val sizeBytes: Long, val durationSec: Double?)
@@ -97,6 +101,10 @@ data class ScanUiState(
     val error: String? = null,
     val previewing: Boolean = false,
     val scanning: Boolean = false,
+    /** A scan is under way but paused: no code on the tree, frames ignored. */
+    val paused: Boolean = false,
+    /** Paused, and the tree shows each LED's progress ([ScanController.setInspecting]). */
+    val inspecting: Boolean = false,
     val finishing: Boolean = false,
     val solving: Boolean = false,
     val elapsedSec: Double = 0.0,
@@ -159,6 +167,13 @@ class ScanController(
     // Current scan.
     @Volatile private var scanning = false
 
+    @Volatile private var paused = false
+
+    /** Frames before this (sensor time) are ignored: taken while paused, or before the resumed code shows. */
+    @Volatile private var framesFromNs = 0L
+    private var pauseStartNs = 0L
+    private var pausedNs = 0L
+
     @Volatile private var live: LiveColorScan? = null
     private var scanStartNs = 0L
     private var takeDir: File? = null
@@ -191,6 +206,13 @@ class ScanController(
     init {
         scope.launch {
             treeProfileStore.rescanTarget.collect { id -> loadRescanTarget(id) }
+        }
+        // Connected from this page (the connect panel): drive the tree without reopening the camera.
+        scope.launch {
+            wledRepository.connectionState.collect { st ->
+                if (st !is ConnectionState.Connected) return@collect
+                opMutex.withLock { if (_state.value.previewing && driver == null) startLedDriver() }
+            }
         }
     }
 
@@ -384,6 +406,9 @@ class ScanController(
             return
         }
         scanStartNs = SystemClock.elapsedRealtimeNanos()
+        paused = false
+        pausedNs = 0L
+        framesFromNs = 0L
         captureCount = 0
         val sc =
             LiveColorScan(
@@ -425,16 +450,19 @@ class ScanController(
             writeMeta(dir, meta!!)
         }
         p.blobSink = { fb ->
-            sc.onFrame(fb)
-            submit {
-                blobWriter?.write(
-                    fb.timestampNs,
-                    fb.frameSeq,
-                    fb.nWritten,
-                    fb.nDetected,
-                    fb.procMs,
-                    fb.blobs
-                )
+            // Paused: the frames are neither decoded nor recorded (the frame gap ends every track).
+            if (!paused && fb.timestampNs >= framesFromNs) {
+                sc.onFrame(fb)
+                submit {
+                    blobWriter?.write(
+                        fb.timestampNs,
+                        fb.frameSeq,
+                        fb.nWritten,
+                        fb.nDetected,
+                        fb.procMs,
+                        fb.blobs
+                    )
+                }
             }
         }
         imu.grvListener = sc::onGameRotationVector
@@ -459,6 +487,61 @@ class ScanController(
         scope.launch { stopScanInternal() }
     }
 
+    /**
+     * Pauses the scan: the tree stops playing the code (it shows the idle white, or the progress
+     * while [setInspecting]) and frames are ignored until [resumeScan]. What was found so far stays.
+     */
+    fun pauseScan() {
+        scope.launch {
+            opMutex.withLock {
+                if (!scanning || paused) return@withLock
+                paused = true
+                pauseStartNs = SystemClock.elapsedRealtimeNanos()
+                driver?.pauseCode()
+                event("scan", "pause")
+                _state.update { it.copy(paused = true, status = "Paused", identifiedDots = emptyList(), hintDots = emptyList()) }
+            }
+        }
+    }
+
+    fun resumeScan() {
+        scope.launch {
+            opMutex.withLock {
+                if (!scanning || !paused) return@withLock
+                driver?.idleFrame = null
+                val now = SystemClock.elapsedRealtimeNanos()
+                pausedNs += now - pauseStartNs
+                // The first resumed step goes out 20 ms from now and shows ~25 ms later; a frame
+                // before that would credit the idle colors to the last step before the pause.
+                framesFromNs = now + RESUME_SETTLE_NS
+                paused = false
+                driver?.resumeCode()
+                event("scan", "resume")
+                _state.update { it.copy(paused = false, inspecting = false, status = "Scanning") }
+            }
+        }
+    }
+
+    /**
+     * While paused: shows on the tree which LEDs are localized (green), identified but not yet
+     * localized (yellow) or not identified (red), so the user can see where to point next.
+     */
+    fun setInspecting(on: Boolean) {
+        scope.launch {
+            opMutex.withLock {
+                val d = driver
+                if (on && (!paused || d == null)) return@withLock
+                val cov = live?.snapshot?.coverage
+                d?.idleFrame = if (on) inspectFrame(d.ledCount, cov) else null
+                _state.update { it.copy(inspecting = on) }
+            }
+        }
+    }
+
+    /** Scan time so far, without pauses. */
+    private fun elapsedNs(now: Long): Long =
+        now - scanStartNs - pausedNs - (if (paused) now - pauseStartNs else 0L)
+
     /** Runs [task] on the writer thread; drops it once the take is closing. */
     private fun submit(task: () -> Unit) {
         try {
@@ -470,9 +553,12 @@ class ScanController(
     private suspend fun stopScanInternal() {
         opMutex.withLock {
             if (!scanning) return@withLock
+            if (paused) pausedNs += SystemClock.elapsedRealtimeNanos() - pauseStartNs
             scanning = false
-            _state.update { it.copy(finishing = true, status = "Finishing…") }
+            paused = false
+            _state.update { it.copy(finishing = true, paused = false, inspecting = false, status = "Finishing…") }
             val d = driver
+            d?.idleFrame = null
             d?.stopCode()
             d?.stepListener = null
             d?.ledStates = null
@@ -497,6 +583,7 @@ class ScanController(
             captureOut = null
             wledWriter = null
             val durationSec = (SystemClock.elapsedRealtimeNanos() - scanStartNs) / 1e9
+            val scanSec = (SystemClock.elapsedRealtimeNanos() - scanStartNs - pausedNs) / 1e9
             synchronized(this) {
                 runCatching { eventsOut?.close() }
                 eventsOut = null
@@ -507,6 +594,7 @@ class ScanController(
                 val summary =
                     buildJsonObject {
                         put("durationSec", durationSec)
+                        put("scanningSec", scanSec)
                         put("captureResults", captureCount)
                         put("processedFrames", p?.processedFrames ?: 0)
                         put("ledSteps", d?.sentSteps ?: 0)
@@ -760,18 +848,16 @@ class ScanController(
                     val snap = live?.snapshot
                     val identified = ArrayList<ScanDot>()
                     val hints = ArrayList<ScanDot>()
-                    if (snap != null && p != null) {
+                    if (snap != null && p != null && !paused) {
                         for (k in 0 until snap.identifiedUv.size / 2) {
+                            val led = snap.identifiedLeds.getOrElse(k) { -1 }
                             identified.add(
                                 toPortrait(
                                     p,
                                     snap.identifiedUv[2 * k],
-                                    snap.identifiedUv[
-                                        2 *
-                                            k +
-                                            1
-                                    ],
-                                    4f
+                                    snap.identifiedUv[2 * k + 1],
+                                    4f,
+                                    if (led >= 0) snap.coverage.getOrElse(led) { -1 }.toInt() else -1
                                 )
                             )
                         }
@@ -786,7 +872,7 @@ class ScanController(
                     val err = p?.error ?: camera?.error ?: d?.error
                     _state.update {
                         it.copy(
-                            elapsedSec = if (scanning) (now - scanStartNs) / 1e9 else 0.0,
+                            elapsedSec = if (scanning) elapsedNs(now) / 1e9 else 0.0,
                             camFps = camFpsEma,
                             procFps = procFps,
                             procMs = p?.lastProcMs ?: 0f,
@@ -805,12 +891,13 @@ class ScanController(
     }
 
     /** Sensor pixel -> portrait preview coordinates (the preview is the sensor image rotated). */
-    private fun toPortrait(p: ScanGlPipeline, u: Float, v: Float, size: Float): ScanDot {
+    private fun toPortrait(p: ScanGlPipeline, u: Float, v: Float, size: Float, state: Int = -1): ScanDot {
         val rot270 = p.sensorOrientation == 270
         return ScanDot(
             x = if (rot270) v / p.height else 1f - v / p.height,
             y = if (rot270) 1f - u / p.width else u / p.width,
-            size = size
+            size = size,
+            state = state
         )
     }
 
@@ -988,9 +1075,31 @@ class ScanController(
         }
     }
 
-    private companion object {
-        const val TAG = "ScanController"
-        const val KEY_KEEP_RAW = "keepRawRecording"
-        val prettyJson = Json { prettyPrint = true }
+    companion object {
+        /**
+         * The tree's progress frame for Inspect: localized LEDs green, identified ones yellow,
+         * the rest red (as on the Trees page's "Show on tree": found green, not found red).
+         */
+        fun inspectFrame(ledCount: Int, coverage: ByteArray?): ByteArray {
+            val rgb = ByteArray(3 * ledCount)
+            for (i in 0 until ledCount) {
+                val c = when (coverage?.getOrNull(i)?.toInt()) {
+                    ColorScanSession.CAPTURED -> INSPECT_LOCALIZED
+                    ColorScanSession.WEAK -> INSPECT_PARTIAL
+                    else -> INSPECT_UNSEEN
+                }
+                for (k in 0 until 3) rgb[3 * i + k] = c[k].toByte()
+            }
+            return rgb
+        }
+
+        private val INSPECT_LOCALIZED = intArrayOf(0, 200, 30)
+        private val INSPECT_PARTIAL = intArrayOf(230, 150, 0)
+        private val INSPECT_UNSEEN = intArrayOf(230, 20, 0)
+
+        private const val TAG = "ScanController"
+        private const val RESUME_SETTLE_NS = 150_000_000L
+        private const val KEY_KEEP_RAW = "keepRawRecording"
+        private val prettyJson = Json { prettyPrint = true }
     }
 }

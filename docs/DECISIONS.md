@@ -230,11 +230,16 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 
 ### S10. Coverage feedback
 - **Decision**: An LED counts as captured once the live map localizes it; before the map runs, at
-  least 5 keyframes with views spread over 12° or more. Yellow rings mark the rest. The slow-down
-  warning starts at 600 px/s of image motion.
+  least 5 keyframes with views spread over 12° or more. On the camera, identified LEDs are green
+  (localized) or yellow, and dashed rings mark the LEDs not yet captured; a vertical bar counts
+  localized, partial and unseen LEDs. Below the camera, a side view from where the phone is and a
+  top view turned so the user is at the bottom show the live map with the missing LEDs
+  (`ScanGuide`); they turn every frame with the IMU heading, tied to the map by the registered
+  keyframes. The slow-down warning starts at 600 px/s of image motion.
 - **Why**: Ray spread predicts placement quality (under 3° not placed); at 1 ms exposure decode
   yield only drops from 0.44 to 0.38 up to 700 px/s, so a 300 px/s warning was too strict.
-  (HISTORY 6.24, 6.25, 6.28)
+  The map lags the camera by a second or two; the IMU heading does not. (HISTORY 6.24, 6.25,
+  6.28, 6.61)
 
 ### S11. Rescan is a joint solve with stored keyframes
 - **Decision**: A scanned tree keeps its keyframes (`ScanKeyframes`, at most 2400, earlier scans
@@ -250,10 +255,19 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 - **Why**: A solve that took 11.5 s took 226 s when the user switched apps. (HISTORY 6.32)
 
 ### S13. Raw recordings on by default
-- **Decision**: "Keep raw recording" (on by default) writes each scan as a take
+- **Decision**: In debug builds, the record toggle at the scan page's top right (on by default) writes each scan as a take
   (`x3dled-take-v1`: blobs, LED frames, capture results, IMU) that replays with
   `:core:runColorScan` and `sim.colorscan`.
 - **Why**: Every real scan can become a test case (G2). (HISTORY 6.26)
+
+### S14. Pause keeps the scan; Inspect shows it on the tree
+- **Decision**: Pause stops the code and ignores frames without ending the scan; Resume continues
+  the code with the next step number (steps stay consecutive) and takes frames again 150 ms later.
+  Frames more than 1 s apart end every track. While paused, Inspect lights the tree by coverage:
+  localized green, identified yellow, not identified red (the Trees page's "Show on tree" colors).
+- **Why**: The decoder needs consecutive steps, and a track carried across a pause would join two
+  LEDs that happen to sit at the same image place before and after. Seeing the missing LEDs on the
+  real tree tells the user where to point next. (HISTORY 6.61)
 
 ---
 

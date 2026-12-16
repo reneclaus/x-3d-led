@@ -117,7 +117,10 @@ fun X3dLedApp(modifier: Modifier = Modifier, containerOverride: AppContainer? = 
                     viewModel = vm,
                     onTreeSaved = ::leaveScan,
                     onClose = ::leaveScan,
-                    onOpenConnect = { showConnect = true }
+                    onOpenConnect = { showConnect = true },
+                    topBarActions = {
+                        ConnectButton(connected = connected, onClick = { showConnect = true })
+                    }
                 )
             }
         }

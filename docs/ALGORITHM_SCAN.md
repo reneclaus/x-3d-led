@@ -85,7 +85,8 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 
 - `BlobTracker`: each frame's motion is one global image shift (median displacement of mutual
   nearest neighbors). Tracks are predicted along it and take the closest blob within a few
-  pixels; a track survives 3 missed frames.
+  pixels; a track survives 3 missed frames. Frames more than 1 s apart (a paused scan) end every
+  track, so a blob near an old track's place after the pause starts a new one.
 - `ColorModel`: a Gaussian per color on the halo chromaticity (r, g) / (r + g + b) gives each
   blob a log-posterior for red, green and blue.
 
@@ -146,7 +147,8 @@ without). Replayed on five real scans:
 `ColorScanSession` stores a keyframe every 100 ms: the identified LEDs in undistorted normalized
 camera coordinates, plus the camera orientation from the game rotation vector.
 
-Coverage, shown live as counts and yellow rings:
+Coverage, shown live on the progress bar, as colored dots and dashed rings on the camera, and in
+the guide views below:
 
 - Per LED, the widest angle between its world viewing rays (rotation from the IMU, direction from
   the image). This is parallax: panning while standing still does not add to it.
@@ -154,8 +156,42 @@ Coverage, shown live as counts and yellow rings:
   and if the map fails: identified in at least 5 keyframes with a spread of at least 12°
   (without IMU data: 5 keyframes over 2 s). Under about 3° an LED is not placed; 3–10° gives
   the 3–6 cm errors (HISTORY 6.25).
-- Yellow rings mark not-yet-captured LEDs in the image, interpolated between identified strand
-  neighbors.
+- Identified LEDs in the latest frame are green dots once localized (only anchors are lit by
+  then) and yellow until they are. Dashed rings mark not-yet-captured LEDs in the image,
+  interpolated between identified strand neighbors.
+
+### Guide views (HISTORY 6.61)
+
+Below the camera, two drawings of the live map show where LEDs are still missing (`ScanGuide`,
+built by `LiveMapper.guide()` at most twice a second):
+
+- **Tree frame**: the map's points (those most of whose views agree) turned so that up is z.
+  Up is the gravity of the registered keyframes, rotated into the map by their poses and averaged
+  (section 8); a rescan's map is already in the tree frame, so z serves until keyframes register.
+  Meters once the LED spacing gives the scale; the origin is on the median axis at the
+  2nd-percentile height. An LED without a point is placed along the strand between its nearest
+  placed neighbors (linearly; only within 20 steps of one), so missing LEDs still show roughly
+  where they are.
+- **Heading**: the map lags the camera by a second or two, but the game rotation vector does not.
+  For the latest 20 oriented, registered keyframes the camera's forward axis has an azimuth in
+  the tree frame (from the pose) and one in the IMU's world (from the rotation vector); their
+  circular mean difference turns every frame's IMU heading into a tree-frame azimuth. The IMU
+  heading drifts slowly, and the offset follows it. On a replayed real take
+  (`lab_20261210_105600`), an LED's offset to the viewer's right in the side view correlates
+  0.95–0.995 with its place in the image along the IMU's horizontal right.
+- **Side view**: orthographic from the direction the camera faces; near LEDs bright, far LEDs dim,
+  not-yet-identified LEDs as dashed rings on top.
+- **Top view**: from above, turned so that the camera faces up the screen; the user is the marker at
+  the bottom of the outer ring, and the spokes are fixed to the tree, so they turn as the user walks.
+
+### Pause and Inspect (HISTORY 6.61)
+
+Pause stops the code (the tree shows the idle white) and ignores frames; the session, the live map
+and the recording continue after Resume. The driver resumes with the next step number, so steps
+stay consecutive with a gap in their send times, and frames are taken again only 150 ms after
+Resume, when the first resumed step has shown. The gap in frames ends every track (section 4).
+While paused, Inspect shows each LED's coverage on the tree: localized green, identified yellow,
+not identified red.
 
 ## 7. Structure from Motion
 
@@ -271,7 +307,7 @@ profile: LED ids, normalized image coordinates and gravity per keyframe, about 0
 "Rescan" on the Trees page makes the next scan add to them:
 
 - LEDs the earlier solve placed from their own views count as captured from the start, so the
-  counts and yellow rings point only at the LEDs that still need views (not placed or
+  counts and dashed rings point only at the LEDs that still need views (not placed or
   strand-assisted). On the tree they start dark, except anchors.
 - The live map starts from the tree's stored map, so the new walk registers from its first
   keyframes even though most LEDs are dark.
