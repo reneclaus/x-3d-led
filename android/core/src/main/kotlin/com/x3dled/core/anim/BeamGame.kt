@@ -2,7 +2,6 @@ package com.x3dled.core.anim
 
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
-import com.x3dled.core.phonetrack.TrackingVisibility
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.floor
@@ -16,39 +15,75 @@ import kotlin.random.Random
  * preview's own beam for when no phone tracker runs.
  */
 internal object BeamGame {
-    /** The dim cool glow on the whole tree (as the flashlight's default background glow). */
-    private const val AMBIENT = 0.1
+    /**
+     * The glow on the whole tree per channel (0..255, before brightness): the glow parameters'
+     * color and level, raised [find] (0..1) towards a neutral find level while the tracker looks
+     * for the tree.
+     */
+    fun glow(params: AnimationParams, find: Double): DoubleArray {
+        val g = TrackingParams.glowRgb(params)
+        return DoubleArray(3) { FlashlightAnimation.towardsFind(g[it], find.coerceIn(0.0, 1.0)) }
+    }
 
-    /** The level the glow rises to while the tracker looks for the tree (as the flashlight's). */
-    private const val FIND_LEVEL = 110.0
+    /** The beam's color at its level (0..255 a channel, before brightness). */
+    fun beamRgb(params: AnimationParams): DoubleArray {
+        val c = params.color("beamColor")
+        val l = params.beamBrightness.toDouble().coerceIn(0.0, 1.0)
+        return doubleArrayOf(c.r * l, c.g * l, c.b * l)
+    }
 
-    /** The background glow per channel (0..255, before brightness), raised [find] (0..1) towards the find level. */
-    fun glow(find: Double): DoubleArray =
-        doubleArrayOf(
-            TrackingVisibility.towards(40.0 * AMBIENT, FIND_LEVEL, find),
-            TrackingVisibility.towards(70.0 * AMBIENT, FIND_LEVEL, find),
-            TrackingVisibility.towards(160.0 * AMBIENT, FIND_LEVEL, find)
+    /**
+     * The phone's beam: a cone [half] radians wide on each side of its axis, or (with [cylinder]) a
+     * straight beam of [radius] meters. Its edge is soft over [SOFT] of that width on each side.
+     */
+    class Beam(val cylinder: Boolean, val half: Double, val radius: Double) {
+        private val width = if (cylinder) radius else half
+        private val soft = width * SOFT
+
+        /** How much of the beam from [a] falls on the point ([x], [y], [z]): 1 inside, 0 outside, smooth across the edge. */
+        fun weight(x: Double, y: Double, z: Double, a: FlashlightAim): Double {
+            val vx = x - a.ox
+            val vy = y - a.oy
+            val vz = z - a.oz
+            val off =
+                if (cylinder) {
+                    val s = vx * a.dx + vy * a.dy + vz * a.dz
+                    if (s <= 0) return 0.0
+                    sqrt((vx * vx + vy * vy + vz * vz - s * s).coerceAtLeast(0.0))
+                } else {
+                    val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
+                    acos(((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0))
+                }
+            return when {
+                off <= width - soft -> 1.0
+                off >= width + soft -> 0.0
+                else -> smooth((width + soft - off) / (2 * soft))
+            }
+        }
+
+        /**
+         * How far the nearest part of a sphere at [c] of radius [r] is from the beam's axis, as a
+         * share of the beam's half-width: 0 when the axis passes through it, 1 at the beam's edge.
+         */
+        fun offShare(a: FlashlightAim, c: DoubleArray, r: Double): Double =
+            if (cylinder) {
+                val s = (c[0] - a.ox) * a.dx + (c[1] - a.oy) * a.dy + (c[2] - a.oz) * a.dz
+                if (s <= -r) Double.MAX_VALUE else (axisDistance(a, c) - r).coerceAtLeast(0.0) / width
+            } else {
+                offAxis(a, c, r) / width
+            }
+    }
+
+    /** The beam [params] describe, on the tree [b] (a cylinder's diameter is a share of its height). */
+    fun beam(params: AnimationParams, b: TreeBounds): Beam =
+        Beam(
+            params.beamCylinder,
+            Math.toRadians(params.beamAngleDeg.toDouble().coerceIn(0.5, 120.0) / 2),
+            params.beamDiameter.toDouble().coerceIn(0.005, 2.0) * b.zMax / 2
         )
 
-    /** The beam's half-angle and the width of its soft edge (radians). */
-    fun cone(params: AnimationParams): Pair<Double, Double> {
-        val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
-        return half to half * 0.35
-    }
-
-    /** How much of the beam from [a] falls on the point ([x], [y], [z]): 1 inside, 0 outside, smooth across the edge. */
-    fun coneWeight(x: Double, y: Double, z: Double, a: FlashlightAim, half: Double, soft: Double): Double {
-        val vx = x - a.ox
-        val vy = y - a.oy
-        val vz = z - a.oz
-        val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
-        val angle = acos(((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0))
-        return when {
-            angle <= half - soft -> 1.0
-            angle >= half + soft -> 0.0
-            else -> smooth((half + soft - angle) / (2 * soft))
-        }
-    }
+    /** The width of a beam's soft edge on each side, as a share of its half-width. */
+    private const val SOFT = 0.35
 
     /**
      * The angle (radians) between the beam's axis and the nearest part of a sphere at [c] of

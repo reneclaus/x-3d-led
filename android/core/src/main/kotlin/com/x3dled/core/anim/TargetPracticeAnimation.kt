@@ -34,31 +34,85 @@ object TargetPracticeAnimation : LedAnimation {
 
     override val usesPhonePose: Boolean = true
 
-    override val defaults: AnimationParams = AnimationParams(flashlightConeDeg = 12f)
+    override val defaults: AnimationParams =
+        AnimationParams(beamBrightness = 0.47f, beamColorHue = 36f, beamColorSaturation = 0.17f, glowBrightness = 0.065f)
 
-    val BEAM_WIDTH =
-        ParamSpec(
-            "flashlightConeDeg",
-            "Beam Width",
-            "Half-angle of the beam; narrower is harder to aim.",
-            min = 4f,
-            max = 40f,
-            display = ParamDisplay.DEGREES
-        )
-    val TARGET_SIZE =
-        ParamSpec("targetSize", "Target Size", "How big the ball is.", min = 0.06f, max = 0.3f, display = ParamDisplay.CENTIMETERS)
-    val AIM_TIME =
-        ParamSpec(
-            "targetAimSec",
-            "Aim Time",
-            "How long the beam must stay on the ball before it bursts.",
-            min = 0.5f,
-            max = 6f,
-            display = ParamDisplay.TENTHS_OF_SECONDS
-        )
+    private const val TARGET = "Target"
+    private const val EXPLOSION = "Explosion"
 
     override val parameters: List<ParamSpec> =
-        listOf(ParamSpec.BRIGHTNESS, BEAM_WIDTH, TARGET_SIZE, AIM_TIME, ParamSpec.PALETTE)
+        listOf(
+            TrackingParams.brightness("Scales everything on the tree: beam, target, explosion and glow."),
+            *TrackingParams.beamShape(
+                cylinder = "Off: a cone that widens with distance. On: a straight beam, the same width near and far, " +
+                    "so aiming feels the same from any distance.",
+                angle = "How wide the cone spreads, edge to edge. The ball charges while it is inside the inner " +
+                    "half of the beam, so a narrower beam is harder to aim.",
+                diameter = "How wide the straight beam is. The ball charges while it is inside the inner half of " +
+                    "the beam, so a narrower beam is harder to aim."
+            ).toTypedArray(),
+            TrackingParams.beamBrightness("How bright the beam is. Keep it dimmer than the target so the ball stands out in it."),
+            TrackingParams.beamColor("The beam's color: low saturation is white light, high saturation a strong color."),
+            ParamSpec(
+                "targetSize",
+                "Target Size",
+                "The ball's radius. A bigger ball is easier to keep in the beam.",
+                min = 0.06f,
+                max = 0.3f,
+                display = ParamDisplay.CENTIMETERS,
+                section = TARGET
+            ),
+            ParamSpec(
+                "targetAimSec",
+                "Aim Time",
+                "How long the beam must stay on the ball before it bursts. Looking away drains the charge at half that rate.",
+                min = 0.5f,
+                max = 6f,
+                display = ParamDisplay.TENTHS_OF_SECONDS,
+                section = TARGET
+            ),
+            ParamSpec(
+                "targetBrightness",
+                "Target Brightness",
+                "How bright the ball glows. It brightens further as it charges.",
+                display = ParamDisplay.PERCENT,
+                section = TARGET
+            ),
+            ParamSpec(
+                "palette",
+                "Target Palette",
+                "Each new ball takes the next color from this palette.",
+                kind = ParamKind.PALETTE,
+                section = TARGET
+            ),
+            ParamSpec(
+                "explosionSize",
+                "Explosion Size",
+                "How far the sparks fly out from the ball when it bursts.",
+                min = 0.15f,
+                max = 1.2f,
+                display = ParamDisplay.CENTIMETERS,
+                section = EXPLOSION
+            ),
+            ParamSpec(
+                "explosionBrightness",
+                "Explosion Brightness",
+                "How bright the burst's flash and sparks are.",
+                display = ParamDisplay.PERCENT,
+                section = EXPLOSION
+            ),
+            ParamSpec(
+                "explosionPalette",
+                "Explosion Palette",
+                "The sparks' colors, picked at random from this palette.",
+                kind = ParamKind.PALETTE,
+                section = EXPLOSION
+            ),
+            TrackingParams.glowBrightness(
+                "A dim light on the whole tree, behind the beam and the ball. It also helps the camera keep track of the tree."
+            ),
+            TrackingParams.glowColor("The color of the dim light on the rest of the tree.")
+        )
 
     /** As the flashlight: the background glow rises while the tracker looks for the tree. */
     val visibility = TrackingVisibility(TrackingVisibility.Policy())
@@ -79,6 +133,7 @@ object TargetPracticeAnimation : LedAnimation {
     private var burstSeed = 0L
     private var burstCenter = doubleArrayOf(0.0, 0.0, 0.0)
     private var burstSize = 0.12
+    private var burstReach = 1.0
     private val demo = BeamGame.DemoBeam()
 
     /** Seconds the beam has been on the ball, as a share of the aim time (0..1); for tests and the sim. */
@@ -162,7 +217,7 @@ object TargetPracticeAnimation : LedAnimation {
             Phase.LIVE -> {
                 val c = center ?: return newTarget(cloud, b, t, params)
                 val aimSec = params.targetAimSec.toDouble().coerceIn(0.2, 20.0)
-                val on = if (aim == null) 0.0 else aimed(aim, c, params)
+                val on = if (aim == null) 0.0 else aimed(aim, c, params, b)
                 // The ball can be charged while it fades in; it drains at half the rate.
                 charge = (charge + dt / aimSec * (on - 0.5 * (1 - on))).coerceIn(0.0, 1.0)
                 pulse += 2 * PI * (0.5 + 5.5 * charge) * dt
@@ -172,6 +227,7 @@ object TargetPracticeAnimation : LedAnimation {
                     burstSeed = rnd.nextLong()
                     burstCenter = c
                     burstSize = radius(params)
+                    burstReach = params.explosionSize.toDouble().coerceIn(0.05, 3.0) / SPARK_SPREAD
                     bursts++
                 }
             }
@@ -183,10 +239,9 @@ object TargetPracticeAnimation : LedAnimation {
      * How squarely the beam is on the ball, 0..1: fully when its nearest part is within the inner
      * half of the beam, not at all outside the beam.
      */
-    private fun aimed(aim: FlashlightAim, c: DoubleArray, params: AnimationParams): Double {
-        val (half, _) = BeamGame.cone(params)
-        val off = BeamGame.offAxis(aim, c, radius(params))
-        return BeamGame.smooth((half - off) / (0.5 * half))
+    private fun aimed(aim: FlashlightAim, c: DoubleArray, params: AnimationParams, b: TreeBounds): Double {
+        val off = BeamGame.beam(params, b).offShare(aim, c, radius(params))
+        return BeamGame.smooth((1 - off) / 0.5)
     }
 
     /**
@@ -204,8 +259,9 @@ object TargetPracticeAnimation : LedAnimation {
     private fun draw(cloud: LedCloud, t: Double, params: AnimationParams, out: RgbBuffer, aim: FlashlightAim?, find: Double) {
         val n = minOf(cloud.leds.size, out.ledCount)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-        val (half, soft) = BeamGame.cone(params)
-        val glow = BeamGame.glow(find)
+        val beam = BeamGame.beam(params, TreeBounds.of(cloud))
+        val beamRgb = BeamGame.beamRgb(params)
+        val glow = BeamGame.glow(params, find)
         val palette = ColorPalette.byId(params.paletteId)
 
         // The ball: brighter and pulsing harder as it charges, swelling a little with each pulse,
@@ -216,7 +272,7 @@ object TargetPracticeAnimation : LedAnimation {
         val q = charge
         val fade = BeamGame.smooth((t - bornT) / APPEAR_SEC)
         val amp = 0.2 + 0.6 * q
-        val level = fade * (0.55 + 0.45 * q) * (1 - amp + amp * beat)
+        val level = fade * (0.55 + 0.45 * q) * (1 - amp + amp * beat) * params.targetBrightness.toDouble().coerceIn(0.0, 1.0)
         val r = radius(params) * (1 + 0.3 * q * beat)
         val tc = palette.sample(hue, cyclic = true)
         val white = 0.4 * q * q
@@ -224,7 +280,12 @@ object TargetPracticeAnimation : LedAnimation {
         val ballG = (tc.g + (255 - tc.g) * white) * level
         val ballB = (tc.b + (255 - tc.b) * white) * level
 
-        val sparks = if (phase == Phase.BURST) sparkles(t, palette) else null
+        val sparks =
+            if (phase == Phase.BURST) {
+                sparkles(t, ColorPalette.byId(params.explosionPaletteId), params.explosionBrightness.toDouble().coerceIn(0.0, 1.0))
+            } else {
+                null
+            }
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -232,17 +293,17 @@ object TargetPracticeAnimation : LedAnimation {
                 out.setLed(i, 0, 0, 0)
                 continue
             }
-            val beam = if (aim == null) 0.0 else BeamGame.coneWeight(led.x, led.y, led.z, aim, half, soft)
-            var cr = glow[0] + BEAM_R * beam
-            var cg = glow[1] + BEAM_G * beam
-            var cb = glow[2] + BEAM_B * beam
+            val k = if (aim == null) 0.0 else beam.weight(led.x, led.y, led.z, aim)
+            var cr = glow[0] + beamRgb[0] * k
+            var cg = glow[1] + beamRgb[1] * k
+            var cb = glow[2] + beamRgb[2] * k
             if (live) {
                 val d = sqrt((led.x - c!![0]).pow(2) + (led.y - c[1]).pow(2) + (led.z - c[2]).pow(2))
-                val k = BeamGame.sphereWeight(d, r)
-                if (k > 0) {
-                    cr += ballR * k
-                    cg += ballG * k
-                    cb += ballB * k
+                val w = BeamGame.sphereWeight(d, r)
+                if (w > 0) {
+                    cr += ballR * w
+                    cg += ballG * w
+                    cb += ballB * w
                 }
             }
             if (sparks != null) {
@@ -255,8 +316,11 @@ object TargetPracticeAnimation : LedAnimation {
         }
     }
 
-    /** The burst at [t]: a white flash where the ball was, and sparks flying out, falling and twinkling. */
-    private fun sparkles(t: Double, palette: ColorPalette): Sparks? {
+    /**
+     * The burst at [t]: a white flash where the ball was, and sparks in [palette]'s colors flying
+     * out, falling and twinkling; all at [level] (0..1).
+     */
+    private fun sparkles(t: Double, palette: ColorPalette, level: Double): Sparks? {
         val age = t - burstT
         if (age < 0 || age > BURST_SEC) return null
         val n = SPARKS
@@ -267,7 +331,7 @@ object TargetPracticeAnimation : LedAnimation {
         val pg = DoubleArray(n)
         val pb = DoubleArray(n)
         val c = burstCenter
-        val reach = sqrt(burstSize / 0.12).coerceIn(0.7, 1.6)
+        val reach = burstReach
         val drift = (1 - exp(-DRAG * age)) / DRAG
         val fall = GRAVITY * (age / DRAG - (1 - exp(-DRAG * age)) / (DRAG * DRAG))
         val hot = exp(-age / 0.15)
@@ -283,13 +347,13 @@ object TargetPracticeAnimation : LedAnimation {
             pz[j] = c[2] + u * speed * drift - fall
             val left = (1 - age / life).coerceAtLeast(0.0)
             val twinkle = 0.35 + 0.65 * BeamGame.hash(burstSeed + 31 * j + 7, floor(age * 16).toLong())
-            val i = left.pow(1.3) * twinkle * 255
+            val i = left.pow(1.3) * twinkle * 255 * level
             val col = palette.sample(h(4), cyclic = true)
             pr[j] = i * (col.r + (255 - col.r) * hot) / 255
             pg[j] = i * (col.g + (255 - col.g) * hot) / 255
             pb[j] = i * (col.b + (255 - col.b) * hot) / 255
         }
-        val flash = (1 - age / FLASH_SEC).coerceAtLeast(0.0).pow(2) * 255
+        val flash = (1 - age / FLASH_SEC).coerceAtLeast(0.0).pow(2) * 255 * level
         val flashR = burstSize * (1 + 2.5 * (age / FLASH_SEC).coerceAtMost(1.0))
         return Sparks(px, py, pz, pr, pg, pb, c, flash, flashR)
     }
@@ -345,8 +409,6 @@ object TargetPracticeAnimation : LedAnimation {
     private const val DRAG = 2.5
     private const val GRAVITY = 1.2
 
-    // The beam: a warm white, dimmer than the flashlight's so the ball stands out in it.
-    private const val BEAM_R = 120.0
-    private const val BEAM_G = 112.0
-    private const val BEAM_B = 100.0
+    /** How far the sparks fly on average (m) at a reach of 1: their mean speed over the drag. */
+    private const val SPARK_SPREAD = 1.25 / DRAG
 }

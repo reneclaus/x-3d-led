@@ -19,9 +19,9 @@ import kotlin.random.Random
  * A game for the phone tracker: a ball is hidden somewhere in the tree and the phone is a
  * flashlight whose beam warms from blue through green and yellow to red as it points closer to
  * the ball (by how far the ball is from the beam's axis, scaled by [AnimationParams.seekRange]).
- * A tap on the Play page sends a shockwave out from where the beam meets the tree; if the ball
- * was in the beam, it flickers into view when the wave reaches it. Another tap fades it out and
- * hides it somewhere new.
+ * A tap on the Play page sends a search sphere, a growing shell of light, out from the phone
+ * through the tree; if the ball was in the beam, it flickers into view when the shell reaches it.
+ * Another tap fades it out and hides it somewhere new.
  *
  * With no tracker running (the 3D view alone) a beam of its own homes in on the ball and taps
  * by itself, so the game previews.
@@ -31,28 +31,86 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     override val displayName: String = "Hide and Seek"
     override val description: String =
         "A ball is hidden in the tree, and your flashlight beam turns from blue to red as it gets closer. " +
-            "Tap to send a shockwave that reveals the ball if it is in the beam; tap again to hide a new one."
+            "Tap to send a search sphere out from your phone: it reveals the ball if the ball is in the beam. " +
+            "Tap again to hide a new one."
 
     override val usesPhonePose: Boolean = true
 
-    override val defaults: AnimationParams = AnimationParams(flashlightConeDeg = 15f)
+    override val defaults: AnimationParams = AnimationParams(glowBrightness = 0.065f)
 
-    val HINT_RANGE =
-        ParamSpec(
-            "seekRange",
-            "Hint Range",
-            "How far from the ball the beam starts to warm; smaller is harder.",
-            min = 0.15f,
-            max = 1.0f,
-            display = ParamDisplay.CENTIMETERS
-        )
+    private const val BALL = "Revealed Ball"
+    private const val SPHERE = "Search Sphere"
 
     override val parameters: List<ParamSpec> =
         listOf(
-            ParamSpec.BRIGHTNESS,
-            TargetPracticeAnimation.BEAM_WIDTH,
-            TargetPracticeAnimation.TARGET_SIZE.copy(description = "How big the hidden ball is; a bigger one is easier to catch in the beam."),
-            HINT_RANGE
+            TrackingParams.brightness("Scales everything on the tree: beam, search sphere, ball and glow."),
+            *TrackingParams.beamShape(
+                cylinder = "Off: a cone that widens with distance. On: a straight beam, the same width near and far.",
+                angle = "How wide the cone spreads, edge to edge. A tap finds the ball only if some of it is in the " +
+                    "beam, so a narrower beam is harder.",
+                diameter = "How wide the straight beam is. A tap finds the ball only if some of it is in the beam, " +
+                    "so a narrower beam is harder."
+            ).toTypedArray(),
+            TrackingParams.beamBrightness("How bright the beam is. Its color is the hint: blue far from the ball, red on it."),
+            ParamSpec(
+                "seekRange",
+                "Hint Range",
+                "How far from the ball the beam starts to warm from blue towards red. Smaller is harder.",
+                min = 0.15f,
+                max = 1.0f,
+                display = ParamDisplay.CENTIMETERS,
+                section = TrackingParams.BEAM
+            ),
+            ParamSpec(
+                "targetSize",
+                "Ball Size",
+                "The hidden ball's radius, as it shows when found. A bigger ball is easier to catch in the beam.",
+                min = 0.06f,
+                max = 0.3f,
+                display = ParamDisplay.CENTIMETERS,
+                section = BALL
+            ),
+            ParamSpec(
+                "targetBrightness",
+                "Ball Brightness",
+                "How bright the ball glows once the search sphere has found it.",
+                display = ParamDisplay.PERCENT,
+                section = BALL
+            ),
+            ParamSpec(
+                "targetColor",
+                "Ball Color",
+                "The found ball's color. Pick one the beam never takes so it stands out.",
+                kind = ParamKind.COLOR,
+                section = BALL
+            ),
+            ParamSpec(
+                "sphereBrightness",
+                "Sphere Brightness",
+                "How bright the shell of light is that a tap sends out from your phone.",
+                display = ParamDisplay.PERCENT,
+                section = SPHERE
+            ),
+            ParamSpec(
+                "sphereColor",
+                "Sphere Color",
+                "The color of the shell of light a tap sends out.",
+                kind = ParamKind.COLOR,
+                section = SPHERE
+            ),
+            ParamSpec(
+                "sphereSpeed",
+                "Sphere Speed",
+                "How fast the shell grows from your phone through the tree. The ball shows when the shell reaches it.",
+                min = 0.3f,
+                max = 5f,
+                display = ParamDisplay.M_PER_SECOND,
+                section = SPHERE
+            ),
+            TrackingParams.glowBrightness(
+                "A dim light on the whole tree, behind the beam. It also helps the camera keep track of the tree."
+            ),
+            TrackingParams.glowColor("The color of the dim light on the rest of the tree.")
         )
 
     /** As the flashlight: the background glow rises while the tracker looks for the tree. */
@@ -62,14 +120,18 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
         /** Hidden: drawn like the rest of the tree. */
         HIDDEN,
 
-        /** A shockwave showed it. */
+        /** A search sphere showed it. */
         FOUND,
 
         /** Fading out, to be hidden somewhere new. */
         HIDING
     }
 
-    private class Shock(val at: DoubleArray, val t0: Double, val rgb: DoubleArray)
+    /**
+     * A search sphere: a shell of light growing from [at] (the phone) at [speed] from [t0]; the
+     * tree's LEDs lie between [near] and [far] from [at].
+     */
+    private class Shock(val at: DoubleArray, val t0: Double, val speed: Double, val near: Double, val far: Double)
 
     private val lock = Any()
     private var rnd = Random(SEED)
@@ -169,7 +231,10 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
 
     private fun radius(params: AnimationParams) = params.targetSize.toDouble().coerceIn(0.03, 0.5)
 
-    /** A tap at [t] with the beam at [aim]: a shockwave (and maybe a find), or hiding a found ball. */
+    /**
+     * A tap at [t] with the beam at [aim]: a search sphere from the phone (and a find, if the ball
+     * is in the beam, when the sphere reaches it), or hiding a found ball.
+     */
     private fun tap(cloud: LedCloud, b: TreeBounds, t: Double, params: AnimationParams, aim: FlashlightAim?) {
         when (phase) {
             Phase.FOUND -> {
@@ -179,11 +244,20 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             Phase.HIDING -> {}
             Phase.HIDDEN -> {
                 if (aim == null) return
-                val at = BeamGame.hitPoint(cloud, aim, b)
-                shocks.add(Shock(at, t, heatColor(heat(aim, params))))
-                val (half, _) = BeamGame.cone(params)
-                if (revealAt.isNaN() && BeamGame.offAxis(aim, center, radius(params)) <= half) {
-                    revealAt = t + (BeamGame.dist(at, center) - radius(params)).coerceAtLeast(0.0) / SHOCK_SPEED
+                val at = doubleArrayOf(aim.ox, aim.oy, aim.oz)
+                var near = Double.MAX_VALUE
+                var far = 0.0
+                for (led in cloud.leds) {
+                    if (led.status == LedStatus.UNSEEN) continue
+                    val d = BeamGame.dist(at, doubleArrayOf(led.x, led.y, led.z))
+                    near = minOf(near, d)
+                    far = maxOf(far, d)
+                }
+                if (near > far) return
+                val speed = params.sphereSpeed.toDouble().coerceIn(0.1, 20.0)
+                shocks.add(Shock(at, t, speed, near, far))
+                if (revealAt.isNaN() && BeamGame.beam(params, b).offShare(aim, center, radius(params)) <= 1.0) {
+                    revealAt = t + (BeamGame.dist(at, center) - radius(params)).coerceAtLeast(0.0) / speed
                 }
             }
         }
@@ -196,7 +270,7 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
             revealAt = Double.NaN
         }
         if (phase == Phase.HIDING && t - hideT >= HIDE_SEC) hide(cloud, b, params)
-        shocks.removeAll { t - it.t0 > SHOCK_SEC }
+        shocks.removeAll { it.speed * (t - it.t0) > it.far + 3 * SHOCK_WIDTH }
     }
 
     /** How close the beam points to the ball, 0 (far) to 1 (its axis through the ball's center). */
@@ -241,9 +315,14 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     private fun draw(cloud: LedCloud, t: Double, params: AnimationParams, out: RgbBuffer, aim: FlashlightAim?, find: Double) {
         val n = minOf(cloud.leds.size, out.ledCount)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-        val (half, soft) = BeamGame.cone(params)
-        val glow = BeamGame.glow(find)
-        val beamRgb = if (aim == null) DoubleArray(3) else heatColor(heat(aim, params))
+        val beam = BeamGame.beam(params, TreeBounds.of(cloud))
+        val glow = BeamGame.glow(params, find)
+        val beamLevel0 = params.beamBrightness.toDouble().coerceIn(0.0, 1.0)
+        val beamRgb = if (aim == null) DoubleArray(3) else heatColor(heat(aim, params)).also { c -> for (k in 0 until 3) c[k] *= beamLevel0 }
+        val sphere = params.color("sphereColor")
+        val sphereLevel = params.sphereBrightness.toDouble().coerceIn(0.0, 1.0)
+        val ball = params.color("targetColor")
+        val ballLevel = params.targetBrightness.toDouble().coerceIn(0.0, 1.0)
         // A found ball stands out: the beam dims while it shows.
         val shown = ballLevel(t)
         val beamLevel = 1 - 0.45 * shown.coerceAtMost(1.0)
@@ -256,28 +335,29 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
                 out.setLed(i, 0, 0, 0)
                 continue
             }
-            val beam = if (aim == null) 0.0 else BeamGame.coneWeight(led.x, led.y, led.z, aim, half, soft) * beamLevel
-            var cr = glow[0] + beamRgb[0] * beam
-            var cg = glow[1] + beamRgb[1] * beam
-            var cb = glow[2] + beamRgb[2] * beam
+            val inBeam = if (aim == null) 0.0 else beam.weight(led.x, led.y, led.z, aim) * beamLevel
+            var cr = glow[0] + beamRgb[0] * inBeam
+            var cg = glow[1] + beamRgb[1] * inBeam
+            var cb = glow[2] + beamRgb[2] * inBeam
             for (s in live) {
-                // A thin shell, whitish with a hint of the beam's color then, fading as it spreads.
-                val age = t - s.t0
+                // A thin shell growing from the phone, fading as it passes through the tree.
+                val rad = s.speed * (t - s.t0)
                 val d = sqrt((led.x - s.at[0]).pow(2) + (led.y - s.at[1]).pow(2) + (led.z - s.at[2]).pow(2))
-                val x = (d - SHOCK_SPEED * age) / SHOCK_WIDTH
+                val x = (d - rad) / SHOCK_WIDTH
                 if (x * x > 9) continue
-                val k = exp(-x * x) * (1 - age / SHOCK_SEC).coerceAtLeast(0.0).pow(1.2)
-                cr = maxOf(cr, (0.6 * 255 + 0.4 * s.rgb[0]) * k)
-                cg = maxOf(cg, (0.6 * 255 + 0.4 * s.rgb[1]) * k)
-                cb = maxOf(cb, (0.6 * 255 + 0.4 * s.rgb[2]) * k)
+                val through = ((rad - s.near) / (s.far - s.near).coerceAtLeast(0.05)).coerceIn(0.0, 1.0)
+                val k = exp(-x * x) * (1 - 0.7 * through) * sphereLevel
+                cr = maxOf(cr, sphere.r * k)
+                cg = maxOf(cg, sphere.g * k)
+                cb = maxOf(cb, sphere.b * k)
             }
             if (shown > 0) {
                 val d = sqrt((led.x - center[0]).pow(2) + (led.y - center[1]).pow(2) + (led.z - center[2]).pow(2))
-                val k = BeamGame.sphereWeight(d, r) * shown
+                val k = BeamGame.sphereWeight(d, r) * shown * ballLevel
                 if (k > 0) {
-                    cr = maxOf(cr, BALL_R * k)
-                    cg = maxOf(cg, BALL_G * k)
-                    cb = maxOf(cb, BALL_B * k)
+                    cr = maxOf(cr, ball.r * k)
+                    cg = maxOf(cg, ball.g * k)
+                    cb = maxOf(cb, ball.b * k)
                 }
             }
             BeamGame.put(out, i, cr, cg, cb, bri)
@@ -307,16 +387,9 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     }
 
     private const val SEED = 0x5EE4L
-    private const val SHOCK_SPEED = 1.4
     private const val SHOCK_WIDTH = 0.07
-    private const val SHOCK_SEC = 2.0
     private const val FLICKER_SEC = 0.8
     private const val HIDE_SEC = 1.0
-
-    // A found ball is a white with a touch of violet: apart from every color the beam takes.
-    private const val BALL_R = 235.0
-    private const val BALL_G = 215.0
-    private const val BALL_B = 255.0
 
     private const val DEMO_CYCLE = 9.0
     private val DEMO_TAPS = doubleArrayOf(3.2, 7.2)

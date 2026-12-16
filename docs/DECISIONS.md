@@ -334,10 +334,11 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
   phone owns a `TrackingVisibility` policy: a faint floor on some LEDs when its picture lights too
   few, and a find glow that rises while the tracker cannot find the tree (`GlowBoost` ramp: to full
   before the first fix; after a loss, only after 3 s and to half). Glows rise gamma-evenly (W4) and
-  each LED rounds at its own dither threshold. Nothing changes while no tracker runs.
+  each LED rounds at its own dither threshold. Nothing changes while no tracker runs. Besides
+  this, every one has a user Glow (brightness and color), always on, which the floors tint to.
 - **Why**: A dark GIF frame or a thin slice leaves too few LEDs; a dim glow is invisible in a bright
   room; a bright glow drowns the beam, so it must go soon after a fix. (HISTORY 6.36, 6.38a,
-  6.38b, 6.40, 6.42, 6.44)
+  6.38b, 6.40, 6.42, 6.44, 6.59)
 
 ### P10. Manual exposure aimed at the typical spot
 - **Decision**: Auto exposure off; the median spot is kept between 70 and 200 (120 while lost),

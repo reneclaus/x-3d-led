@@ -34,6 +34,10 @@ class AnimationParametersTest {
         buildMap {
             val base = AnimationParams()
             put("palette", base.copy(paletteId = ColorPalette.RAINBOW.id) to base.copy(paletteId = ColorPalette.FIRE.id))
+            put("explosionPalette", base.copy(explosionPaletteId = ColorPalette.RAINBOW.id) to base.copy(explosionPaletteId = ColorPalette.ICE.id))
+            for (color in listOf("beamColor", "glowColor", "targetColor", "sphereColor")) {
+                put(color, base.with("${color}Hue", 0f).with("${color}Saturation", 1f) to base.with("${color}Hue", 200f).with("${color}Saturation", 0.4f))
+            }
             listOf(
                 "brightness" to (0.3f to 1f),
                 "speed" to (0.4f to 2.5f),
@@ -44,17 +48,23 @@ class AnimationParametersTest {
                 "fireworkFadeWithSize" to (0f to 1f),
                 "snakeCount" to (1f to 5f),
                 "snakeLength" to (0.2f to 0.9f),
-                "flashlightConeDeg" to (10f to 50f),
-                "flashlightAmbient" to (0f to 0.3f),
-                "flashlightWarmth" to (0f to 1f),
+                "beamCylinder" to (0f to 1f),
+                "beamAngleDeg" to (3f to 18f),
+                "beamDiameter" to (0.05f to 0.4f),
+                "beamBrightness" to (0.3f to 1f),
+                "glowBrightness" to (0f to 0.2f),
                 "snowWindIntervalSec" to (10f to 80f),
                 "snowGustStrength" to (0.25f to 1f),
                 "sliceThickness" to (0.05f to 0.4f),
                 "sliceSpeed" to (0.15f to 0.9f),
-                "sliceGlow" to (0f to 0.3f),
                 "targetSize" to (0.08f to 0.25f),
+                "targetBrightness" to (0.3f to 1f),
                 "targetAimSec" to (0.8f to 5f),
-                "seekRange" to (0.2f to 0.9f)
+                "explosionSize" to (0.2f to 1f),
+                "explosionBrightness" to (0.3f to 1f),
+                "seekRange" to (0.2f to 0.9f),
+                "sphereBrightness" to (0.3f to 1f),
+                "sphereSpeed" to (0.8f to 3f)
             ).forEach { (key, v) -> put(key, base.with(key, v.first) to base.with(key, v.second)) }
         }
 
@@ -80,7 +90,10 @@ class AnimationParametersTest {
             // The GIF picker chooses the picture, not a value in AnimationParams.
             for (spec in anim.parameters.filter { it.kind != ParamKind.GIF }) {
                 val pair = all[spec.key] ?: error("${anim.id}: no test values for ${spec.key}")
-                assertTrue("${anim.id} lists ${spec.key} but ignores it", differs(anim, pair))
+                // A parameter shown only under a condition (a cylinder's diameter) is tried under it.
+                val cond = spec.showIf
+                val inCase = if (cond == null) pair else pair.first.with(cond.key, if (cond.on) 1f else 0f) to pair.second.with(cond.key, if (cond.on) 1f else 0f)
+                assertTrue("${anim.id} lists ${spec.key} but ignores it", differs(anim, inCase))
             }
         }
     }
@@ -91,6 +104,9 @@ class AnimationParametersTest {
             val listed = anim.parameters.map { it.key }.toSet()
             for ((key, pair) in all) {
                 if (key in listed) continue
+                // Also with a cylindrical beam, so a diameter read by mistake shows.
+                val cyl = pair.first.with("beamCylinder", 1f) to pair.second.with("beamCylinder", 1f)
+                if ("beamCylinder" in listed) assertFalse("${anim.id} reads $key but does not list it", differs(anim, cyl))
                 assertFalse("${anim.id} reads $key but does not list it", differs(anim, pair))
             }
         }

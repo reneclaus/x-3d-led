@@ -35,6 +35,46 @@ class NewAnimationsTest {
                 assertEquals("${anim.id}/${spec.key}", spec.max, p.get(spec.key), 1e-4f)
                 assertTrue(spec.description.isNotBlank())
             }
+            for (spec in anim.parameters.filter { it.kind == ParamKind.COLOR }) {
+                val p = AnimationParams().with(spec.hueKey, 123f).with(spec.saturationKey, 0.4f)
+                assertEquals("${anim.id}/${spec.hueKey}", 123f, p.get(spec.hueKey), 1e-4f)
+                assertEquals("${anim.id}/${spec.saturationKey}", 0.4f, p.get(spec.saturationKey), 1e-4f)
+            }
+            for (spec in anim.parameters.filter { it.kind == ParamKind.PALETTE }) {
+                assertEquals(ColorPalette.ICE.id, AnimationParams().withPalette(spec.key, ColorPalette.ICE.id).palette(spec.key))
+            }
+        }
+    }
+
+    @Test
+    fun theBeamAngleRunsToTwentyDegreesInHalfDegreeSteps() {
+        for (anim in listOf(FlashlightAnimation, TargetPracticeAnimation, HideAndSeekAnimation)) {
+            val angle = anim.parameters.first { it.key == "beamAngleDeg" }
+            val diameter = anim.parameters.first { it.key == "beamDiameter" }
+            assertEquals(20f, angle.max)
+            assertEquals(5f, anim.defaults.beamAngleDeg)
+            assertEquals(7.5f, AnimationParams().with(angle.key, 7.3f, angle).beamAngleDeg, 1e-6f)
+            assertEquals(0.5f, diameter.max)
+            assertEquals(0.125f, anim.defaults.beamDiameter)
+            // One or the other shows, never both.
+            for (cyl in listOf(false, true)) {
+                val p = anim.defaults.copy(beamCylinder = cyl)
+                assertEquals(!cyl, angle.shown(p))
+                assertEquals(cyl, diameter.shown(p))
+            }
+            assertEquals("22 cm", diameter.formatValue(0.125f, 1.75))
+        }
+    }
+
+    @Test
+    fun everyAnimationThatFollowsThePhoneHasAGlowAndSectionsForAll() {
+        for (anim in AnimationRegistry.all.filter { it.usesPhonePose }) {
+            val keys = anim.parameters.map { it.key }
+            assertTrue(anim.id, "glowBrightness" in keys && "glowColor" in keys)
+            assertTrue("${anim.id}: every parameter in a section", anim.parameters.all { it.section != null })
+            // Each section's parameters together, so the panel shows each heading once.
+            val order = anim.parameters.map { it.section }
+            assertEquals(anim.id, order.distinct(), order.zipWithNext().filter { (a, b) -> a != b }.map { it.second }.let { listOf(order.first()) + it })
         }
     }
 
@@ -59,7 +99,7 @@ class NewAnimationsTest {
     fun flashlightLightsOnlyTheConeAroundTheAim() {
         val c = cloud()
         val buf = RgbBuffer(500)
-        val params = AnimationParams(flashlightConeDeg = 10f, flashlightAmbient = 0f)
+        val params = AnimationParams(beamAngleDeg = 20f, glowBrightness = 0f)
         // From 2 m in front, aimed at the top of the tree.
         val aim = FlashlightAim(0.0, -2.0, 1.8, 0.0, 1.0, 0.0)
         FlashlightAnimation.renderBeam(c, params, aim, 0.0, buf)
@@ -67,14 +107,42 @@ class NewAnimationsTest {
         val bottom = lit(buf, 0, 100)
         assertTrue("top should be lit ($top)", top > 5)
         assertEquals(0, bottom)
-        // Wider cone lights more.
-        val wide = RgbBuffer(500)
-        FlashlightAnimation.renderBeam(c, params.copy(flashlightConeDeg = 40f), aim, 0.0, wide)
-        assertTrue(lit(wide) > lit(buf))
-        // Ambient lights everything dimly.
+        // A narrower cone lights less.
+        val narrow = RgbBuffer(500)
+        FlashlightAnimation.renderBeam(c, params.copy(beamAngleDeg = 8f), aim, 0.0, narrow)
+        assertTrue(lit(narrow) in 1 until lit(buf))
+        // The glow lights everything dimly.
         val amb = RgbBuffer(500)
-        FlashlightAnimation.renderBeam(c, params.copy(flashlightAmbient = 0.2f), aim, 0.0, amb)
+        FlashlightAnimation.renderBeam(c, params.copy(glowBrightness = 0.1f), aim, 0.0, amb)
         assertEquals(500, lit(amb))
+    }
+
+    @Test
+    fun aCylindricalBeamIsTheSameWidthNearAndFar() {
+        val c = cloud()
+        // Cylinder 20% of the 1.8 m tree across (36 cm): from 2 m or 6 m away, the same LEDs.
+        val params = AnimationParams(beamCylinder = true, beamDiameter = 0.2f, glowBrightness = 0f)
+        fun litFrom(y: Double): Set<Int> {
+            val buf = RgbBuffer(500)
+            FlashlightAnimation.renderBeam(c, params, FlashlightAim(0.0, y, 0.9, 0.0, 1.0, 0.0), 0.0, buf)
+            return (0 until 500).filter { buf.getRed(it) > 0 }.toSet()
+        }
+        val near = litFrom(-2.0)
+        assertTrue("lights the middle (${near.size})", near.size > 10)
+        assertEquals(near, litFrom(-6.0))
+        // Every lit LED is within the beam's radius plus its soft edge of the axis.
+        for (i in near) {
+            val l = c.leds[i]
+            assertTrue(kotlin.math.hypot(l.x, l.z - 0.9) < 0.18 * 1.36)
+        }
+        // A cone of the same width at 2 m is wider at 6 m.
+        val cone = AnimationParams(beamAngleDeg = 10f, glowBrightness = 0f)
+        fun coneLit(y: Double): Int {
+            val buf = RgbBuffer(500)
+            FlashlightAnimation.renderBeam(c, cone, FlashlightAim(0.0, y, 0.9, 0.0, 1.0, 0.0), 0.0, buf)
+            return lit(buf)
+        }
+        assertTrue(coneLit(-6.0) > coneLit(-2.0))
     }
 
     @Test

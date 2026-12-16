@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -87,6 +90,51 @@ class PlayScreenshotTest {
         }
         assertTrue(dir.listFiles()!!.isNotEmpty())
     }
+
+    @Test
+    fun rendersTheParametersOfTheAnimationsThatFollowThePhone() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = WledRepository()
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> },
+                phoneTracker = object : AimSource {
+                    override fun start(cloud: LedCloud) = Unit
+
+                    override fun stop() = Unit
+                }
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+        for (anim in vm.uiState.value.animations.filter { it.usesPhonePose }) {
+            vm.selectAnimation(anim.id)
+            composeRule.waitForIdle()
+            if (composeRule.onAllNodesWithTag("params_sheet").fetchSemanticsNodes().isEmpty()) {
+                composeRule.onNodeWithContentDescription("Show parameters").performClick()
+                composeRule.waitForIdle()
+            }
+            // Tall enough for the whole panel (70% of the height).
+            val w = 1080
+            val h = 7000
+            val view = composeRule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            view.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, w, h)
+            composeRule.waitForIdle()
+            view.draw(android.graphics.Canvas(bmp))
+            File(dir, "params_${anim.id}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
     @Test
     fun rendersTheTreeLocatorBothWays() {
         composeRule.setContent {

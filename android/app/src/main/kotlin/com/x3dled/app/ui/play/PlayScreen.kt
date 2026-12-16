@@ -54,9 +54,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -71,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -100,6 +103,7 @@ import com.x3dled.core.anim.ParamKind
 import com.x3dled.core.anim.ParamSpec
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TouchAnimation
+import com.x3dled.core.anim.TrackingParams
 import com.x3dled.core.model.LedCloud
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -725,11 +729,20 @@ private fun ParametersPanel(
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold
         )
+        val params = playback.params
+        val cloud = uiState.activeProfile.cloud
+        val treeHeight = remember(cloud) { TrackingParams.treeHeight(cloud) }
+        var section: String? = null
         animation.parameters.forEach { spec ->
+            if (spec.section != null && spec.section != section) {
+                SectionHeader(spec.section!!, first = section == null)
+            }
+            section = spec.section
+            if (!spec.shown(params)) return@forEach
             when (spec.kind) {
                 ParamKind.SLIDER -> {
-                    val value = playback.params.get(spec.key)
-                    ParameterRow(spec, spec.formatValue(value)) {
+                    val value = params.get(spec.key)
+                    ParameterRow(spec, spec.formatValue(value, treeHeight)) {
                         Slider(
                             value = value.coerceIn(spec.min, spec.max),
                             onValueChange = { viewModel.setParam(spec, it) },
@@ -739,7 +752,7 @@ private fun ParametersPanel(
                     }
                 }
                 ParamKind.TOGGLE -> {
-                    val on = playback.params.get(spec.key) >= 0.5f
+                    val on = params.get(spec.key) >= 0.5f
                     ParameterRow(spec, null) {
                         Switch(
                             checked = on,
@@ -748,24 +761,143 @@ private fun ParametersPanel(
                         )
                     }
                 }
+                ParamKind.COLOR -> {
+                    val hue = params.get(spec.hueKey)
+                    val sat = params.get(spec.saturationKey)
+                    ParameterRow(spec, null, trailing = { ColorSwatch(Color.hsv(hue.coerceIn(0f, 360f), sat.coerceIn(0f, 1f), 1f)) }) {
+                        ColorPicker(
+                            hue = hue,
+                            saturation = sat,
+                            onHue = { viewModel.setColorPart(spec.hueKey, it) },
+                            onSaturation = { viewModel.setColorPart(spec.saturationKey, it) },
+                            tag = "param_${spec.key}"
+                        )
+                    }
+                }
                 ParamKind.GIF -> ParameterRow(spec, null) { GifPicker(viewModel) }
                 ParamKind.PALETTE ->
                     ParameterRow(spec, null) {
+                        val chosen = params.palette(spec.key)
+                        // The main palette keeps its old tags; any other is tagged by its key.
+                        val tagPrefix = if (spec.key == "palette") "palette_chip" else "${spec.key}_chip"
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             uiState.palettes.forEach { palette ->
                                 FilterChip(
-                                    selected = playback.params.paletteId == palette.id,
-                                    onClick = { viewModel.selectPalette(palette.id) },
+                                    selected = chosen == palette.id,
+                                    onClick = { viewModel.selectPalette(spec.key, palette.id) },
                                     label = { Text(palette.displayName) },
-                                    modifier = Modifier.testTag("palette_chip_${palette.id}")
+                                    modifier = Modifier.testTag("${tagPrefix}_${palette.id}")
                                 )
                             }
                         }
                     }
             }
+        }
+    }
+}
+
+/** A group of parameters: its name, under a line (except the first). */
+@Composable
+private fun SectionHeader(title: String, first: Boolean) {
+    Column(modifier = Modifier.padding(top = if (first) 0.dp else 6.dp)) {
+        if (!first) HorizontalDivider(modifier = Modifier.padding(bottom = 10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+/** A small circle of [color]. */
+@Composable
+private fun ColorSwatch(color: Color) {
+    Box(
+        Modifier
+            .size(22.dp)
+            .background(color, CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+    )
+}
+
+/**
+ * A color as a hue and a saturation, each on its own slider whose track shows the colors it
+ * runs through: the hue's at full saturation, the saturation's from white to the chosen hue.
+ */
+@Composable
+private fun ColorPicker(
+    hue: Float,
+    saturation: Float,
+    onHue: (Float) -> Unit,
+    onSaturation: (Float) -> Unit,
+    tag: String
+) {
+    val h = hue.coerceIn(0f, 360f)
+    val sat = saturation.coerceIn(0f, 1f)
+    Column {
+        GradientSlider(
+            label = "Hue",
+            value = h,
+            range = 0f..360f,
+            brush = Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f % 360f, 1f, 1f) }),
+            thumb = Color.hsv(h, 1f, 1f),
+            onChange = onHue,
+            tag = "${tag}_hue"
+        )
+        GradientSlider(
+            label = "Saturation",
+            value = sat,
+            range = 0f..1f,
+            brush = Brush.horizontalGradient(listOf(Color.White, Color.hsv(h, 1f, 1f))),
+            thumb = Color.hsv(h, sat, 1f),
+            onChange = onSaturation,
+            tag = "${tag}_saturation"
+        )
+    }
+}
+
+@Composable
+private fun GradientSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    brush: Brush,
+    thumb: Color,
+    onChange: (Float) -> Unit,
+    tag: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(72.dp)
+        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(brush)
+            )
+            Slider(
+                value = value,
+                onValueChange = onChange,
+                valueRange = range,
+                colors =
+                SliderDefaults.colors(
+                    thumbColor = thumb,
+                    activeTrackColor = Color.Transparent,
+                    inactiveTrackColor = Color.Transparent
+                ),
+                modifier = Modifier.testTag(tag)
+            )
         }
     }
 }
@@ -876,9 +1008,14 @@ private fun GifTile(
 
 private val GIF_TILE = 64.dp
 
-/** A parameter: its label (and value), a one-line explanation, then the control. */
+/** A parameter: its label (and value, or [trailing]), a one-line explanation, then the control. */
 @Composable
-private fun ParameterRow(spec: ParamSpec, valueText: String?, control: @Composable () -> Unit) {
+private fun ParameterRow(
+    spec: ParamSpec,
+    valueText: String?,
+    trailing: (@Composable () -> Unit)? = null,
+    control: @Composable () -> Unit
+) {
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -897,6 +1034,7 @@ private fun ParameterRow(spec: ParamSpec, valueText: String?, control: @Composab
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+            trailing?.invoke()
         }
         Text(
             text = spec.description,

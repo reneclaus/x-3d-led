@@ -122,6 +122,17 @@ class PlayViewModel(
         playbackController.updateParams { it.copy(paletteId = paletteId) }
     }
 
+    /** Sets the palette chosen by the [ParamKind.PALETTE][com.x3dled.core.anim.ParamKind.PALETTE] parameter [key]. */
+    fun selectPalette(key: String, paletteId: String) {
+        playbackController.updateParams { it.withPalette(key, paletteId) }
+    }
+
+    /** Sets a color parameter's hue (0..360°) or saturation (0..1), at [key] ([ParamSpec.hueKey], [ParamSpec.saturationKey]). */
+    fun setColorPart(key: String, value: Float) {
+        val v = if (key.endsWith("Hue")) value.coerceIn(0f, 360f) else value.coerceIn(0f, 1f)
+        playbackController.updateParams { it.with(key, v) }
+    }
+
     fun setBrightness(brightness: Float) {
         playbackController.updateParams { it.copy(brightness = brightness.coerceIn(0f, 1f)) }
     }

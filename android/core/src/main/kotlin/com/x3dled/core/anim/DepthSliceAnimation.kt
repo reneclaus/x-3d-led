@@ -14,9 +14,10 @@ import kotlin.math.min
 /**
  * A vertical slice of light through the tree, square to where the phone points. Touching and
  * holding the tree on the Play page pushes the slice through the tree away from the phone,
- * starting in front of it each time; letting go leaves it where it is. The slice turns with the
- * phone (its pose from the phone tracker, [PhoneTracking]): as the user walks round or turns, it
- * stays square to their view at the same depth.
+ * starting in front of it each time; letting go leaves it where it is. Until the first touch the
+ * slice turns with the phone (its pose from the phone tracker, [PhoneTracking]), through the
+ * trunk; a touch sends it off square to the phone's view at that moment, and from then on it is
+ * fixed in the tree, however the phone moves, until the next touch.
  *
  * With no tracker running (the 3D view alone) the slice is seen from in front of the tree, and
  * until it is touched it sweeps through by itself, so the effect still previews.
@@ -26,44 +27,50 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     override val displayName: String = "Depth Slice"
     override val description: String =
         "A slice of light, square to your view, moves through the tree away from you. " +
-            "Touch and hold the tree to push it deeper; let go to leave it there."
+            "Touch and hold the tree to push it deeper; let go to leave it there. Once sent, it stays put " +
+            "in the tree as you walk round it."
 
     override val usesPhonePose: Boolean = true
 
-    val THICKNESS =
-        ParamSpec(
-            "sliceThickness",
-            "Thickness",
-            "How thick the slice of light is.",
-            min = 0.03f,
-            max = 0.6f,
-            display = ParamDisplay.CENTIMETERS
-        )
-    val SLIDE_SPEED =
-        ParamSpec(
-            "sliceSpeed",
-            "Slide Speed",
-            "How fast the slice moves away while you hold.",
-            min = 0.05f,
-            max = 1.5f,
-            display = ParamDisplay.CM_PER_SECOND
-        )
-    val GLOW =
-        ParamSpec(
-            "sliceGlow",
-            "Background Glow",
-            "A dim glow on the rest of the tree, in the slice's colors.",
-            min = 0f,
-            max = 0.4f,
-            display = ParamDisplay.PERCENT
-        )
+    private const val SLICE = "Slice"
 
     override val parameters: List<ParamSpec> =
-        listOf(ParamSpec.BRIGHTNESS, THICKNESS, SLIDE_SPEED, ParamSpec.PALETTE, GLOW)
+        listOf(
+            TrackingParams.brightness("Scales everything on the tree: the slice and the glow."),
+            ParamSpec(
+                "sliceThickness",
+                "Thickness",
+                "How thick the slice of light is, front to back.",
+                min = 0.03f,
+                max = 0.6f,
+                display = ParamDisplay.CENTIMETERS,
+                section = SLICE
+            ),
+            ParamSpec(
+                "sliceSpeed",
+                "Slide Speed",
+                "How fast the slice moves away from you while you hold the tree.",
+                min = 0.05f,
+                max = 1.5f,
+                display = ParamDisplay.CM_PER_SECOND,
+                section = SLICE
+            ),
+            ParamSpec(
+                "palette",
+                "Slice Palette",
+                "The slice's colors: they change with height up the tree and with depth through it.",
+                kind = ParamKind.PALETTE,
+                section = SLICE
+            ),
+            TrackingParams.glowBrightness(
+                "A dim light on the rest of the tree, outside the slice. It also helps the camera keep track of the tree."
+            ),
+            TrackingParams.glowColor("The color of the dim light outside the slice.")
+        )
 
     /**
      * The tracker needs lit LEDs in view; a thin slice, or one that has left the tree, lights too
-     * few. Then half the LEDs outside the slice glow faintly in the slice's colors, and brighter
+     * few. Then over half the LEDs outside the slice glow faintly in the glow's color, and brighter
      * while the camera cannot find the tree. The slice itself is never touched.
      */
     val visibility =
@@ -91,6 +98,10 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     private var pushStartSec = 0.0
     private var parkedAt = 0.0
 
+    /** The slice's normal since the last touch sent it (fixed in the tree). */
+    private var sentNx = 0.0
+    private var sentNy = 1.0
+
     /** Seconds between the demo's sweeps (no tracker, not touched). */
     private const val DEMO_PAUSE_SEC = 0.8
 
@@ -113,7 +124,20 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         val n = min(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
         if (LockState.renderSweep(cloud, outBuffer)) return
-        val (nx, ny) = sliceNormal(PhoneTracking.pose)
+        val (nx, ny) =
+            synchronized(lock) {
+                if (presses != seenPresses) {
+                    // A new touch sends the slice off square to the phone's view now.
+                    seenPresses = presses
+                    mode = Mode.PUSHING
+                    pushStartSec = timeSec
+                    sliceNormal(PhoneTracking.pose).let { (x, y) ->
+                        sentNx = x
+                        sentNy = y
+                    }
+                }
+                if (mode == Mode.IDLE) sliceNormal(PhoneTracking.pose) else sentNx to sentNy
+            }
         var lo = Double.MAX_VALUE
         var hi = -Double.MAX_VALUE
         for (i in 0 until n) {
@@ -133,25 +157,19 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         val speed = params.sliceSpeed.toDouble().coerceIn(0.02, 3.0)
         val s = synchronized(lock) { position(timeSec, front, back, (lo + hi) / 2, speed, PhoneTracking.running) }
         val inSlice = FloatArray(n)
-        val colors = IntArray(n)
-        draw(cloud, params, nx, ny, s, outBuffer, inSlice, colors)
+        draw(cloud, params, nx, ny, s, outBuffer, inSlice)
+        val tint = TrackingParams.glowTint(params)
         visibility.apply(
             cloud,
             outBuffer,
             params.brightness.toDouble(),
             weight = { i -> 1.0 - inSlice[i] },
-            tint = { i -> colors[i] }
+            tint = { tint }
         )
     }
 
     /** Where the slice is now, along the slice's normal from the trunk (m). Holds [lock]. */
     private fun position(timeSec: Double, front: Double, back: Double, middle: Double, speed: Double, tracking: Boolean): Double {
-        if (presses != seenPresses) {
-            // A new touch: start in front of the tree.
-            seenPresses = presses
-            mode = Mode.PUSHING
-            pushStartSec = timeSec
-        }
         return when (mode) {
             Mode.PUSHING -> {
                 val s = min(front + speed * (timeSec - pushStartSec).coerceAtLeast(0.0), back)
@@ -202,8 +220,8 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
 
     /**
      * Draws the slice at [s] along ([nx], [ny]) into [out]: the slice in the palette's colors
-     * (by height, and by depth through the tree), the rest a dim glow of the same colors.
-     * [inSlice] gets each LED's share of the slice (0..1) and [colors] its full color.
+     * (by height, and by depth through the tree), the rest the glow. [inSlice] gets each LED's
+     * share of the slice (0..1).
      */
     fun draw(
         cloud: LedCloud,
@@ -212,15 +230,14 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         ny: Double,
         s: Double,
         out: RgbBuffer,
-        inSlice: FloatArray = FloatArray(out.ledCount),
-        colors: IntArray = IntArray(out.ledCount)
+        inSlice: FloatArray = FloatArray(out.ledCount)
     ) {
         val n = min(cloud.leds.size, out.ledCount)
         val palette = ColorPalette.byId(params.paletteId)
         val (half, soft) = profileOf(params)
         val inner = max(half - soft, 0.0)
         val outer = half + soft
-        val glow = params.sliceGlow.toDouble().coerceIn(0.0, 0.5)
+        val glow = TrackingParams.glowRgb(params)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
         var lo = Double.MAX_VALUE
         var hi = -Double.MAX_VALUE
@@ -251,10 +268,8 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
                     }
                 }
             val c = palette.sample(0.65 * led.zNorm + 0.35 * (p - lo) / span)
-            colors[i] = (c.r shl 16) or (c.g shl 8) or c.b
             inSlice[i] = k.toFloat()
-            val level = glow + (1 - glow) * k
-            writeScaledRgb(out, i, c.r, c.g, c.b, bri.toFloat(), level)
+            BeamGame.put(out, i, c.r * k + glow[0] * (1 - k), c.g * k + glow[1] * (1 - k), c.b * k + glow[2] * (1 - k), bri)
         }
     }
 }

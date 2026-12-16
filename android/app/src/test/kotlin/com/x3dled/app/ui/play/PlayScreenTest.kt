@@ -34,7 +34,9 @@ import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
 import com.x3dled.core.anim.Fireworks3DAnimation
+import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.TargetPracticeAnimation
+import com.x3dled.core.anim.TrackingParams
 import com.x3dled.core.anim.VolumetricFireAnimation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -292,6 +294,54 @@ class PlayScreenTest {
     }
 
     @Test
+    fun theFlashlightsParametersComeInSectionsWithTheBeamsAngleOrDiameterAndAColorPicker() {
+        val vm = viewModel()
+        vm.selectAnimation(FlashlightAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithContentDescription("Show parameters").performClick()
+        composeRule.waitForIdle()
+        for (heading in listOf("Overall", "Beam", "Glow")) composeRule.onNodeWithText(heading).performScrollTo().assertIsDisplayed()
+        // A cone: its angle shows, not the cylinder's diameter.
+        composeRule.onNodeWithTag("param_beamAngleDeg").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("5.0°").assertExists()
+        assertTrue(composeRule.onAllNodesWithTag("param_beamDiameter").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("param_beamCylinder").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.playback.params.beamCylinder)
+        composeRule.onNodeWithTag("param_beamDiameter").performScrollTo().assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("param_beamAngleDeg").fetchSemanticsNodes().isEmpty())
+        // The diameter shows in centimeters of the tree in use.
+        val spec = FlashlightAnimation.parameters.first { it.key == "beamDiameter" }
+        val height = TrackingParams.treeHeight(vm.uiState.value.activeProfile.cloud)
+        composeRule.onNodeWithText(spec.formatValue(0.125f, height)).assertExists()
+        // The beam's color: hue and saturation set apart.
+        composeRule.onNodeWithTag("param_beamColor_hue").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
+        composeRule.onNodeWithTag("param_beamColor_saturation").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val p = vm.uiState.value.playback.params
+        assertEquals(120f, p.beamColorHue, 0.5f)
+        assertEquals(0.8f, p.beamColorSaturation, 0.01f)
+    }
+
+    @Test
+    fun targetPracticeHasItsOwnExplosionPalette() {
+        val vm = viewModel()
+        vm.selectAnimation(TargetPracticeAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithContentDescription("Show parameters").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Explosion").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("explosionPalette_chip_${ColorPalette.ICE.id}")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val p = vm.uiState.value.playback.params
+        assertEquals(ColorPalette.ICE.id, p.explosionPaletteId)
+        assertEquals(TargetPracticeAnimation.defaults.paletteId, p.paletteId)
+    }
+
+    @Test
     fun theProjectionsParametersPickTheGif() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
@@ -314,6 +364,7 @@ class PlayScreenTest {
         assertTrue(composeRule.onAllNodesWithText("Choose GIF").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithContentDescription("Show parameters").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Size").performScrollTo()
         composeRule.onNodeWithTag("gif_tile_builtin").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("gif_add").assertIsDisplayed()
         composeRule.onNodeWithTag("gif_tile_$picked").performSemanticsAction(SemanticsActions.OnClick)

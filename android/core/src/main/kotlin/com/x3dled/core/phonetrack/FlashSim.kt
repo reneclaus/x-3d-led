@@ -7,6 +7,7 @@ import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.HideAndSeekAnimation
 import com.x3dled.core.anim.ProjectionAnimation
 import com.x3dled.core.anim.TargetPracticeAnimation
+import com.x3dled.core.anim.TrackingParams
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.CsMath
 import com.x3dled.core.model.LedCloud
@@ -59,8 +60,10 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val flicker: Int = 4,
         /** A search's result arrives this long after its frame (null: as long as it took here). */
         val searchDelayMs: Double? = 100.0,
-        val ambient: Float = 0.12f,
-        val coneDeg: Float = 20f,
+        /** The glow's level ([AnimationParams.glowBrightness]); null: each animation's default. */
+        val ambient: Float? = null,
+        /** The flashlight's beam angle, edge to edge ([AnimationParams.beamAngleDeg]); null: its default. */
+        val coneDeg: Float? = null,
         val brightness: Float = 0.85f,
         val leadSec: Double = 0.05,
         /** The tracker's time to process a frame on the phone (its fixes reach the beam that much later). */
@@ -349,14 +352,18 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
     fun run(): Report {
         val t0Ns = T0_NS
-        // The games play with their own beam widths.
-        val cone = when (config.content) {
-            "target" -> TargetPracticeAnimation.defaults.flashlightConeDeg
-            "seek" -> HideAndSeekAnimation.defaults.flashlightConeDeg
-            else -> config.coneDeg
+        // Each content plays with its animation's own defaults.
+        val defaults = when (config.content) {
+            "target" -> TargetPracticeAnimation.defaults
+            "seek" -> HideAndSeekAnimation.defaults
+            "slice" -> DepthSliceAnimation.defaults
+            "gif" -> ProjectionAnimation.defaults
+            else -> FlashlightAnimation.defaults
         }
-        val params = AnimationParams(
-            brightness = config.brightness, flashlightConeDeg = cone, flashlightAmbient = config.ambient
+        val params = defaults.copy(
+            brightness = config.brightness,
+            beamAngleDeg = config.coneDeg ?: defaults.beamAngleDeg,
+            glowBrightness = config.ambient ?: defaults.glowBrightness
         )
         TargetPracticeAnimation.reset()
         HideAndSeekAnimation.reset()
@@ -411,7 +418,8 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                     "slice" -> renderSlice(pose, t, params, rgb, visibility, signal, now)
                     "gif" -> {
                         ProjectionAnimation.renderFor(pose?.eye, cloud, t, params, rgb)
-                        visibility.apply(cloud, rgb, params.brightness.toDouble(), now, signal)
+                        val tint = TrackingParams.glowTint(params)
+                        visibility.apply(cloud, rgb, params.brightness.toDouble(), now, signal, tint = { tint })
                     }
                     "target" -> TargetPracticeAnimation.renderFor(cloud, t, params, rgb, pose, true, visibility.level(now, signal))
                     "seek" -> {
@@ -515,7 +523,8 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
 
     /**
      * Depth Slice as a user plays it: every [SLICE_PERIOD_SEC] a press pushes the slice from in
-     * front of the tree to behind it; between presses it stays where it stopped.
+     * front of the tree to behind it, square to the phone's view at the press; between presses it
+     * stays where it stopped, fixed in the tree.
      */
     private fun renderSlice(
         pose: PhonePose?,
@@ -526,7 +535,12 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         signal: TrackingSignal,
         nowNs: Long
     ) {
-        val (nx, ny) = DepthSliceAnimation.sliceNormal(pose)
+        val press = floor(t / SLICE_PERIOD_SEC)
+        if (press != slicePress) {
+            slicePress = press
+            sliceNormal = DepthSliceAnimation.sliceNormal(pose)
+        }
+        val (nx, ny) = sliceNormal
         var lo = Double.MAX_VALUE
         var hi = -Double.MAX_VALUE
         for (i in mapped) {
@@ -542,10 +556,13 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
         val pushSec = SLICE_PERIOD_SEC * (0.3 + 0.4 * ((t / SLICE_PERIOD_SEC).toInt() % 3) / 2.0)
         val s = minOf(front + params.sliceSpeed * minOf(ph, pushSec), back)
         val inSlice = FloatArray(rgb.ledCount)
-        val colors = IntArray(rgb.ledCount)
-        DepthSliceAnimation.draw(cloud, params, nx, ny, s, rgb, inSlice, colors)
-        visibility.apply(cloud, rgb, params.brightness.toDouble(), nowNs, signal, weight = { 1.0 - inSlice[it] }, tint = { colors[it] })
+        DepthSliceAnimation.draw(cloud, params, nx, ny, s, rgb, inSlice)
+        val tint = TrackingParams.glowTint(params)
+        visibility.apply(cloud, rgb, params.brightness.toDouble(), nowNs, signal, weight = { 1.0 - inSlice[it] }, tint = { tint })
     }
+
+    private var slicePress = Double.NaN
+    private var sliceNormal = 0.0 to 1.0
 
     private companion object {
         const val SLICE_PERIOD_SEC = 6.0

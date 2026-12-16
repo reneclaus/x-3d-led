@@ -78,7 +78,7 @@ cd android && ./gradlew :core:runTrackScan --args="<take> dump.json [--map-err m
 
 # Closed-loop simulator on a tree map: scripted walks, sensor errors, latency, rolling shutter,
 # clutter; the animation is rendered from the tracked pose and fed back.
-cd android && ./gradlew :core:runTrackSim --args="<tree.json> --scenario all [--content flashlight|slice|gif|target|seek]"
+cd android && ./gradlew :core:runTrackSim --args="<tree.json> --scenario all [--content flashlight|slice|gif|target|seek] [--beam deg] [--ambient glow]"
 ```
 
 The search has environment switches for diagnosis (`PL_DEBUG`, `PL_TILT`, `PL_TRUTH`). The

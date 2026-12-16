@@ -8,7 +8,7 @@ import java.io.File
  * Runs the tracking simulator ([FlashSim]) on a tree map: the phone tracker under the flashlight
  * or under other animations' content (--content).
  *
- * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--no-color] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`
+ * `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all] [--seconds S] [--seeds N] [--fps F] [--no-color] [--search-delay ms|measured] [--tilt deg] [--map-err m] [--latency ms] [--ambient glow 0..1] [--beam angle°] [--content flashlight|slice|gif|target|seek]"`
  */
 object TrackSimMain {
     @JvmStatic
@@ -30,6 +30,7 @@ object TrackSimMain {
                 "--map-err" -> cfg = cfg.copy(mapErrM = args[++i].toDouble())
                 "--latency" -> cfg = cfg.copy(latencyMs = args[++i].toDouble())
                 "--ambient" -> cfg = cfg.copy(ambient = args[++i].toFloat())
+                "--beam" -> cfg = cfg.copy(coneDeg = args[++i].toFloat())
                 "--no-rolling" -> cfg = cfg.copy(rollingGeometry = false)
                 "--skew" -> cfg = cfg.copy(rollingSkewMs = args[++i].toDouble())
                 "--content" -> cfg = cfg.copy(content = args[++i])

@@ -371,9 +371,12 @@ animation owns a policy (DECISIONS.md P9):
 
 | Animation | Policy |
 |---|---|
-| Flashlight, Target Practice, Hide and Seek | the find ramp alone, raising their own background glow |
-| Projected GIF | below 60 lit LEDs, 35% of the LEDs keep a neutral floor of 22, rising to 70 while lost |
-| Depth Slice | below 80 lit LEDs, 60% of the LEDs outside the slice glow at 40 in the slice's colors, up to 90 while lost |
+| Flashlight, Target Practice, Hide and Seek | the find ramp alone, raising their own glow (the Glow parameters) |
+| Projected GIF | below 60 lit LEDs, 35% of the LEDs keep a floor of 22 in the glow's color, rising to 70 while lost |
+| Depth Slice | below 80 lit LEDs, 60% of the LEDs outside the slice glow at 40 in the glow's color, up to 90 while lost |
+
+Every one of these also has its own Glow (brightness and color, ANIMATIONS.md), drawn always,
+also in the 3D view: the floors above only add to it when the picture lights too few LEDs.
 
 ## 10. Lock view (the sweep)
 

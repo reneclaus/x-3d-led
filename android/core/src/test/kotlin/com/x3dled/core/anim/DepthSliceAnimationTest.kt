@@ -28,7 +28,7 @@ class DepthSliceAnimationTest {
                 LedPoint(idx, r * cos(th), r * sin(th), u * 1.8, status = LedStatus.MEASURED)
             }
         )
-    private val params = AnimationParams(brightness = 1f, sliceThickness = 0.1f, sliceSpeed = 0.5f, sliceGlow = 0f)
+    private val params = AnimationParams(brightness = 1f, sliceThickness = 0.1f, sliceSpeed = 0.5f, glowBrightness = 0f)
 
     @Before
     fun start() {
@@ -93,6 +93,33 @@ class DepthSliceAnimationTest {
         assertTrue(litSpan(render(21.0), 1).first.isNaN())
         val again = litSpan(render(21.8), 1).first
         assertEquals(y1, again, 0.05)
+    }
+
+    @Test
+    fun onceSentTheSliceStaysFixedInTheTree() {
+        PhoneTracking.begin()
+        // Before a touch the slice turns with the phone.
+        PhoneTracking.publish(pose(doubleArrayOf(-2.5, 0.0, 1.2), doubleArrayOf(1.0, 0.0, 0.0)))
+        assertTrue(litSpan(render(1.0), 0).second < 0.16)
+        PhoneTracking.publish(pose(doubleArrayOf(0.0, -2.5, 1.2), doubleArrayOf(0.0, 1.0, 0.0)))
+        assertTrue(litSpan(render(1.1), 1).second < 0.16)
+        // Sent from in front (looking along +y): a plane of nearly constant y.
+        DepthSliceAnimation.onPress(true)
+        render(2.0)
+        val (y1, spanY1) = litSpan(render(3.6), 1)
+        assertTrue(spanY1 < 0.16)
+        DepthSliceAnimation.onPress(false)
+        val parked = render(3.7)
+        // Walking round to the side and looking along +x moves nothing.
+        PhoneTracking.publish(pose(doubleArrayOf(-2.5, 0.0, 1.2), doubleArrayOf(1.0, 0.0, 0.0)))
+        val after = render(5.0)
+        assertTrue("the slice stays put", parked.bytes.contentEquals(after.bytes))
+        assertEquals(y1, litSpan(after, 1).first, 0.06)
+        // The next touch sends a new slice square to the new view.
+        DepthSliceAnimation.onPress(true)
+        render(6.0)
+        val (_, spanX) = litSpan(render(7.6), 0)
+        assertTrue("now square to x: $spanX", spanX < 0.16)
     }
 
     @Test

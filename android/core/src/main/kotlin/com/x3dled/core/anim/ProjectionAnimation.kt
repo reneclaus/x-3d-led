@@ -48,17 +48,29 @@ object ProjectionAnimation : LedAnimation {
             )
         )
 
+    private const val PICTURE = "Picture"
+
     override val parameters: List<ParamSpec> =
         listOf(
+            TrackingParams.brightness("Scales everything on the tree: the picture and the glow."),
             ParamSpec(
                 "gif",
                 "Picture",
                 "The GIF the tree shows. Tap + to add one from the phone.",
-                kind = ParamKind.GIF
+                kind = ParamKind.GIF,
+                section = PICTURE
             ),
-            ParamSpec.BRIGHTNESS,
-            ParamSpec.SPEED,
-            ParamSpec.SCALE
+            ParamSpec.SPEED.copy(description = "How fast the GIF plays: 1x is its own frame rate.", section = PICTURE),
+            ParamSpec.SCALE.copy(
+                label = "Size",
+                description = "How big the picture is: at 1x it is as tall as the tree looks from where you stand.",
+                section = PICTURE
+            ),
+            TrackingParams.glowBrightness(
+                "A dim light under the picture, where it is dark, so the tree never goes black. " +
+                    "It also helps the camera keep track of the tree."
+            ),
+            TrackingParams.glowColor("The color of the dim light where the picture is dark.")
         )
 
     /** The picture; null shows the built-in dancing Santa. */
@@ -96,7 +108,8 @@ object ProjectionAnimation : LedAnimation {
         if (LockState.renderSweep(cloud, outBuffer)) return
         PhoneTracking.pose?.let { eye = it.eye }
         renderFor(eye, cloud, timeSec, params, outBuffer)
-        visibility.apply(cloud, outBuffer, params.brightness.toDouble())
+        val tint = TrackingParams.glowTint(params)
+        visibility.apply(cloud, outBuffer, params.brightness.toDouble(), tint = { tint })
     }
 
     /** The phone's 3D view shows the picture facing its own camera, not the locked viewer. */
@@ -121,6 +134,7 @@ object ProjectionAnimation : LedAnimation {
 
         if (LockState.renderSweep(cloud, outBuffer)) return
 
+        val glow = TrackingParams.glowRgb(params)
         val picture = gif ?: DancingSanta.frames
         val frame = picture.frameAt(timeSec * params.speed)
         val bounds = TreeBounds.of(cloud)
@@ -156,8 +170,11 @@ object ProjectionAnimation : LedAnimation {
             u0 = min(u0, u[i]); u1 = kotlin.math.max(u1, u[i])
             v0 = min(v0, v[i]); v1 = kotlin.math.max(v1, v[i])
         }
+        // An LED out of the picture (behind the viewer) shows the glow alone.
+        fun glowOnly(i: Int) =
+            if (cloud.leds[i].status == LedStatus.UNSEEN) outBuffer.setLed(i, 0, 0, 0) else BeamGame.put(outBuffer, i, glow[0], glow[1], glow[2], bri)
         if (u0 > u1) {
-            for (i in 0 until n) outBuffer.setLed(i, 0, 0, 0)
+            for (i in 0 until n) glowOnly(i)
             return
         }
         // The picture's height spans the tree's projected height, times the scale control.
@@ -168,17 +185,20 @@ object ProjectionAnimation : LedAnimation {
 
         for (i in 0 until n) {
             if (!ok[i]) {
-                outBuffer.setLed(i, 0, 0, 0)
+                glowOnly(i)
                 continue
             }
             val gx = ((u[i] - uc) / picW + 0.5) * picture.width - 0.5
             val gy = (0.5 - (v[i] - vc) / picH) * picture.height - 0.5
             val c = sample(frame, picture.width, picture.height, gx, gy)
-            outBuffer.setLed(
+            // The glow shows where the picture is darker.
+            BeamGame.put(
+                outBuffer,
                 i,
-                (((c shr 16) and 0xFF) * bri).toInt(),
-                (((c shr 8) and 0xFF) * bri).toInt(),
-                ((c and 0xFF) * bri).toInt()
+                maxOf(((c shr 16) and 0xFF).toDouble(), glow[0]),
+                maxOf(((c shr 8) and 0xFF).toDouble(), glow[1]),
+                maxOf((c and 0xFF).toDouble(), glow[2]),
+                bri
             )
         }
     }

@@ -29,7 +29,7 @@ class BeamGamesTest {
                 LedPoint(idx, r * cos(th), r * sin(th), u * 1.8, status = LedStatus.MEASURED)
             }
         )
-    private val params = AnimationParams(brightness = 1f, flashlightConeDeg = 12f, targetSize = 0.12f, targetAimSec = 2f, seekRange = 0.4f)
+    private val params = AnimationParams(brightness = 1f, beamAngleDeg = 20f, targetSize = 0.12f, targetAimSec = 2f, seekRange = 0.4f)
     private val eye = doubleArrayOf(0.0, -2.5, 1.0)
 
     @Before
@@ -124,7 +124,7 @@ class BeamGamesTest {
             val a = poseAt(at).toAim()
             val inBeam = cloud.leds.indices.filter { i ->
                 val l = cloud.leds[i]
-                BeamGame.coneWeight(l.x, l.y, l.z, a, Math.toRadians(8.0), 0.01) > 0.9 && BeamGame.dist(doubleArrayOf(l.x, l.y, l.z), c) > 0.2
+                BeamGame.Beam(false, Math.toRadians(8.0), 0.0).weight(l.x, l.y, l.z, a) > 0.9 && BeamGame.dist(doubleArrayOf(l.x, l.y, l.z), c) > 0.2
             }
             return inBeam.map { b.getRed(it).toDouble() }.average() to inBeam.map { b.getBlue(it).toDouble() }.average()
         }
@@ -135,43 +135,76 @@ class BeamGamesTest {
     }
 
     @Test
-    fun aShockwaveShowsTheTargetInTheBeamAndASecondTapHidesIt() {
+    fun aSearchSphereFromThePhoneShowsTheTargetInTheBeamAndASecondTapHidesIt() {
         hs(0.0, null)
         val c = HideAndSeekAnimation.target()
         val on = poseAt(c)
         hs(0.5, on)
         HideAndSeekAnimation.onTap()
-        hs(0.6, on)
-        // A shell of light spreads from where the beam hits.
+        hs(0.5, on)
+        // The sphere grows from the phone and shows the ball when it gets there.
+        val reach = 0.5 + (BeamGame.dist(eye, c) - params.targetSize) / params.sphereSpeed
+        hs(reach - 0.1, on)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
-        hs(2.5, on)
+        hs(reach + 0.05, on)
         assertEquals(HideAndSeekAnimation.Phase.FOUND, HideAndSeekAnimation.state())
-        val b = hs(4.0, on)
+        val b = hs(reach + 1.5, on)
         val ball = near(c, 0.05)
         assertTrue("the ball shows in its own white", ball.all { b.getBlue(it) > 180 && b.getGreen(it) > 150 })
         // Tap again: it fades and hides elsewhere.
         HideAndSeekAnimation.onTap()
-        hs(4.1, on)
+        hs(reach + 1.6, on)
         assertEquals(HideAndSeekAnimation.Phase.HIDING, HideAndSeekAnimation.state())
-        hs(5.5, on)
+        hs(reach + 3.0, on)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
         assertTrue(BeamGame.dist(c, HideAndSeekAnimation.target()) > 0.3)
     }
 
     @Test
-    fun aShockwaveMissesATargetOutsideTheBeam() {
+    fun aSearchSphereMissesATargetOutsideTheBeam() {
         hs(0.0, null)
         val c = HideAndSeekAnimation.target()
         val away = poseAt(doubleArrayOf(c[0] + 1.2, c[1], c[2]))
         hs(0.4, away)
         HideAndSeekAnimation.onTap()
         hs(0.5, away)
-        val mid = hs(0.9, away)
-        val shell = cloud.leds.indices.count { mid.sum(it) > 300 }
-        assertTrue("the shockwave lights a shell: $shell", shell > 10)
-        hs(5.0, away)
+        // 1.7 s on, the shell is 2.55 m from the phone, through the middle of the tree.
+        val mid = hs(2.2, away)
+        val shell = cloud.leds.indices.filter { mid.sum(it) > 300 }
+        assertTrue("the search sphere lights a shell: ${shell.size}", shell.size > 10)
+        for (i in shell) {
+            val l = cloud.leds[i]
+            assertEquals("centered on the phone", 2.55, BeamGame.dist(doubleArrayOf(l.x, l.y, l.z), eye), 0.2)
+        }
+        hs(6.0, away)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
         assertFalse(BeamGame.dist(c, HideAndSeekAnimation.target()) > 1e-9)
+    }
+
+    @Test
+    fun theGamesUseTheirColorAndBrightnessParameters() {
+        // A green search sphere at half brightness.
+        hs(0.0, null)
+        val c = HideAndSeekAnimation.target()
+        val away = poseAt(doubleArrayOf(c[0] + 1.2, c[1], c[2]))
+        val green = params.copy(sphereColorHue = 120f, sphereColorSaturation = 1f, sphereBrightness = 0.5f)
+        hs(0.4, away, green)
+        HideAndSeekAnimation.onTap()
+        hs(0.5, away, green)
+        val mid = hs(2.2, away, green)
+        val shell = cloud.leds.indices.filter { mid.getGreen(it) > 50 }
+        assertTrue("shell ${shell.size}", shell.size > 10)
+        // Green, and never above half of full.
+        assertTrue(shell.all { mid.getGreen(it) <= 129 && mid.getRed(it) < mid.getGreen(it) / 3 })
+        // Target Practice's ball in the Ice palette, at a quarter brightness.
+        TargetPracticeAnimation.reset()
+        val dim = params.copy(targetBrightness = 0.25f, paletteId = ColorPalette.ICE.id)
+        val b = RgbBuffer(cloud.ledCount).also { TargetPracticeAnimation.renderFor(cloud, 1.0, dim, it, null, true, 0.0) }
+        val t = TargetPracticeAnimation.target()!!
+        val core = near(t, 0.04)
+        assertTrue(core.isNotEmpty())
+        assertTrue(core.all { maxOf(b.getRed(it), b.getGreen(it), b.getBlue(it)) < 90 })
+        assertTrue(core.all { b.getBlue(it) >= b.getRed(it) })
     }
 
     @Test

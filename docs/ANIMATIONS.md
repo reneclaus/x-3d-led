@@ -24,13 +24,32 @@ Brightness; the other parameters are listed.
 | 3D Radar Sweep | A rotating beam with a decaying trail | speed, scale, palette |
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
-| Flashlight | A flashlight beam from wherever the phone points, over a dim glow | cone width, background glow, warmth |
-| Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, scale |
-| Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, background glow |
-| Target Practice | Hold the beam on a glowing ball until it bursts | beam width, target size, aim time, palette |
-| Hide and Seek | Find a hidden ball: the beam warms as it points closer; tap to reveal | beam width, target size, hint range |
+| Flashlight | A flashlight beam from wherever the phone points, over a dim glow | beam (shape, angle or diameter, brightness, color), glow |
+| Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, size, glow |
+| Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, glow |
+| Target Practice | Hold the beam on a glowing ball until it bursts | beam, target (size, aim time, brightness, palette), explosion (size, brightness, palette), glow |
+| Hide and Seek | Find a hidden ball: the beam warms as it points closer; tap to reveal | beam (shape, angle or diameter, brightness, hint range), revealed ball (size, brightness, color), search sphere (brightness, color, speed), glow |
 
 Palettes (`ColorPalette`): Classic Holiday, Rainbow, Aurora, Fire, Ice, Candy Cane, Neon Cyber.
+
+### Parameters of the animations that follow the phone
+
+Their panels group the parameters in sections (Overall, then the animation's own, then Glow),
+each with a description written for that animation. The shared ones (`TrackingParams`):
+
+- **Beam** (Flashlight, Target Practice, Hide and Seek): **Cylindrical Beam** switches between a
+  cone and a straight beam; the panel shows only the one width that applies. The cone's **Beam
+  Angle** is the full angle, edge to edge: 1–20° in 0.5° steps, 5° by default. The cylinder's
+  **Beam Diameter** is a share of the tree's height (shown in cm for the tree in use): 2–50%, 12.5%
+  by default. Both are measured at the middle of the soft edge (35% of the half-width each side).
+  **Beam Brightness** and **Beam Color** (hue and saturation, each on its own slider) set the light;
+  Hide and Seek has no beam color, since its color is the hint.
+- **Glow** (all five): **Glow Brightness** (the brightest channel's level, 0–30%) and **Glow Color**:
+  a dim light on the whole tree behind the animation, always on, also in the 3D view. It is what
+  the tracker sees when the animation lights little, and it rises towards a neutral find level
+  while the tracker looks for the tree. The GIF shows it where the picture is darker than it.
+- Settings saved before a setting existed take the animation's own default for it
+  (`AnimationSettingsStore` overlays the saved values on `defaults`).
 
 ### Animations that follow the phone
 
@@ -39,29 +58,36 @@ These have `usesPhonePose = true`. While one plays on the tree, `PlaybackControl
 running (the 3D view, stills, unit tests) each one previews by itself: a wandering beam, a slice
 that sweeps, the GIF seen from in front.
 
-- **Flashlight**: a cone (half-angle = Cone Width, soft edge over 35% of it) of
-  warm-to-cool white added to a cool blue glow. No beam until the phone is found; the glow rises
-  while it is being looked for (DECISIONS.md P9).
+- **Flashlight**: the beam (by default a warm white 5° cone) added to the glow (by default a dim
+  cool blue). No beam until the phone is found; the glow rises while it is being looked for
+  (DECISIONS.md P9).
 - **Projected GIF**: every LED shows the pixel on the line from the eye through it. The picture
-  plane is vertical, facing the trunk; its height spans the tree's projected height times Scale,
-  and it is shrunk to at most 96 px a side. Speed sets the GIF's playback rate. The eye follows
+  plane is vertical, facing the trunk; its height spans the tree's projected height times Size,
+  and it is shrunk to at most 96 px a side. Speed sets the GIF's playback rate. The glow shows
+  where the picture is darker than it. The eye follows
   the phone and stays where it was last seen when the phone is put down. **Lock view** runs the
   sweep ([ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md) 10) to pin the eye. The picture
   is the built-in dancing Santa or a picked GIF (`GifLibrary`: up to 8 recent ones in
   `files/gifs`).
 - **Depth Slice**: a vertical slice square to where the phone points (its view flattened, turning
-  towards the trunk as the phone tips). Touch and hold the tree view to push it away from you at
-  the slide speed, starting in front of the tree; let go to leave it. It keeps its depth from the
-  trunk as you walk round. Color by height and depth from the palette.
-- **Target Practice**: a glowing ball in a dimmed warm-white beam. With the ball within the inner
-  half of the beam it charges over the aim time (pulsing faster, brighter, whiter), and drains at
-  half that rate off the beam. At full charge it bursts into a white flash and 44 sparks; a new
-  ball appears 0.7 s later.
+  towards the trunk as the phone tips). Until the first touch it turns with the phone, through
+  the trunk. A touch sends it: square to the phone's view at that moment, it starts in front of
+  the tree and moves away at the slide speed while held; let go to leave it. Once sent it is fixed
+  in the tree, whatever the phone does, until the next touch. Color by height and depth from the
+  palette; the rest of the tree shows the glow.
+- **Target Practice**: a glowing ball (Target Brightness; each new ball the next color from the
+  Target Palette) in a dimmed warm-white beam. With the ball within the inner half of the beam it
+  charges over the aim time (pulsing faster, brighter, whiter), and drains at half that rate off
+  the beam. At full charge it bursts into a white flash and 44 sparks in the Explosion Palette's
+  colors, flying on average Explosion Size from the ball, at Explosion Brightness; a new ball
+  appears 0.7 s later.
 - **Hide and Seek**: the hidden ball looks like the rest of the tree. The beam's color runs
-  blue → red as the ball gets closer to its axis (by `exp(-d / hint range)`). A tap sends a
-  whitish shell out from where the beam meets the tree; if the ball was in the beam it flickers
-  into view (white-violet) when the shell reaches it. Tap again to hide it somewhere new.
-- The beam games share `BeamGame`: the cone, where its axis meets the tree, target placement (an
+  blue → red as the ball gets closer to its axis (by `exp(-d / hint range)`). A tap sends a search
+  sphere out from the phone: a thin shell of light (Sphere Color and Brightness, whitish by
+  default) growing at Sphere Speed (1.5 m/s), fading to 30% as it crosses the tree. If the ball
+  was in the beam at the tap, it flickers into view (Ball Color, white-violet by default; Ball
+  Brightness) when the shell reaches it. Tap again to hide it somewhere new.
+- The beam games share `BeamGame`: the beam (cone or cylinder), where its axis meets the tree, target placement (an
   LED with neighbors, away from the bottom and top, at least 45 cm from the last), a
   fixed-step 1/30 s clock, and the preview's own beam (with no tracker), whose point follows its
   goal (wandering, a target) on a critically damped spring (5 rad/s), so it sweeps smoothly to
@@ -98,7 +124,12 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   LEDs get a glow and bright core drawn over the cone.
 - **Settings**: `PlaybackState.paramsById` holds each animation's own `AnimationParams`, starting
   from its `defaults`, saved to `files/animation_settings.json` 0.4 s after the last change
-  (`AnimationSettingsStore`).
+  (`AnimationSettingsStore`; on loading, a setting missing from the file takes the animation's
+  default).
+- **Parameters panel**: each `ParamSpec` in order, under a heading when its `section` changes;
+  one whose `showIf` does not hold is left out. Sliders snap to the spec's `step`; a color
+  (`ParamKind.COLOR`) is a hue slider and a saturation slider over gradients of their colors,
+  with a swatch; a palette is a row of chips.
 - **Loop** (`PlaybackController`): renders at 60 fps while the Play page is on screen or while
   playing. Only while playing are frames sent to WLED (rate-limited to 30/s, DECISIONS.md W3) and
   recorded in `SentFrames` for the trackers. Play needs a connected controller; Stop keeps the
@@ -116,15 +147,20 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
 1. Implement `LedAnimation` in `core/anim` (an `object`), with an `id`, name, description and the
    `parameters` it reads. The description starts with a sentence on the idea, then, only if
    needed, how to play (it is the only instruction the Play page shows). Leave out what is
-   obvious: pressing Play, pointing the phone at the tree. Say "flashlight", not "torch". Add new settings to `AnimationParams` (and a `ParamSpec` with range and
-   display), and override `defaults` if it should start differently.
+   obvious: pressing Play, pointing the phone at the tree. Say "flashlight", not "torch". Add new
+   settings to `AnimationParams` (and a `ParamSpec` with range, step, display and section, its
+   description saying what it does in this animation), and override `defaults` if it should start
+   differently. A color is two settings, `<key>Hue` and `<key>Saturation`; a second palette needs
+   a case in `AnimationParams.palette`/`withPalette`.
 2. Add it to `AnimationRegistry.all`.
 3. `AnimationParametersTest` checks automatically that every listed parameter changes the picture
    and no unlisted one does; `AnimationEngineTest` checks determinism, bounds and degenerate
    trees. Add tests for anything stateful or interactive.
 4. If it follows the phone: set `usesPhonePose`, read `PhoneTracking.pose`, give it a
-   `TrackingVisibility` policy (and call its `reset()` from `reset()`), make it preview without
+   `TrackingVisibility` policy (and call its `reset()` from `reset()`), the Glow parameters
+   (`TrackingParams`) and sections for all its parameters, make it preview without
    a tracker, and consider adding it as `--content` to the tracking simulator (`FlashSim`,
    `runTrackSim`) to check it leaves the tracker enough to see.
 5. If it reacts to touch, implement `TouchAnimation` and say how to touch in the description.
-6. Check it on the Play page: `PlayScreenshotTest` writes each page to `app/build/screenshots/`.
+6. Check it on the Play page: `PlayScreenshotTest` writes each page to `app/build/screenshots/`,
+   and the parameters panel of each animation that follows the phone (`params_<id>.png`).

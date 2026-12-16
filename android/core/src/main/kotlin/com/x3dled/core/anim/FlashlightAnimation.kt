@@ -6,7 +6,6 @@ import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
-import kotlin.math.acos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -46,31 +45,20 @@ object FlashlightAnimation : LedAnimation {
 
     override val parameters: List<ParamSpec> =
         listOf(
-            ParamSpec.BRIGHTNESS,
-            ParamSpec(
-                "flashlightConeDeg",
-                "Cone Width",
-                "Half-angle of the beam; wider lights more of the tree.",
-                min = 6f,
-                max = 60f,
-                display = ParamDisplay.DEGREES
+            TrackingParams.brightness("Scales everything on the tree: the beam and the glow."),
+            *TrackingParams.beamShape(
+                cylinder = "Off: a cone that widens with distance, like a real flashlight. On: a straight beam, " +
+                    "the same width near and far.",
+                angle = "How wide the cone spreads, edge to edge. Wider lights a bigger patch of the tree.",
+                diameter = "How wide the straight beam is, edge to edge."
+            ).toTypedArray(),
+            TrackingParams.beamBrightness("How bright the beam is where it falls on the tree."),
+            TrackingParams.beamColor("The beam's color: low saturation is white light, high saturation a strong color."),
+            TrackingParams.glowBrightness(
+                "A dim light on the whole tree, behind the beam, so it is not dark around it. " +
+                    "It also helps the camera keep track of the tree."
             ),
-            ParamSpec(
-                "flashlightAmbient",
-                "Background Glow",
-                "A dim glow on the whole tree; also lets the camera find it.",
-                min = 0f,
-                max = 0.4f,
-                display = ParamDisplay.PERCENT
-            ),
-            ParamSpec(
-                "flashlightWarmth",
-                "Warmth",
-                "Beam color from cool white to warm amber.",
-                min = 0f,
-                max = 1f,
-                display = ParamDisplay.PERCENT
-            )
+            TrackingParams.glowColor("The color of the dim light on the rest of the tree.")
         )
 
     override fun reset() = visibility.reset()
@@ -97,19 +85,11 @@ object FlashlightAnimation : LedAnimation {
     fun renderBeam(cloud: LedCloud, params: AnimationParams, a: FlashlightAim?, boost0: Double, outBuffer: RgbBuffer) {
         val n = minOf(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
-        val half = Math.toRadians(params.flashlightConeDeg.toDouble().coerceIn(3.0, 80.0))
-        val soft = half * 0.35
-        val warmth = params.flashlightWarmth.toDouble().coerceIn(0.0, 1.0)
-        val beamR = 255.0
-        val beamG = 244.0 - 44.0 * warmth
-        val beamB = 235.0 - 135.0 * warmth
-        val ambient = params.flashlightAmbient.toDouble().coerceIn(0.0, 0.5)
+        val beam = BeamGame.beam(params, TreeBounds.of(cloud))
+        val beamRgb = BeamGame.beamRgb(params)
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-        val boost = boost0.coerceIn(0.0, 1.0)
         // The glow, raised towards a neutral find level while the tracker looks for the tree.
-        val glowR = towardsFind(40.0 * ambient, boost)
-        val glowG = towardsFind(70.0 * ambient, boost)
-        val glowB = towardsFind(160.0 * ambient, boost)
+        val glow = BeamGame.glow(params, boost0)
 
         for (i in 0 until n) {
             val led = cloud.leds[i]
@@ -117,39 +97,11 @@ object FlashlightAnimation : LedAnimation {
                 outBuffer.setLed(i, 0, 0, 0)
                 continue
             }
-            val beam =
-                if (a == null) {
-                    0.0
-                } else {
-                    val vx = led.x - a.ox
-                    val vy = led.y - a.oy
-                    val vz = led.z - a.oz
-                    val dist = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6)
-                    val cosA = ((vx * a.dx + vy * a.dy + vz * a.dz) / dist).coerceIn(-1.0, 1.0)
-                    val angle = acos(cosA)
-                    when {
-                        angle <= half - soft -> 1.0
-                        angle >= half + soft -> 0.0
-                        else -> {
-                            val t = (half + soft - angle) / (2 * soft)
-                            t * t * (3 - 2 * t)
-                        }
-                    }
-                }
-            // Ambient is a cool, dim glow; the beam is added on top of it.
-            val r = glowR + beamR * beam
-            val g = glowG + beamG * beam
-            val b = glowB + beamB * beam
-            // Each LED rounds at its own fixed threshold: as the glow rises, the LEDs step up one
-            // by one, scattered over the tree, rather than all at once (a dim channel's steps are
-            // large: 4 to 5 is a quarter brighter). No LED flickers; the tree brightens smoothly.
-            val th = dither(i)
-            outBuffer.setLed(
-                i,
-                (r * bri + th).toInt().coerceIn(0, 255),
-                (g * bri + th).toInt().coerceIn(0, 255),
-                (b * bri + th).toInt().coerceIn(0, 255)
-            )
+            val k = if (a == null) 0.0 else beam.weight(led.x, led.y, led.z, a)
+            // The beam is added on top of the glow. Each LED rounds at its own fixed threshold:
+            // as the glow rises, the LEDs step up one by one, scattered over the tree, rather than
+            // all at once (a dim channel's steps are large: 4 to 5 is a quarter brighter).
+            BeamGame.put(outBuffer, i, glow[0] + beamRgb[0] * k, glow[1] + beamRgb[1] * k, glow[2] + beamRgb[2] * k, bri)
         }
     }
 
