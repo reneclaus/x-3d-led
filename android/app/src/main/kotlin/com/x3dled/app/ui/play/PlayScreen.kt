@@ -248,10 +248,10 @@ fun PlayScreen(
                         state =
                         when {
                             uiState.connectionState !is ConnectionState.Connected -> LocatorState.WAITING
-                            playback.isPlaying && playback.aimStatus?.located == true -> LocatorState.LOCATED
+                            !playback.isPlaying -> LocatorState.READY
+                            playback.aimStatus?.located == true -> LocatorState.LOCATED
                             else -> LocatorState.SEARCHING
                         },
-                        searching = playback.isPlaying,
                         // Debug builds: long-press the light to record what the tracker sees.
                         recording = playback.flashlightRecording,
                         captured = playback.aimStatus?.recording == true,

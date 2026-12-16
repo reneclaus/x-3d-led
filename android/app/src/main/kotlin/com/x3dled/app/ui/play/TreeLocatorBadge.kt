@@ -51,7 +51,10 @@ enum class LocatorState {
     /** No WLED controller is connected, so the animation cannot play and nothing is tracked. */
     WAITING,
 
-    /** Connected, but the tracker has no recent fix (or the animation is not playing yet). */
+    /** Connected but not playing: the tracker is not running yet. */
+    READY,
+
+    /** Playing, and the tracker has no recent fix. */
     SEARCHING,
 
     /** The tracker has had a fix in the last couple of seconds. */
@@ -61,9 +64,9 @@ enum class LocatorState {
 /**
  * Shows that an animation follows the phone with the camera, and whether the phone tracker knows
  * where the tree is: a glowing pill with a camera, gray "Waiting to connect..." until a controller
- * is connected, amber "Searching... Point phone at tree" until the tracker has a fix, then green
- * "Tree Located". The amber dot pulses while the tracker is actually [searching] (the animation is
- * playing); before Play it stays still.
+ * is connected, gray "Tracking starts on Play" until the animation plays (the tracker only runs
+ * then), amber "Searching... Point phone at tree" with a pulsing dot until the tracker has a fix,
+ * then green "Tree Located".
  *
  * With [onRecordToggle], a long press on the status light calls it (debug builds use it to start
  * and stop recording what the tracker sees). The light turns red while [recording] is on and
@@ -77,7 +80,6 @@ enum class LocatorState {
 @Composable
 fun TreeLocatorBadge(
     state: LocatorState,
-    searching: Boolean,
     modifier: Modifier = Modifier,
     recording: Boolean = false,
     captured: Boolean = false,
@@ -85,7 +87,7 @@ fun TreeLocatorBadge(
 ) {
     val target =
         when (state) {
-            LocatorState.WAITING -> MaterialTheme.colorScheme.onSurfaceVariant
+            LocatorState.WAITING, LocatorState.READY -> MaterialTheme.colorScheme.onSurfaceVariant
             LocatorState.SEARCHING -> MaterialTheme.colorScheme.secondary
             LocatorState.LOCATED -> MaterialTheme.colorScheme.primary
         }
@@ -93,6 +95,7 @@ fun TreeLocatorBadge(
     val text =
         when (state) {
             LocatorState.WAITING -> WAITING
+            LocatorState.READY -> READY
             LocatorState.SEARCHING -> SEARCHING
             LocatorState.LOCATED -> LOCATED
         }
@@ -143,7 +146,7 @@ fun TreeLocatorBadge(
         )
         StatusDot(
             color = if (recording) RECORDING_RED else accent,
-            pulse = if (recording) captured else searching && state == LocatorState.SEARCHING,
+            pulse = if (recording) captured else state == LocatorState.SEARCHING,
             onLongPress = onRecordToggle,
             recording = recording
         )
@@ -239,6 +242,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectLo
 
 private val RECORDING_RED = Color(0xFFEF4444)
 private const val WAITING = "Waiting to connect..."
+private const val READY = "Tracking starts on Play"
 private const val LOCATED = "Tree Located"
 private const val SEARCHING = "Searching... Point phone at tree"
 private const val GLOW_RINGS = 4

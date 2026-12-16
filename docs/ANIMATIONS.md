@@ -140,6 +140,10 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
 - **Tracker controls**: for the animations that follow the phone, a status
   line under the description shows what the tracker is doing while it plays; debug builds add its
   time per frame. Recording (debug builds) is a long press on the tree locator light.
+- **Tree locator** (`TreeLocatorBadge`, above the page dots on those animations): gray "Waiting to
+  connect..." with no controller; gray "Tracking starts on Play" while connected but not playing
+  (the tracker only runs while playing); amber "Searching... Point phone at tree" with a pulsing
+  light while playing without a fix; green "Tree Located" with one.
 - **Demo tree**: until a tree is scanned, Play uses a built-in 600-LED demo tree (a trunk and 9 tiers of branches, `assets/demo_tree.csv`); the Trees icon in the top right glows red and pulses to say so.
 
 ## Adding an animation

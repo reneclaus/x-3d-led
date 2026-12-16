@@ -1096,3 +1096,9 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Simulator**: `FlashSim` plays each content with its animation's defaults; `--beam` sets the beam angle and `--ambient` the glow brightness. `runTrackSim` (mixed, 20 s, `tree-dec10.json`): Flashlight with the new 5° beam 1094 fixes, eye error 0.5 cm, none wrong; with a 40° beam (the old default) 1088; target, seek, slice and gif 1088–1094, none wrong.
 - **Tests**: `AnimationParametersTest` tries a conditional parameter under its condition and every unlisted one with a cylinder too; new tests for the cylinder's constant width, the beam angle's range and steps, sections and glow in every phone animation, the search sphere centered on the phone and the reveal when it arrives, the games' color and brightness settings, the slice staying fixed once sent, settings loading with missing keys, and the panel (sections, angle/diameter swap, color picker, explosion palette). `PlayScreenshotTest` also writes each phone animation's panel (`params_<id>.png`).
 - **Not yet checked on the phone**.
+
+### 6.60 Tree Locator: "Tracking starts on Play" Before Play (2026-12-16)
+
+- **Why**: connected but not playing, the badge said "Searching... Point phone at tree" in amber, though the tracker only runs while the animation plays.
+- **Change**: a new `LocatorState.READY`: gray (as "Waiting to connect...") and "Tracking starts on Play", shown while connected and not playing. "Searching..." (amber, its light pulsing) now shows only while playing without a fix, so the badge's `searching` argument is gone: the light pulses whenever it searches.
+- **Tests**: `phoneAnimationsShowWhetherTheTreeIsLocated` expects the new text before Play and after Stop; `PlayScreenshotTest` renders all four badges.

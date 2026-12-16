@@ -421,7 +421,8 @@ class PlayScreenTest {
             vm.uiState.value.canPlay
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
+        // Connected but not playing: the tracker does not run yet.
+        composeRule.onNodeWithContentDescription("Tracking starts on Play").assertIsDisplayed()
 
         composeRule.onNodeWithTag("play_toggle_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -437,7 +438,7 @@ class PlayScreenTest {
             !vm.uiState.value.playback.isPlaying
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Searching... Point phone at tree").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Tracking starts on Play").assertIsDisplayed()
         runBlocking { repo.disconnect() }
     }
 
