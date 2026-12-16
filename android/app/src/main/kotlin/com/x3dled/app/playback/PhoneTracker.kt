@@ -20,6 +20,7 @@ import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
 import com.x3dled.app.scan.ScanCamera
+import com.x3dled.app.util.WorkHint
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.CsMath
@@ -114,8 +115,8 @@ class PhoneTracker(private val context: Context) : AimSource {
     private var gpu: PoseScorer? = null
     private var gpuTried = false
     private var cpu: PoseScorer? = null
-    private var hint: Any? = null
-    private var searchHint: Any? = null
+    private var hint: WorkHint? = null
+    private var searchHint: WorkHint? = null
     private var writer: TrackingRecording.Writer? = null
     private var expUs = START_EXPOSURE_US
     private var iso = ISO
@@ -297,12 +298,12 @@ class PhoneTracker(private val context: Context) : AimSource {
 
     /** Tracking thread: the engine, the search's thread and scorers, the recording if asked for. */
     private fun setUpTracking(cloud: LedCloud) {
-        hint = createHint()
+        hint = WorkHint.forThisThread(context, HINT_TARGET_NS)
         cpu = CpuPoseScorer(1)
         val search = LocalSearch(cloud, sensorOrientation) { scorer() }
         val r = ThreadSearchRunner(search)
-        r.onSearchThread { searchHint = createHint() }
-        r.afterSearch = { ns -> reportWork(searchHint, ns) }
+        r.onSearchThread { searchHint = WorkHint.forThisThread(context, HINT_TARGET_NS) }
+        r.afterSearch = { ns -> searchHint?.report(ns) }
         runner = r
         engine = TrackingEngine(cloud, sensorOrientation, r)
         statStartNs = System.nanoTime()
@@ -373,7 +374,7 @@ class PhoneTracker(private val context: Context) : AimSource {
             )
         }
         val workNs = System.nanoTime() - t0
-        reportWork(hint, workNs)
+        hint?.report(workNs)
         trackMsSum += workNs / 1e6
         framesSinceLog++
         statFrames++
@@ -451,27 +452,6 @@ class PhoneTracker(private val context: Context) : AimSource {
         camera?.setExposure(nextExp, nextIso)
     }
 
-    private fun createHint(): Any? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        return runCatching {
-            val m = context.getSystemService(android.os.PerformanceHintManager::class.java) ?: return null
-            m.createHintSession(intArrayOf(Process.myTid()), HINT_TARGET_NS)?.also {
-                if (Build.VERSION.SDK_INT >= 35) it.setPreferPowerEfficiency(false)
-            }
-        }.onFailure { Log.w(TAG, "no performance hint session", it) }.getOrNull()
-    }
-
-    private fun reportWork(h: Any?, ns: Long) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || ns <= 0) return
-        (h as? android.os.PerformanceHintManager.Session)?.let { runCatching { it.reportActualWorkDuration(ns) } }
-    }
-
-    private fun closeHint(h: Any?) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (h as? android.os.PerformanceHintManager.Session)?.let { runCatching { it.close() } }
-        }
-    }
-
     private fun openWriter() {
         val c = cloud ?: return
         if (writer != null) return
@@ -535,7 +515,7 @@ class PhoneTracker(private val context: Context) : AimSource {
                 runCatching { gpu?.close() }
                 gpu = null
                 gpuTried = false
-                closeHint(searchHint)
+                searchHint?.close()
                 searchHint = null
             }
             engine?.close()
@@ -543,7 +523,7 @@ class PhoneTracker(private val context: Context) : AimSource {
             runner = null
             runCatching { cpu?.close() }
             cpu = null
-            closeHint(hint)
+            hint?.close()
             hint = null
         }
         trackThread?.quitSafely()

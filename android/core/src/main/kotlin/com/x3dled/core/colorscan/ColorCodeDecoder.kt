@@ -87,19 +87,37 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     private var firstStep = -1L
     private var lastStep = -1L
 
+    /**
+     * Per (hypothesis, track) accumulator. The window and history arrays are allocated at the
+     * track's first finished step: in sunlight most tracks are glints seen for a frame or two,
+     * and thousands of them start every second (HISTORY 6.64).
+     */
     private inner class TrackAcc {
         var curStep = -1L
         val curSum = DoubleArray(3)
         var curCount = 0
-        val steps = LongArray(config.window)
-        val ev = DoubleArray(3 * config.window)
+        var steps = NO_STEPS
+        var ev = NO_EV
         var filled = 0
         var lastSeenNs = 0L
 
         /** Last [Config.gateHistory] finished steps (ring), for [decodeGated]. */
-        val hSteps = LongArray(config.gateHistory)
-        val hEv = DoubleArray(3 * config.gateHistory)
+        var hSteps = NO_STEPS
+        var hEv = NO_EV
         var hCount = 0
+
+        fun allocate() {
+            if (steps.isNotEmpty()) return
+            steps = LongArray(config.window)
+            ev = DoubleArray(3 * config.window)
+            hSteps = LongArray(config.gateHistory)
+            hEv = DoubleArray(3 * config.gateHistory)
+        }
+
+        /** The unfinished step [decodeGated] would add to the history once the track ends. */
+        fun pendingStep(): Boolean =
+            curCount > 0 && curStep >= firstStep &&
+                (hCount == 0 || hSteps[(hCount - 1) % config.gateHistory] < curStep)
 
         /** A window of this track was accepted (it is not kept for gating once idle). */
         var identified = false
@@ -123,6 +141,9 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     val latencyMs: Double get() = leader().latencyNs / 1e6
 
     val latencyLocked: Boolean get() = hyps.size == 1
+
+    /** Track accumulators held, over all latency hypotheses (for tests). */
+    internal val trackCount: Int get() = hyps.sumOf { it.tracks.size }
 
     /** Per remaining latency candidate: (latency ms, accepted windows, summed margin). */
     fun latencyStats(): List<Triple<Double, Int, Double>> =
@@ -218,6 +239,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
 
     private fun finishStep(h: Hypothesis, trackId: Int, acc: TrackAcc): Identification? {
         if (acc.curStep < 0 || acc.curCount == 0 || acc.curStep < firstStep) return null
+        acc.allocate()
         val w = acc.filled
         acc.steps[w] = acc.curStep
         for (c in 0 until 3) acc.ev[3 * w + c] = acc.curSum[c] / acc.curCount
@@ -295,9 +317,8 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         if (candidates.isEmpty() || firstStep < 0) return null
         val acc = leader().tracks[trackId] ?: return null
         // A track that has ended still holds its last step unfinished: add it to the history.
-        if (acc.curCount > 0 && acc.curStep >= firstStep && lastFrameNs - acc.lastSeenNs > IDLE_NS &&
-            (acc.hCount == 0 || acc.hSteps[(acc.hCount - 1) % config.gateHistory] < acc.curStep)
-        ) {
+        if (lastFrameNs - acc.lastSeenNs > IDLE_NS && acc.pendingStep()) {
+            acc.allocate()
             val hw = acc.hCount % config.gateHistory
             acc.hSteps[hw] = acc.curStep
             for (c in 0 until 3) acc.hEv[3 * hw + c] = acc.curSum[c] / acc.curCount
@@ -371,9 +392,14 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
 
     private fun expire(nowNs: Long) {
         for (h in hyps) {
+            // An ended track is kept for gating only if it has enough steps to be gated (ids are
+            // never reused, so it gains none): most tracks in sunlight are short-lived glints.
             h.tracks.values.removeIf {
                 val idle = nowNs - it.lastSeenNs
-                idle > config.maxTrackIdleNs && (it.identified || idle > config.gateRetainNs)
+                idle > config.maxTrackIdleNs && (
+                    it.identified || idle > config.gateRetainNs ||
+                        it.hCount + (if (it.pendingStep()) 1 else 0) < config.gateMinSteps
+                    )
             }
         }
     }
@@ -397,5 +423,8 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
     private companion object {
         /** A track unseen this long has ended (its unfinished step can be used). */
         const val IDLE_NS = 100_000_000L
+
+        val NO_STEPS = LongArray(0)
+        val NO_EV = DoubleArray(0)
     }
 }

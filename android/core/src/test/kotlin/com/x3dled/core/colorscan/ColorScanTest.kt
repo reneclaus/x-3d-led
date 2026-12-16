@@ -221,6 +221,50 @@ class ColorScanTest {
         assertEquals(null, dec.decodeGated(1, intArrayOf(49, 50, 51, 52)), "no new steps since the last attempt")
     }
 
+    @Test
+    fun endedTracksTooShortToGateAreDroppedAndTheRestKeptForGating() {
+        // Sunlight: every frame brings glints seen for a frame or two (new tracks each time). Once
+        // ended they are dropped after maxTrackIdleNs, while an LED's ~10-step track stays
+        // available for gated decoding for gateRetainNs.
+        val leds = 300
+        val rnd = Random(6)
+        val config = ColorCodeDecoder.Config(rowSkewFraction = 0.0, latencyCandidatesMs = doubleArrayOf(23.0))
+        val dec = ColorCodeDecoder(leds, config)
+        val stepNs = 33_333_333L
+        val latency = 23_000_000L
+        val t0 = 1_000_000_000L
+        val sym = ArrayList<ByteArray>()
+        var nextStep = 0L
+        var glintId = 1000
+        val frameNs = 1e9 / 59.94
+        val frames = 150 + ((config.maxTrackIdleNs + 1_000_000_000L) / frameNs).toInt()
+        for (f in 0 until frames) {
+            val ft = t0 + (f * frameNs).toLong()
+            while (t0 - 50_000_000L + nextStep * stepNs <= ft) {
+                val s = ByteArray(leds) { (1 + rnd.nextInt(3)).toByte() }
+                sym.add(s)
+                dec.onStepSent(nextStep, t0 - 50_000_000L + nextStep * stepNs, s)
+                nextStep++
+            }
+            val shown = ((ft - t0 + 50_000_000L - latency) / stepNs).toInt().coerceIn(0, sym.size - 1)
+            val ids = ArrayList<Int>()
+            if (f in 100..120) ids.add(1)
+            if (f < 150) {
+                if (f % 2 == 0) glintId += 3
+                for (g in 0 until 3) ids.add(glintId + g)
+            }
+            val logp = DoubleArray(3 * ids.size)
+            for ((i, id) in ids.withIndex()) {
+                val s = if (id == 1) sym[shown][50].toInt() else 1 + rnd.nextInt(3)
+                for (c in 0 until 3) logp[3 * i + c] = if (c + 1 == s) ln(0.96) else ln(0.02)
+            }
+            dec.onFrame(ft, 1_000_000L, 0L, ids.size, FloatArray(ids.size), ids.toIntArray(), logp)
+        }
+        assertTrue(glintId > 1000 + 3 * 70, "glint tracks were made")
+        assertEquals(1, dec.trackCount, "only the LED's track is kept")
+        assertEquals(50, dec.decodeGated(1, intArrayOf(49, 50, 51, 52))?.led)
+    }
+
     /**
      * [onlyIn]: LED -> keyframes that see it (default all). [fake]: LED -> (keyframes, offset):
      * in those keyframes the LED's observation is of a point displaced by the offset (a

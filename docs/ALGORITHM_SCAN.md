@@ -128,7 +128,11 @@ scoring its last 8–16 steps against every LED as a window is. It accepts when:
   LED that is not on the list, or a light that is no LED, is not pinned on a candidate;
 - at most 1 step in 8 disagrees with its code.
 
-Tracks not yet identified keep their steps for 6 s for this. A gated track is labeled like a
+Tracks not yet identified keep their steps for 6 s for this, once ended. A track that ended with
+fewer than 8 steps can never be gated (track ids are never reused), so it is dropped 1 s after it
+was last seen. In sunlight thousands of glints a second each make a track a frame or two long, and
+keeping them for 6 s held up to 100,000 tracks of 1.5 KB each. A track's step arrays are also only
+allocated at its first finished step (HISTORY 6.64). A gated track is labeled like a
 decoded one, and its observations go into the keyframes the map already has
 (`ColorScanSfm.addObservations`).
 

@@ -1,11 +1,13 @@
 package com.x3dled.app.scan
 
+import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.x3dled.app.util.WorkHint
 import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanTreeFrame
@@ -37,6 +39,8 @@ import kotlin.math.abs
  * DECISIONS.md S6). [solve] runs the final SfM once the take has stopped, starting from the live map.
  */
 class LiveColorScan(
+    /** For the worker's performance hint session (DECISIONS.md G7); none when null. */
+    private val context: Context?,
     ledCount: Int,
     characteristics: CameraCharacteristics,
     private val streamW: Int,
@@ -149,10 +153,20 @@ class LiveColorScan(
         Executors.newSingleThreadExecutor {
             Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-                it.run()
+                // Frames must keep up with the camera: in sunlight a frame can carry well over a
+                // thousand blobs, more work than the system expects from this thread's load.
+                hint = context?.let { c -> WorkHint.forThisThread(c, HINT_TARGET_NS) }
+                try {
+                    it.run()
+                } finally {
+                    hint?.close()
+                }
             }, "ColorScan")
         }
     private val backlog = AtomicInteger(0)
+
+    /** The worker's performance hint session (set and used on the worker only). */
+    private var hint: WorkHint? = null
     private val activeW: Double
     private val activeH: Double
     private val androidDist: DoubleArray?
@@ -225,7 +239,11 @@ class LiveColorScan(
 
     /** GL thread: one processed frame's blobs. */
     fun onFrame(fb: ScanGlPipeline.FrameBlobs) {
-        post { processFrame(fb) }
+        post {
+            val t0 = System.nanoTime()
+            processFrame(fb)
+            hint?.report(System.nanoTime() - t0)
+        }
     }
 
     private fun post(task: () -> Unit) {
@@ -523,5 +541,8 @@ class LiveColorScan(
     private companion object {
         const val TAG = "LiveColorScan"
         const val GUIDE_INTERVAL_NS = 500_000_000L
+
+        /** Hint target per frame: well inside the 16.7 ms frame period at 60 fps (as PhoneTracker). */
+        const val HINT_TARGET_NS = 12_000_000L
     }
 }

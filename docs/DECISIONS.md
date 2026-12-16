@@ -69,11 +69,12 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 
 ### G7. Latency-bound worker threads ask for the fast cores
 - **Decision**: Threads whose per-frame time matters (the phone tracker and its search, the phone
-  tracker's GL thread) run at display priority and, on Android 12+, report their work to a
-  performance hint session.
+  tracker's GL thread, the color scan's worker) run at display priority and, on Android 12+,
+  report their work to a performance hint session (`WorkHint`, 12 ms target per frame).
 - **Why**: Bursty threads were scheduled on the small cores: a search took 650 ms in
   the app against 136 ms for the same work in `app_process` (about 600 ms when pinned to the
-  small cores). (HISTORY 6.41)
+  small cores). (HISTORY 6.41) In sunlight the scan worker gets over 1,000 blobs a frame and fell
+  behind with p90 frame times of 17–19 ms. (HISTORY 6.64)
 
 ### G8. Test layers
 - **Decision**: `:core` unit tests on the JVM (JUnit 5 with the vintage engine, so JUnit 4 tests
@@ -199,6 +200,9 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   of the time instead of 0–46%. (HISTORY 6.32)
 - **Rejected**: Trusting the candidate list alone pinned 25–75% of reflections and stray lights on
   a candidate. (HISTORY 6.32)
+- **Retention**: an ended, unidentified track is kept 6 s for gating only if it has at least the
+  8 steps gating needs; shorter ones (sunlit glints, thousands a second) are dropped after 1 s.
+  Replays of eight dark scans give the same result as keeping them all. (HISTORY 6.64)
 
 ### S7. Our own SfM on identified LEDs, robust to wrong labels
 - **Decision**: `ColorScanSfm`: essential-matrix start, PnP registration, RANSAC triangulation that

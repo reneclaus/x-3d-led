@@ -412,6 +412,7 @@ class ScanController(
         captureCount = 0
         val sc =
             LiveColorScan(
+                appContext,
                 ledCount,
                 cam.characteristics,
                 p.width,
