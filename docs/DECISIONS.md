@@ -141,6 +141,20 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
 - **Why**: The panel is a dialog; the always-open address form left no room for discovered
   controllers, and the controller used last is nearly always the one wanted. (HISTORY 6.48)
 
+### W8. Playback paces the stream by the link's round trip
+- **Decision**: While playing, `PlaybackController` pings the controller twice a second and a
+  `LinkPacer` decides which frames go out. A round trip more than 250 ms above the quickest seen
+  (or no answer within 1 s) halves the frame rate, down to 5 frames/s; two in a row stop sending
+  until a probe comes back. Each quick probe (within 80 ms of the quickest) adds 5 frames/s, up to
+  30. Streaming more than 60 s after the last frame sent starts cold: nothing is sent until a ping
+  answers (or 2 s pass), then the rate climbs from 10 frames/s. The Play button says when the link
+  is holding the stream back. Where pings fail at once, playback streams as before. The scan is
+  not paced (its code needs every step).
+- **Why**: DDP has no backpressure. When the link to the controller cannot carry 30 frames/s, the
+  frames queue in the phone and the access point and the tree falls seconds behind, and it keeps
+  playing them after Stop or after the app closes. The controller's own `/json/info` showed it on a
+  far mesh node at −86 dBm for hours on 2026-12-10, at −47 dBm on other days. (HISTORY 6.65)
+
 ---
 
 ## S. Scan

@@ -20,7 +20,7 @@ import kotlinx.serialization.json.put
  * In-memory WLED controller for tests: it answers the HTTP calls and keeps the last DDP frame it
  * was sent, so tests can run playback without hardware.
  */
-class FakeWledTransport(var ledCount: Int = 500, var name: String = "Fake Tree") : WledTransport {
+open class FakeWledTransport(var ledCount: Int = 500, var name: String = "Fake Tree") : WledTransport {
     @Volatile
     var on: Boolean = true
 
@@ -95,6 +95,9 @@ class FakeWledTransport(var ledCount: Int = 500, var name: String = "Fake Tree")
             framesReceived++
         }
     }
+
+    /** The fake answers pings at once. */
+    override suspend fun ping(host: String, timeoutMs: Int): Long? = 2L
 
     private fun stateJson(): String = buildJsonObject {
         put("on", on)

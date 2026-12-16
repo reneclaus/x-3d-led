@@ -22,6 +22,12 @@ interface WledTransport {
 
     suspend fun sendUdpPackets(host: String, port: Int, packets: List<ByteArray>)
 
+    /**
+     * Round trip to [host] in milliseconds (a ping), or null if no answer came within [timeoutMs]
+     * or pinging is not possible here.
+     */
+    suspend fun ping(host: String, timeoutMs: Int): Long? = null
+
     fun close() {}
 }
 
@@ -69,18 +75,28 @@ class JvmWledTransport internal constructor(private val httpClient: OkHttpClient
             }
         }
 
+    private fun resolve(host: String): InetAddress =
+        if (cachedHost == host && cachedAddress != null) {
+            cachedAddress!!
+        } else {
+            InetAddress.getByName(host).also {
+                cachedHost = host
+                cachedAddress = it
+            }
+        }
+
+    /** On Android `isReachable` sends an ICMP echo (a ping socket); elsewhere it may try TCP port 7. */
+    override suspend fun ping(host: String, timeoutMs: Int): Long? = withContext(Dispatchers.IO) {
+        val address = resolve(host)
+        val t0 = System.nanoTime()
+        val answered = runCatching { address.isReachable(timeoutMs) }.getOrDefault(false)
+        if (answered) (System.nanoTime() - t0) / 1_000_000L else null
+    }
+
     override suspend fun sendUdpPackets(host: String, port: Int, packets: List<ByteArray>) {
         if (packets.isEmpty()) return
         withContext(Dispatchers.IO) {
-            val address =
-                if (cachedHost == host && cachedAddress != null) {
-                    cachedAddress!!
-                } else {
-                    InetAddress.getByName(host).also {
-                        cachedHost = host
-                        cachedAddress = it
-                    }
-                }
+            val address = resolve(host)
             for (payload in packets) {
                 val datagram = DatagramPacket(payload, payload.size, address, port)
                 udpSocket.send(datagram)

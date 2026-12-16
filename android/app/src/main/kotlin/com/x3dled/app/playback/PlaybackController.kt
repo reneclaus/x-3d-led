@@ -18,11 +18,14 @@ import com.x3dled.core.anim.TouchAnimation
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.RgbBuffer
 import com.x3dled.core.phonetrack.SentFrames
+import com.x3dled.core.wled.LinkPacer
+import com.x3dled.core.wled.WledClient
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,7 +52,9 @@ data class PlaybackState(
     /** The phone tracker, while it runs. */
     val aimStatus: AimStatus? = null,
     /** Record the phone tracker's camera frames (for testing). */
-    val flashlightRecording: Boolean = false
+    val flashlightRecording: Boolean = false,
+    /** What the Wi-Fi to the tree is doing to the stream ([LinkPacer.note]); null when nothing. */
+    val linkNote: String? = null
 ) {
     /** The selected animation's settings. */
     val params: AnimationParams
@@ -102,6 +107,10 @@ class PlaybackController(
 
     @Volatile
     private var activeLoopToken: Any? = null
+
+    /** When a frame last went to the tree; a start long after it warms the link up first. */
+    @Volatile
+    private var lastSentNs = Long.MIN_VALUE
     private var simTimeSec: Double = 0.0
 
     init {
@@ -240,7 +249,7 @@ class PlaybackController(
     /** Stops sending to the tree, which keeps the last frame; the 3D view carries on. */
     fun pause(notifyService: Boolean = true) {
         val wasPlaying = _state.value.isPlaying
-        _state.update { it.copy(isPlaying = false, isStreamingToWled = false) }
+        _state.update { it.copy(isPlaying = false, isStreamingToWled = false, linkNote = null) }
         syncRenderLoop()
         syncAimSource()
         val conn = wledRepository.connectionState.value as? ConnectionState.Connected
@@ -265,7 +274,8 @@ class PlaybackController(
             it.copy(
                 isPlaying = false,
                 isStreamingToWled = false,
-                wledTargetName = null
+                wledTargetName = null,
+                linkNote = null
             )
         }
         syncRenderLoop()
@@ -353,7 +363,10 @@ class PlaybackController(
         renderJob =
             scope.launch(Dispatchers.Default) {
                 // The client live streaming was last switched on for; null while not playing.
-                var streamingClient: com.x3dled.core.wled.WledClient? = null
+                var streamingClient: WledClient? = null
+                var probeJob: Job? = null
+                // Holds the stream back when the Wi-Fi to the tree cannot keep up; one per stream.
+                var linkPacer = LinkPacer()
                 var rgbBuffer = RgbBuffer(treeProfileStore.activeProfile.value.cloud.ledCount)
                 var viewBuffer = RgbBuffer(rgbBuffer.ledCount)
                 var lastTickNs = System.nanoTime()
@@ -383,20 +396,31 @@ class PlaybackController(
                         anim.render(cloud, simTimeSec, curState.params, rgbBuffer)
                         if (streamingClient !== liveClient) {
                             streamingClient = liveClient
+                            val warm = lastSentNs != Long.MIN_VALUE && nowNs - lastSentNs < WARM_LINK_NS
+                            probeJob?.cancel()
+                            val pacer = LinkPacer().also { it.start(nowNs, warm) }
+                            linkPacer = pacer
+                            probeJob = launch(Dispatchers.IO) { probeLink(liveClient, pacer) }
                             liveClient.enableLiveStream().onFailure { err ->
                                 Log.w("PlaybackController", "enableLiveStream failed: ${err.message}")
                             }
                         }
-                        // What the tree is told to show, and when: the phone tracker matches camera frames to it.
-                        SentFrames.record(System.nanoTime(), rgbBuffer.bytes)
-                        liveClient.sendFrame(rgbBuffer).onFailure { err ->
-                            if (sendFailures == 0L || sendFailures % 60L == 0L) {
-                                Log.w("PlaybackController", "DDP sendFrame failed: ${err.message}")
+                        val sendNs = System.nanoTime()
+                        if (linkPacer.admit(sendNs)) {
+                            lastSentNs = sendNs
+                            // What the tree is told to show, and when: the phone tracker matches camera frames to it.
+                            SentFrames.record(sendNs, rgbBuffer.bytes)
+                            liveClient.sendFrame(rgbBuffer).onFailure { err ->
+                                if (sendFailures == 0L || sendFailures % 60L == 0L) {
+                                    Log.w("PlaybackController", "DDP sendFrame failed: ${err.message}")
+                                }
+                                sendFailures++
                             }
-                            sendFailures++
                         }
-                    } else {
+                    } else if (streamingClient != null) {
                         streamingClient = null
+                        probeJob?.cancel()
+                        probeJob = null
                     }
                     val viewRgb =
                         if (previewVisible) {
@@ -415,16 +439,54 @@ class PlaybackController(
                                 isStreamingToWled = prev.isPlaying && liveClient != null,
                                 wledTargetName = if (prev.isPlaying) liveConn?.device?.name else null,
                                 latestRgb = viewRgb ?: prev.latestRgb,
-                                frameSequence = prev.frameSequence + 1L
+                                frameSequence = prev.frameSequence + 1L,
+                                linkNote = if (liveClient != null) linkPacer.note() else null
                             )
                         }
                     }
                     delay(16L)
                 }
+                probeJob?.cancel()
             }
     }
 
+    /**
+     * Pings the controller twice a second while streaming to it and tells [linkPacer] how long the
+     * answers take (until cancelled).
+     */
+    private suspend fun probeLink(client: WledClient, linkPacer: LinkPacer) {
+        var lastPhase: LinkPacer.Phase? = null
+        var lastFps = -1.0
+        while (currentCoroutineContext().isActive) {
+            val t0 = System.nanoTime()
+            val rtt = client.probeLatencyMs(WledClient.PROBE_TIMEOUT_MS)
+            val tookMs = (System.nanoTime() - t0) / 1_000_000L
+            if (rtt == null && tookMs < WledClient.PROBE_TIMEOUT_MS / 2) {
+                // Failed at once: no ping here. The pacer streams as before.
+                linkPacer.probeUnavailable()
+                Log.i(LINK_TAG, "ping unavailable; streaming without pacing")
+                return
+            }
+            linkPacer.onProbe(rtt)
+            val phase = linkPacer.phase
+            val fps = linkPacer.fps
+            if (phase != lastPhase || fps != lastFps) {
+                Log.i(LINK_TAG, "rtt=${rtt ?: "none"} ms -> $phase %.0f fps".format(fps))
+                lastPhase = phase
+                lastFps = fps
+            }
+            delay((PROBE_INTERVAL_MS - tookMs).coerceAtLeast(0L))
+        }
+    }
+
     private companion object {
+        const val LINK_TAG = "WledLink"
+
+        /** Probes of the link while streaming are this far apart. */
+        const val PROBE_INTERVAL_MS = 500L
+
+        /** Streaming that starts within this long of the last frame sent skips the warm-up. */
+        const val WARM_LINK_NS = 60_000_000_000L
         const val SAVE_DELAY_MS = 400L
     }
 }

@@ -110,6 +110,10 @@ class WledClient(
         transport.sendUdpPackets(device.host, device.ddpPort, packets)
     }
 
+    /** Round trip to the controller in milliseconds (a ping), or null without an answer in [timeoutMs]. */
+    suspend fun probeLatencyMs(timeoutMs: Int = PROBE_TIMEOUT_MS): Long? =
+        runCatching { transport.ping(device.host, timeoutMs) }.getOrNull()
+
     fun close() {
         transport.close()
     }
@@ -117,6 +121,8 @@ class WledClient(
     companion object {
         /** About 30 frames/s: under what the controller can show (see the class comment). */
         const val DEFAULT_MAX_FRAME_RATE_HZ = 30.0
+
+        const val PROBE_TIMEOUT_MS = 1_000
 
         fun parseWledInfo(
             rawJson: String,

@@ -277,6 +277,7 @@ fun PlayScreen(
 
             PlayStopButton(
                 isPlaying = playback.isPlaying,
+                linkNote = if (playback.isPlaying) playback.linkNote else null,
                 enabled = uiState.canPlay,
                 onClick = viewModel::togglePlayStop
             )
@@ -680,7 +681,13 @@ private fun SwipeUpHint(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlayStopButton(isPlaying: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun PlayStopButton(
+    isPlaying: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    /** What the Wi-Fi to the tree is doing to the stream, under the label; null for nothing. */
+    linkNote: String? = null
+) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -698,10 +705,21 @@ private fun PlayStopButton(isPlaying: Boolean, enabled: Boolean, onClick: () -> 
             modifier = Modifier.size(32.dp)
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (isPlaying) "Stop" else "Play",
-            style = MaterialTheme.typography.titleLarge
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (isPlaying) "Stop" else "Play",
+                style = MaterialTheme.typography.titleLarge
+            )
+            if (linkNote != null) {
+                Text(
+                    text = linkNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("link_note")
+                )
+            }
+        }
     }
 }
 
