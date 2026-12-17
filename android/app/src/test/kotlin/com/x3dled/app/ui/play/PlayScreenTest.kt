@@ -202,7 +202,7 @@ class PlayScreenTest {
     }
 
     @Test
-    fun aButtonAnimationShowsItsButtonInsteadOfTheTreeAndHoldsWithoutSwiping() {
+    fun aButtonAnimationShowsItsButtonInsteadOfTheTreeWhilePlayingAndHoldsWithoutSwiping() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = TreeProfileStore(ctx)
         val repo = fakeWledRepository()
@@ -224,16 +224,19 @@ class PlayScreenTest {
         vm.selectAnimation(DepthSliceAnimation.id)
         composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
         composeRule.waitForIdle()
-        // The button, not the tree; deaf until the tree plays.
-        val button = composeRule.onNodeWithTag("press_button")
-        button.assertIsDisplayed().assertIsNotEnabled()
-        assertTrue(composeRule.onAllNodesWithTag("tree_canvas").fetchSemanticsNodes().isEmpty())
+        // Stopped: the preview of the tree, no button.
+        composeRule.onNodeWithTag("tree_canvas").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("press_button").assertCountEquals(0)
+        // Playing: the button instead of the tree.
         composeRule.onNodeWithTag("play_toggle_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
             vm.uiState.value.playback.isPlaying
         }
-        button.assertIsEnabled()
+        composeRule.waitForIdle()
+        val button = composeRule.onNodeWithTag("press_button")
+        button.assertIsDisplayed().assertIsEnabled()
+        composeRule.onAllNodesWithTag("tree_canvas").assertCountEquals(0)
 
         // Held from the moment the finger goes down, not when it lifts.
         button.performTouchInput { down(center) }
@@ -251,7 +254,15 @@ class PlayScreenTest {
         assertEquals(DepthSliceAnimation.id, vm.uiState.value.playback.selectedAnimationId)
         composeRule.onAllNodesWithTag("params_sheet").assertCountEquals(0)
 
+        // Stopped again: back to the preview.
         composeRule.onNodeWithTag("play_toggle_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            !vm.uiState.value.playback.isPlaying
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tree_canvas").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("press_button").assertCountEquals(0)
         runBlocking { repo.disconnect() }
     }
 

@@ -235,7 +235,7 @@ fun PlayScreen(
                     val cloud = uiState.activeProfile.cloud
                     val live = animation.id == playback.selectedAnimationId
                     val still =
-                        if (live || animation is TouchAnimation) {
+                        if (live || showsButton(animation, playback.isPlaying)) {
                             null
                         } else {
                             val params = playback.paramsFor(animation.id)
@@ -313,8 +313,9 @@ fun PlayScreen(
 /**
  * One page of the strip: the animation's description over the tree. The selected animation's page
  * ([live]) shows the live frames; the others show a [still] so they look right while sliding in.
- * An animation played with a button ([TouchAnimation]) shows the button instead of the tree, so
- * pressing it never competes with the page's swipes.
+ * While the tree plays, an animation played with a button ([TouchAnimation]) shows the button
+ * instead of the tree, so pressing it never competes with the page's swipes; stopped, it shows
+ * the preview like the rest.
  */
 @Composable
 private fun AnimationPanel(
@@ -326,10 +327,11 @@ private fun AnimationPanel(
     isPlaying: Boolean
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        if (animation is TouchAnimation) {
+        if (animation is TouchAnimation && showsButton(animation, isPlaying)) {
             PressButton(
                 label = animation.buttonLabel,
-                enabled = live && isPlaying,
+                // A page sliding in shows the button without taking touches.
+                interactive = live,
                 onPress = viewModel::setTouch,
                 // Clear of the description above and the locator light and dots below.
                 modifier = Modifier.fillMaxSize().padding(top = 110.dp, bottom = 104.dp)
@@ -347,6 +349,9 @@ private fun AnimationPanel(
     }
 }
 
+/** Whether [animation]'s page shows its button rather than the tree: one played with a button, while the tree plays. */
+private fun showsButton(animation: LedAnimation, isPlaying: Boolean): Boolean = isPlaying && animation is TouchAnimation
+
 /** Every animation that uses the phone tracker: they need the camera. */
 private fun followsPhone(animation: LedAnimation): Boolean = animation.usesPhonePose
 
@@ -354,17 +359,17 @@ private fun followsPhone(animation: LedAnimation): Boolean = animation.usesPhone
  * The big round button of an animation played with one ([TouchAnimation]): [onPress] gets true
  * the moment a finger goes down on it (with a tick of the vibrator) and false when it lifts. It
  * keeps the whole touch, so a finger that slides while holding neither swipes the page nor lets
- * go. Grayed out, and deaf, while the tree is not playing.
+ * go. Not [interactive]: it looks the same but takes no touches.
  */
 @Composable
-private fun PressButton(label: String, enabled: Boolean, onPress: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun PressButton(label: String, interactive: Boolean, onPress: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     var pressed by remember { mutableStateOf(false) }
     val currentOnPress by rememberUpdatedState(onPress)
     val view = LocalView.current
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(if (pressed) 40 else 140), label = "press")
-    val accent = if (enabled) MaterialTheme.colorScheme.primary else Color(0xFF5B6675)
+    val accent = MaterialTheme.colorScheme.primary
     val input =
-        if (enabled) {
+        if (interactive) {
             Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -421,31 +426,22 @@ private fun PressButton(label: String, enabled: Boolean, onPress: (Boolean) -> U
                         ),
                         radius = body
                     )
-                    drawCircle(accent.copy(alpha = if (enabled) 0.9f else 0.6f), radius = body, style = Stroke(3.dp.toPx()))
+                    drawCircle(accent.copy(alpha = 0.9f), radius = body, style = Stroke(3.dp.toPx()))
                 }
                 .semantics {
                     role = Role.Button
                     contentDescription = label
-                    if (!enabled) disabled()
+                    if (!interactive) disabled()
                 }
                 .testTag("press_button")
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = if (enabled) 0.95f else 0.6f),
-                    textAlign = TextAlign.Center
-                )
-                if (!enabled) {
-                    Text(
-                        text = "Press Play to start",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.55f)
-                    )
-                }
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.95f),
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

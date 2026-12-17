@@ -137,10 +137,10 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   recorded in `SentFrames` for the trackers. Play needs a connected controller; Stop keeps the
   animation clock. While streaming, `AnimationPlaybackService` keeps the process alive with a
   notification (DECISIONS.md W5).
-- **Button** (`TouchAnimation`, DECISIONS.md A4): the page shows a big round button with the
-  animation's `buttonLabel` instead of the 3D view. It reports press (the moment the finger goes
-  down, with a vibration tick) and release, keeps the whole touch (no page swipe while held), and
-  is grayed out while not playing.
+- **Button** (`TouchAnimation`, DECISIONS.md A4): while the tree plays, the page shows a big
+  round button with the animation's `buttonLabel` instead of the 3D view (stopped, the preview
+  as usual). It reports press (the moment the finger goes down, with a vibration tick) and
+  release, and keeps the whole touch (no page swipe while held).
 - **Tracker controls**: for the animations that follow the phone, a status
   line under the description shows what the tracker is doing while it plays; debug builds add its
   time per frame. Recording (debug builds) is a long press on the tree locator light.

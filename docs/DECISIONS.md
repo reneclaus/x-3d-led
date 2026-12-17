@@ -410,14 +410,15 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
   under Robolectric. (HISTORY 2.5, 6.39)
 
 ### A4. Interactive animations are played with a big round button
-- **Decision**: A `TouchAnimation` shows a big round button (its `buttonLabel`) on its Play page
-  in place of the 3D view. `onPress(true)` comes the moment a finger goes down on it and
+- **Decision**: While the tree plays, a `TouchAnimation` shows a big round button (its
+  `buttonLabel`) on its Play page in place of the 3D view; stopped, it shows the preview like any
+  other animation. `onPress(true)` comes the moment a finger goes down on the button and
   `onPress(false)` when it lifts; the button keeps the whole touch, so sliding while holding
-  neither swipes the page nor lets go. It is grayed out and ignores touches while not playing.
+  neither swipes the page nor lets go.
   Depth Slice pushes while held; Hide and Seek searches (or hides) on the press.
 - **Why**: Touches on the tree view had to share it with the page's swipes, so a tap could only
   be known once the finger lifted, and a thumb that drifted while holding let go (or changed
-  page). (HISTORY 6.44, 6.45, 6.66)
+  page). (HISTORY 6.44, 6.45, 6.66, 6.67)
 
 ### A5. GIFs are decoded by our own code
 - **Decision**: `GifDecoder` (LZW, interlace, local palettes, transparency, disposal) in `:core`;

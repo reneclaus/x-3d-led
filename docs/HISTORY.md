@@ -1165,3 +1165,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Depth Slice**: a press starts the slice centered on the tree's nearest LEDs, so they light at once.
 - **Tests**: `PlayScreenTest.aButtonAnimationShowsItsButtonInsteadOfTheTreeAndHoldsWithoutSwiping` (no tree view, disabled until playing, held from the finger going down, a slide while holding keeps the page and the hold); `PlayScreenshotTest` adds `press_button_playing.png` and `press_button_held.png`; the core tests check the sphere lights the tree on the next frame and the slice lights the front at once. `DepthSliceAnimationTest`'s "stays put" check compares the lit LEDs rather than every byte (the glow under the soft edges follows the wall clock while the tracker has no fix). `AnimationParametersTest` films one more moment, 0.3 s after Hide and Seek's preview sends a sphere, which no longer lingers on its way to the tree.
 - **Not yet checked on the phone**.
+
+### 6.67 The Button Shows Only While Playing (2026-12-17)
+
+- **Why**: the user wanted the preview scene (tree in the diorama) back on Depth Slice and Hide and Seek while stopped, with the button appearing once Play is pressed.
+- **Change** (`PlayScreen`, DECISIONS A4): those pages show the 3D preview while stopped (each animation's own preview plays by itself: the slice sweeps, the demo beam searches) and the button while the tree plays. A page sliding in while playing shows the button without taking touches. The grayed-out "Press Play to start" state is gone. Stop while holding lets go.
+- **Tests**: `PlayScreenTest.aButtonAnimationShowsItsButtonInsteadOfTheTreeWhilePlayingAndHoldsWithoutSwiping` checks the tree and no button while stopped, the button and no tree while playing, and the tree again after Stop.
+- **Not yet checked on the phone**.
