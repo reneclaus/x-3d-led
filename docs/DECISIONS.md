@@ -381,6 +381,18 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 - **Rejected**: More gain or alternating exposures: failed frames had plenty of spots. (HISTORY
   6.40)
 
+### P11. Off screen the camera is lost; the tracker reopens it
+- **Decision**: The playback service stays a `specialUse` foreground service, so Android takes
+  the camera away when the app leaves the screen (or another app claims it). The tracker keeps
+  running: the pose follows the rotation sensor from the last fix, and `CameraWatchdog` reopens
+  the camera when it reports an error or sends no frame for 1.5 s, retrying 1 s apart, doubling to
+  4 s, and at once when the camera manager says the camera may be free (the app is back on
+  screen). The engine and its last fix are kept.
+- **Why**: Before, the tracker never saw a frame again until playback was stopped and started.
+  A camera foreground service would keep tracking off screen, but nobody aims at the tree then,
+  and it adds a camera service permission and the camera indicator while the app is hidden.
+  (HISTORY 6.71)
+
 ---
 
 ## A. Animations and the Play page

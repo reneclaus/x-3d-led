@@ -9,6 +9,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureResult
 import android.os.Build
@@ -64,6 +65,9 @@ import kotlin.math.hypot
  *   animation keeps them lit its own way (`TrackingVisibility`).
  * - The pose follows the rotation sensor at sensor rate ([PoseFilter]): fixes correct position
  *   and heading, eased in, and the pose is led by the tree's measured latency.
+ * - Android takes the camera away while the app is off screen (or another app claims it); the
+ *   pose then runs on the sensor alone, and the camera is reopened as soon as it can be
+ *   ([CameraWatchdog]).
  */
 class PhoneTracker(private val context: Context) : AimSource {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -132,6 +136,18 @@ class PhoneTracker(private val context: Context) : AimSource {
     private var statStartNs = 0L
     private var measuredFps = 0.0
     private val latest = AtomicReference<SpotGlPipeline.Candidates?>(null)
+
+    // Camera recovery: reopened when it fails or stops sending frames.
+    private val watchdog = CameraWatchdog()
+    private var availability: CameraManager.AvailabilityCallback? = null
+    private val watchdogTick =
+        object : Runnable {
+            override fun run() {
+                if (!running) return
+                if (watchdog.shouldReopen(SystemClock.elapsedRealtime())) reopenCamera()
+                trackHandler?.postDelayed(this, WATCHDOG_PERIOD_MS)
+            }
+        }
 
     private val sensorListener =
         object : SensorEventListener {
@@ -222,16 +238,16 @@ class PhoneTracker(private val context: Context) : AimSource {
             gl = pipe
             th.post { setUpTracking(cloud) }
             pipe.sink = { c ->
+                watchdog.frame(SystemClock.elapsedRealtime())
                 // Only the newest frame waits: a frame that arrives while tracking is busy replaces it.
                 if (latest.getAndSet(c) == null) th.post { latest.getAndSet(null)?.let { process(it) } }
             }
             cam.resultListener = { r -> onCaptureResult(r) }
             expUs = START_EXPOSURE_US
             iso = ISO
-            val settings = ColorScanSettings(fps = fps, streamWidth = streamW, streamHeight = streamH, exposureUs = expUs, iso = iso)
-            cam.open(pipe.cameraSurface, settings) { err ->
-                if (err != null) publish(AimStatus(cameraOn = false, located = false, message = "Camera problem: $err"))
-            }
+            openCamera(cam, pipe)
+            watchAvailability(cam, th)
+            th.postDelayed(watchdogTick, WATCHDOG_PERIOD_MS)
             Log.i(TAG, "camera ${streamW}x$streamH at $fps fps, orientation $sensorOrientation")
         } catch (t: Throwable) {
             Log.w(TAG, "camera setup failed", t)
@@ -239,6 +255,49 @@ class PhoneTracker(private val context: Context) : AimSource {
             return
         }
         publish(AimStatus(cameraOn = true, located = false, message = SEARCHING))
+    }
+
+    private fun openCamera(cam: ScanCamera, pipe: SpotGlPipeline) {
+        watchdog.opened(SystemClock.elapsedRealtime())
+        val settings = ColorScanSettings(fps = fps, streamWidth = streamW, streamHeight = streamH, exposureUs = expUs, iso = iso)
+        cam.open(pipe.cameraSurface, settings) { err ->
+            if (err != null) {
+                watchdog.failed()
+                Log.w(TAG, "camera lost: $err")
+                publish(AimStatus(cameraOn = false, located = false, message = "Camera unavailable ($err), reconnecting..."))
+            }
+        }
+    }
+
+    /**
+     * Tracking thread: closes and reopens the camera on the same GPU pipeline, keeping the
+     * engine (and its last fix) and the exposure. In the background this fails, and the watchdog
+     * tries again later.
+     */
+    @Synchronized
+    private fun reopenCamera() {
+        if (!running) return
+        val cam = camera ?: return
+        val pipe = gl ?: return
+        Log.i(TAG, "reopening the camera (attempt ${watchdog.attempts})")
+        runCatching { cam.close() }
+        openCamera(cam, pipe)
+    }
+
+    /** The camera manager says when the camera may be free again: retry at once then. */
+    private fun watchAvailability(cam: ScanCamera, th: Handler) {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        val cb =
+            object : CameraManager.AvailabilityCallback() {
+                override fun onCameraAvailable(cameraId: String) {
+                    if (cameraId == cam.cameraId) watchdog.nudge()
+                }
+
+                override fun onCameraAccessPrioritiesChanged() {
+                    watchdog.nudge()
+                }
+            }
+        runCatching { manager.registerAvailabilityCallback(cb, th) }.onSuccess { availability = cb }
     }
 
     private fun readCameraFacts(ch: CameraCharacteristics) {
@@ -489,6 +548,11 @@ class PhoneTracker(private val context: Context) : AimSource {
         if (!running) return
         running = false
         sensorManager?.unregisterListener(sensorListener)
+        availability?.let { cb ->
+            (context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager)?.let { runCatching { it.unregisterAvailabilityCallback(cb) } }
+        }
+        availability = null
+        trackHandler?.removeCallbacks(watchdogTick)
         runCatching { camera?.release() }
         camera = null
         runCatching { gl?.release() }
@@ -540,6 +604,7 @@ class PhoneTracker(private val context: Context) : AimSource {
         const val LOW_LOST = 120f
         const val HIGH = 200f
         const val SEARCHING = "Looking for the tree..."
+        const val WATCHDOG_PERIOD_MS = 250L
 
         /** Axis-angle vector of a rotation matrix. */
         fun rotLog(r: DoubleArray): DoubleArray {

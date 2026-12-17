@@ -68,6 +68,11 @@ sensor's rate (DECISIONS.md P2).
   stepped by 0.7× or 1.4× to stay between 70 and 200 (120 and 200 while lost). Exposure time
   stops at 8 ms (a waved phone smears longer ones), then ISO rises from 800 to 3200
   (DECISIONS.md P10).
+- **Camera lost**: Android takes the camera away while the app is off screen or another app
+  claims it. `CameraWatchdog` reopens it (same GPU pipeline, same exposure, the engine keeps
+  its last fix) when it reports an error or sends no frame for 1.5 s: attempts 1 s apart,
+  doubling to 4 s, and at once when the camera manager reports the camera free or access
+  priorities changed. Meanwhile the pose follows the rotation sensor (DECISIONS.md P11).
 - **GPU** (`SpotGlPipeline`, one GL thread at display priority): the camera's OES texture is
   copied to RGBA in sensor orientation, reduced to a half-resolution max(R, G, B) image and
   blurred (binomial). The round-dot test (`SpotFinder`, DECISIONS.md P6) runs on it: both
