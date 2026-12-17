@@ -1172,3 +1172,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Change** (`PlayScreen`, DECISIONS A4): those pages show the 3D preview while stopped (each animation's own preview plays by itself: the slice sweeps, the demo beam searches) and the button while the tree plays. A page sliding in while playing shows the button without taking touches. The grayed-out "Press Play to start" state is gone. Stop while holding lets go.
 - **Tests**: `PlayScreenTest.aButtonAnimationShowsItsButtonInsteadOfTheTreeWhilePlayingAndHoldsWithoutSwiping` checks the tree and no button while stopped, the button and no tree while playing, and the tree again after Stop.
 - **Not yet checked on the phone**.
+
+### 6.68 Deeper Blue for New LEDs, Darker Green for Found LEDs (2026-12-17)
+
+- **Why**: on the rescan 3D view the new LEDs' blue (sky blue, `#38BDF8`) was almost indistinguishable from the green found LEDs (`#22C55E`).
+- **Change**: found/measured green is one step darker (`#16A34A`, `LedStatusColors.Measured`), which also changes the tree strip, the 3D tree map, the Trees page legend and the scan guide views. Newly found blue is a deeper blue (`#2563EB`, `LedChangeColors.New`), used on the rescan result page. Estimated purple, relocated amber and not-found red are unchanged.
+- **Tests**: `ScanResultPageTest`, `ScanScreenTest` and `TreesScreenTest` pass.
+- **Not yet checked on the phone** in a rescan.

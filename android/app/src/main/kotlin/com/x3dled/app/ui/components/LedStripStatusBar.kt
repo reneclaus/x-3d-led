@@ -19,7 +19,7 @@ import com.x3dled.core.model.LedStatus
 
 /** Colors of the tree map's LED statuses, shared by the strip, the 3D view and their legends. */
 object LedStatusColors {
-    val Measured = Color(0xFF22C55E)
+    val Measured = Color(0xFF16A34A)
     val Estimated = Color(0xFFE879F9)
     val NotFound = Color(0xFFEF4444)
 

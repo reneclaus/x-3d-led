@@ -40,7 +40,7 @@ import java.util.Locale
 /** Colors of what a scan did to each LED. */
 object LedChangeColors {
     val Kept = LedStatusColors.Measured
-    val New = Color(0xFF38BDF8)
+    val New = Color(0xFF2563EB)
     val Moved = Color(0xFFFBBF24)
     /** Purple, as the saved tree will show them (placed along the strand, "Estimated"). */
     val Missing = LedStatusColors.Estimated
