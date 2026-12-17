@@ -60,14 +60,15 @@ interface LedAnimation {
 }
 
 /**
- * An animation played by touching the tree on the Play page: [onPress] is called with true when
- * a finger goes down on the 3D view and false when it lifts (or the touch becomes a swipe), and
- * [onTap] after a short touch that lifted without moving.
+ * An animation played with a button on the Play page, shown in place of the 3D view: [onPress]
+ * is called with true as soon as a finger goes down on the button and false when it lifts.
+ * A finger that slides off the button still holds it; it does not swipe the page.
  */
 interface TouchAnimation {
-    fun onPress(down: Boolean) {}
+    /** The words on the button. */
+    val buttonLabel: String
 
-    fun onTap() {}
+    fun onPress(down: Boolean)
 }
 
 internal fun writeScaledRgb(

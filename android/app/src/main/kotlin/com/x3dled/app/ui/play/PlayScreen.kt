@@ -2,10 +2,12 @@ package com.x3dled.app.ui.play
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +25,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -69,22 +72,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -223,7 +235,7 @@ fun PlayScreen(
                     val cloud = uiState.activeProfile.cloud
                     val live = animation.id == playback.selectedAnimationId
                     val still =
-                        if (live) {
+                        if (live || animation is TouchAnimation) {
                             null
                         } else {
                             val params = playback.paramsFor(animation.id)
@@ -233,7 +245,9 @@ fun PlayScreen(
                         animation = animation,
                         viewModel = viewModel,
                         cloud = cloud,
-                        still = still
+                        live = live,
+                        still = still,
+                        isPlaying = playback.isPlaying
                     )
                 }
                 // Animations that follow the phone say so, and whether the tracker has the tree.
@@ -298,21 +312,31 @@ fun PlayScreen(
 
 /**
  * One page of the strip: the animation's description over the tree. The selected animation's page
- * shows the live frames; the others show a [still] so they look right while sliding in.
+ * ([live]) shows the live frames; the others show a [still] so they look right while sliding in.
+ * An animation played with a button ([TouchAnimation]) shows the button instead of the tree, so
+ * pressing it never competes with the page's swipes.
  */
 @Composable
 private fun AnimationPanel(
     animation: LedAnimation,
     viewModel: PlayViewModel,
     cloud: LedCloud,
-    still: ByteArray?
+    live: Boolean,
+    still: ByteArray?,
+    isPlaying: Boolean
 ) {
-    val live = still == null
     Box(modifier = Modifier.fillMaxSize()) {
-        if (live) {
+        if (animation is TouchAnimation) {
+            PressButton(
+                label = animation.buttonLabel,
+                enabled = live && isPlaying,
+                onPress = viewModel::setTouch,
+                // Clear of the description above and the locator light and dots below.
+                modifier = Modifier.fillMaxSize().padding(top = 110.dp, bottom = 104.dp)
+            )
+        } else if (live) {
             val rgb by viewModel.liveRgb.collectAsStateWithLifecycle()
-            val touch = if (animation is TouchAnimation) Modifier.pressAndHold(animation.id, viewModel::setTouch, viewModel::tap) else Modifier
-            TreeView(cloud, rgb, touch)
+            TreeView(cloud, rgb)
         } else {
             TreeView(cloud, still)
         }
@@ -327,42 +351,113 @@ private fun AnimationPanel(
 private fun followsPhone(animation: LedAnimation): Boolean = animation.usesPhonePose
 
 /**
- * Reports a finger going down on this element (true) and lifting (false), and a tap ([onTap],
- * after the lift) for a touch that lifted within the long-press time without moving. A finger
- * that moves off as a swipe (changing pages, opening the parameters) counts as lifted, not as a
- * tap. It only watches, so the swipes still work.
+ * The big round button of an animation played with one ([TouchAnimation]): [onPress] gets true
+ * the moment a finger goes down on it (with a tick of the vibrator) and false when it lifts. It
+ * keeps the whole touch, so a finger that slides while holding neither swipes the page nor lets
+ * go. Grayed out, and deaf, while the tree is not playing.
  */
-private fun Modifier.pressAndHold(key: Any, onPress: (Boolean) -> Unit, onTap: () -> Unit): Modifier =
-    pointerInput(key) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            onPress(true)
-            var tapped = false
-            try {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) {
-                        tapped = change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
-                        break
+@Composable
+private fun PressButton(label: String, enabled: Boolean, onPress: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    var pressed by remember { mutableStateOf(false) }
+    val currentOnPress by rememberUpdatedState(onPress)
+    val view = LocalView.current
+    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(if (pressed) 40 else 140), label = "press")
+    val accent = if (enabled) MaterialTheme.colorScheme.primary else Color(0xFF5B6675)
+    val input =
+        if (enabled) {
+            Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    pressed = true
+                    currentOnPress(true)
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            // Keep the drag from the pager and the swipe up.
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } while (event.changes.any { it.id == down.id && it.pressed })
+                    } finally {
+                        pressed = false
+                        currentOnPress(false)
                     }
-                    if ((change.position - down.position).getDistance() > 2 * viewConfiguration.touchSlop) break
                 }
-            } finally {
-                onPress(false)
-                if (tapped) onTap()
+            }
+        } else {
+            Modifier
+        }
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        val diameter = minOf(maxWidth * 0.72f, maxHeight, 280.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+            Modifier
+                .size(diameter)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .then(input)
+                .drawBehind {
+                    val r = size.minDimension / 2
+                    val body = r * 0.82f
+                    // A halo, brighter while held.
+                    drawCircle(
+                        Brush.radialGradient(
+                            0.7f to accent.copy(alpha = if (pressed) 0.5f else 0.18f),
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = r
+                        ),
+                        radius = r
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to accent.copy(alpha = if (pressed) 0.75f else 0.28f),
+                            1f to accent.copy(alpha = if (pressed) 0.5f else 0.12f),
+                            center = center,
+                            radius = body
+                        ),
+                        radius = body
+                    )
+                    drawCircle(accent.copy(alpha = if (enabled) 0.9f else 0.6f), radius = body, style = Stroke(3.dp.toPx()))
+                }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                    if (!enabled) disabled()
+                }
+                .testTag("press_button")
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = if (enabled) 0.95f else 0.6f),
+                    textAlign = TextAlign.Center
+                )
+                if (!enabled) {
+                    Text(
+                        text = "Press Play to start",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.55f)
+                    )
+                }
             }
         }
     }
+}
 
 @Composable
-private fun TreeView(cloud: LedCloud, rgb: ByteArray?, modifier: Modifier = Modifier) {
+private fun TreeView(cloud: LedCloud, rgb: ByteArray?) {
     Tree3DPreviewCanvas(
         cloud = cloud,
         liveRgbBytes = rgb,
         interactive = false,
         diorama = true,
-        modifier = Modifier.fillMaxSize().then(modifier).testTag("tree_canvas")
+        modifier = Modifier.fillMaxSize().testTag("tree_canvas")
     )
 }
 

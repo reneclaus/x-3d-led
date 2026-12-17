@@ -423,8 +423,11 @@ class FlashSim(private val cloud: LedCloud, private val config: Config = Config(
                     }
                     "target" -> TargetPracticeAnimation.renderFor(cloud, t, params, rgb, pose, true, visibility.level(now, signal))
                     "seek" -> {
-                        // A tap every few seconds: shockwaves, finds and hides.
-                        if (floor(t / SEEK_TAP_SEC) > floor((t - dtRender) / SEEK_TAP_SEC)) HideAndSeekAnimation.onTap()
+                        // A press every few seconds: shockwaves, finds and hides.
+                        if (floor(t / SEEK_TAP_SEC) > floor((t - dtRender) / SEEK_TAP_SEC)) {
+                            HideAndSeekAnimation.onPress(true)
+                            HideAndSeekAnimation.onPress(false)
+                        }
                         HideAndSeekAnimation.renderFor(cloud, t, params, rgb, pose, true, visibility.level(now, signal))
                     }
                     else -> FlashlightAnimation.renderBeam(cloud, params, aim, 0.0, rgb)

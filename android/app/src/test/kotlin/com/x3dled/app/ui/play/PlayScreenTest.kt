@@ -1,8 +1,11 @@
 package com.x3dled.app.ui.play
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -33,6 +36,7 @@ import com.x3dled.app.wled.connectFake
 import com.x3dled.app.wled.fakeWledRepository
 import com.x3dled.core.anim.AnimationRegistry
 import com.x3dled.core.anim.ColorPalette
+import com.x3dled.core.anim.DepthSliceAnimation
 import com.x3dled.core.anim.Fireworks3DAnimation
 import com.x3dled.core.anim.FlashlightAnimation
 import com.x3dled.core.anim.TargetPracticeAnimation
@@ -194,6 +198,60 @@ class PlayScreenTest {
             !vm.uiState.value.playback.isPlaying
         }
         composeRule.onNodeWithText("Play").assertIsDisplayed()
+        runBlocking { repo.disconnect() }
+    }
+
+    @Test
+    fun aButtonAnimationShowsItsButtonInsteadOfTheTreeAndHoldsWithoutSwiping() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = fakeWledRepository()
+        runBlocking { repo.connectFake(500).getOrThrow() }
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> },
+                phoneTracker = object : AimSource {
+                    override fun start(cloud: com.x3dled.core.model.LedCloud) = Unit
+
+                    override fun stop() = Unit
+                }
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        vm.selectAnimation(DepthSliceAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.waitForIdle()
+        // The button, not the tree; deaf until the tree plays.
+        val button = composeRule.onNodeWithTag("press_button")
+        button.assertIsDisplayed().assertIsNotEnabled()
+        assertTrue(composeRule.onAllNodesWithTag("tree_canvas").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.isPlaying
+        }
+        button.assertIsEnabled()
+
+        // Held from the moment the finger goes down, not when it lifts.
+        button.performTouchInput { down(center) }
+        assertTrue(DepthSliceAnimation.held())
+        // A finger sliding sideways or up while holding neither lets go nor swipes the page.
+        button.performTouchInput {
+            moveBy(Offset(-width * 0.4f, 0f))
+            moveBy(Offset(0f, -height * 0.4f))
+        }
+        composeRule.waitForIdle()
+        assertTrue(DepthSliceAnimation.held())
+        button.performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertFalse(DepthSliceAnimation.held())
+        assertEquals(DepthSliceAnimation.id, vm.uiState.value.playback.selectedAnimationId)
+        composeRule.onAllNodesWithTag("params_sheet").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
         runBlocking { repo.disconnect() }
     }
 

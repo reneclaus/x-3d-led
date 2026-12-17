@@ -28,7 +28,7 @@ Brightness; the other parameters are listed.
 | Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, size, glow |
 | Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, glow |
 | Target Practice | Hold the beam on a glowing ball until it bursts | beam, target (size, aim time, brightness, palette), explosion (size, brightness, palette), glow |
-| Hide and Seek | Find a hidden ball: the beam warms as it points closer; tap to reveal | beam (shape, angle or diameter, brightness, hint range), revealed ball (size, brightness, color), search sphere (brightness, color, speed), glow |
+| Hide and Seek | Find a hidden ball: the beam warms as it points closer; press the button to reveal | beam (shape, angle or diameter, brightness, hint range), revealed ball (size, brightness, color), search sphere (brightness, color, speed), glow |
 
 Palettes (`ColorPalette`): Classic Holiday, Rainbow, Aurora, Fire, Ice, Candy Cane, Neon Cyber.
 
@@ -70,10 +70,11 @@ that sweeps, the GIF seen from in front.
   is the built-in dancing Santa or a picked GIF (`GifLibrary`: up to 8 recent ones in
   `files/gifs`).
 - **Depth Slice**: a vertical slice square to where the phone points (its view flattened, turning
-  towards the trunk as the phone tips). Until the first touch it turns with the phone, through
-  the trunk. A touch sends it: square to the phone's view at that moment, it starts in front of
-  the tree and moves away at the slide speed while held; let go to leave it. Once sent it is fixed
-  in the tree, whatever the phone does, until the next touch. Color by height and depth from the
+  towards the trunk as the phone tips). Until the first press of its button it turns with the
+  phone, through the trunk. A press sends it: square to the phone's view at that moment, it starts
+  centered on the tree's nearest LEDs (so they light at once) and moves away at the slide speed
+  while held; let go to leave it. Once sent it is fixed in the tree, whatever the phone does,
+  until the next press. Color by height and depth from the
   palette; the rest of the tree shows the glow.
 - **Target Practice**: a glowing ball (Target Brightness; each new ball the next color from the
   Target Palette) in a dimmed warm-white beam. With the ball within the inner half of the beam it
@@ -82,11 +83,12 @@ that sweeps, the GIF seen from in front.
   colors, flying on average Explosion Size from the ball, at Explosion Brightness; a new ball
   appears 0.7 s later.
 - **Hide and Seek**: the hidden ball looks like the rest of the tree. The beam's color runs
-  blue → red as the ball gets closer to its axis (by `exp(-d / hint range)`). A tap sends a search
-  sphere out from the phone: a thin shell of light (Sphere Color and Brightness, whitish by
-  default) growing at Sphere Speed (1.5 m/s), fading to 30% as it crosses the tree. If the ball
-  was in the beam at the tap, it flickers into view (Ball Color, white-violet by default; Ball
-  Brightness) when the shell reaches it. Tap again to hide it somewhere new.
+  blue → red as the ball gets closer to its axis (by `exp(-d / hint range)`). A press of its
+  button sends a search sphere: a thin shell of light (Sphere Color and Brightness, whitish by
+  default) centered on the phone, starting just short of the tree's nearest LEDs (it skips the
+  air between phone and tree) and growing at Sphere Speed (1.5 m/s), fading to 30% as it crosses
+  the tree. If the ball was in the beam at the press, it flickers into view (Ball Color; Ball
+  Brightness) when the shell reaches it. Press again to hide it somewhere new.
 - The beam games share `BeamGame`: the beam (cone or cylinder), where its axis meets the tree, target placement (an
   LED with neighbors, away from the bottom and top, at least 45 cm from the last), a
   fixed-step 1/30 s clock, and the preview's own beam (with no tracker), whose point follows its
@@ -135,8 +137,10 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
   recorded in `SentFrames` for the trackers. Play needs a connected controller; Stop keeps the
   animation clock. While streaming, `AnimationPlaybackService` keeps the process alive with a
   notification (DECISIONS.md W5).
-- **Touch** (`TouchAnimation`): the tree view reports press and release (a swipe counts as
-  release) and taps (a touch that lifts within the long-press time without moving).
+- **Button** (`TouchAnimation`, DECISIONS.md A4): the page shows a big round button with the
+  animation's `buttonLabel` instead of the 3D view. It reports press (the moment the finger goes
+  down, with a vibration tick) and release, keeps the whole touch (no page swipe while held), and
+  is grayed out while not playing.
 - **Tracker controls**: for the animations that follow the phone, a status
   line under the description shows what the tracker is doing while it plays; debug builds add its
   time per frame. Recording (debug builds) is a long press on the tree locator light.
@@ -165,6 +169,6 @@ Each of these keeps the tree visible enough to track with its own `TrackingVisib
    (`TrackingParams`) and sections for all its parameters, make it preview without
    a tracker, and consider adding it as `--content` to the tracking simulator (`FlashSim`,
    `runTrackSim`) to check it leaves the tracker enough to see.
-5. If it reacts to touch, implement `TouchAnimation` and say how to touch in the description.
+5. If it is played with a button, implement `TouchAnimation` (its `buttonLabel` and `onPress`) and say how to use the button in the description.
 6. Check it on the Play page: `PlayScreenshotTest` writes each page to `app/build/screenshots/`,
    and the parameters panel of each animation that follows the phone (`params_<id>.png`).

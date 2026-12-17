@@ -12,12 +12,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * A vertical slice of light through the tree, square to where the phone points. Touching and
- * holding the tree on the Play page pushes the slice through the tree away from the phone,
- * starting in front of it each time; letting go leaves it where it is. Until the first touch the
- * slice turns with the phone (its pose from the phone tracker, [PhoneTracking]), through the
- * trunk; a touch sends it off square to the phone's view at that moment, and from then on it is
- * fixed in the tree, however the phone moves, until the next touch.
+ * A vertical slice of light through the tree, square to where the phone points. Holding the
+ * button on the Play page pushes the slice through the tree away from the phone, starting at the
+ * front of the tree each time (its nearest LEDs light at once); letting go leaves it where it is.
+ * Until the first press the slice turns with the phone (its pose from the phone tracker,
+ * [PhoneTracking]), through the trunk; a press sends it off square to the phone's view at that
+ * moment, and from then on it is fixed in the tree, however the phone moves, until the next press.
  *
  * With no tracker running (the 3D view alone) the slice is seen from in front of the tree, and
  * until it is touched it sweeps through by itself, so the effect still previews.
@@ -27,10 +27,12 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     override val displayName: String = "Depth Slice"
     override val description: String =
         "A slice of light, square to your view, moves through the tree away from you. " +
-            "Touch and hold the tree to push it deeper; let go to leave it there. Once sent, it stays put " +
+            "Hold the button to push it deeper; let go to leave it there. Once sent, it stays put " +
             "in the tree as you walk round it."
 
     override val usesPhonePose: Boolean = true
+
+    override val buttonLabel: String = "Hold to push"
 
     // Tuned on the real tree (2026-12-16).
     override val defaults: AnimationParams = AnimationParams(sliceThickness = 0.075f)
@@ -52,7 +54,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
             ParamSpec(
                 "sliceSpeed",
                 "Slide Speed",
-                "How fast the slice moves away from you while you hold the tree.",
+                "How fast the slice moves away from you while you hold the button.",
                 min = 0.05f,
                 max = 1.5f,
                 display = ParamDisplay.CM_PER_SECOND,
@@ -105,8 +107,11 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     private var sentNx = 0.0
     private var sentNy = 1.0
 
-    /** Seconds between the demo's sweeps (no tracker, not touched). */
+    /** Seconds between the demo's sweeps (no tracker, not pressed). */
     private const val DEMO_PAUSE_SEC = 0.8
+
+    /** Whether the button is held down; for tests. */
+    fun held(): Boolean = held
 
     override fun onPress(down: Boolean) {
         synchronized(lock) {
@@ -155,7 +160,8 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
             return
         }
         val (half, soft) = profileOf(params)
-        val front = lo - half - soft
+        // A press lights the front of the tree at once: the slice starts centered on its nearest LEDs.
+        val front = lo
         val back = hi + half + soft
         val speed = params.sliceSpeed.toDouble().coerceIn(0.02, 3.0)
         val s = synchronized(lock) { position(timeSec, front, back, (lo + hi) / 2, speed, PhoneTracking.running) }

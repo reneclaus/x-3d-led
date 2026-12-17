@@ -55,6 +55,9 @@ class DepthSliceAnimationTest {
 
     private fun render(t: Double): RgbBuffer = RgbBuffer(cloud.ledCount).also { DepthSliceAnimation.render(cloud, t, params, it) }
 
+    /** The LEDs lit by the slice: not the dim glow. */
+    private fun litLeds(b: RgbBuffer): List<Int> = (0 until cloud.ledCount).filter { maxOf(b.getRed(it), b.getGreen(it), b.getBlue(it)) > 150 }
+
     /** Mean and spread of the slice's LEDs' coordinate [axis] (0 x, 1 y): not the dim glow. */
     private fun litSpan(b: RgbBuffer, axis: Int): Pair<Double, Double> {
         val v = (0 until cloud.ledCount).filter { maxOf(b.getRed(it), b.getGreen(it), b.getBlue(it)) > 150 }
@@ -79,8 +82,9 @@ class DepthSliceAnimationTest {
         PhoneTracking.begin()
         PhoneTracking.publish(pose(doubleArrayOf(0.0, -2.5, 1.2), doubleArrayOf(0.0, 1.0, 0.0)))
         DepthSliceAnimation.onPress(true)
-        val start = render(10.0)
-        assertTrue("starts in front of the tree, unlit", litSpan(start, 1).first.isNaN())
+        val y0 = litSpan(render(10.0), 1).first
+        val front = cloud.leds.minOf { it.y }
+        assertEquals("lights the front of the tree at once", front + 0.03, y0, 0.05)
         val y1 = litSpan(render(10.8), 1).first
         val y2 = litSpan(render(11.4), 1).first
         assertTrue("moves away from the phone: $y1 then $y2", y2 > y1 + 0.2)
@@ -88,9 +92,9 @@ class DepthSliceAnimationTest {
         val parked = litSpan(render(11.45), 1).first
         val later = litSpan(render(20.0), 1).first
         assertEquals("stays where it was let go", parked, later, 1e-9)
-        // A new press starts in front again.
+        // A new press starts at the front again.
         DepthSliceAnimation.onPress(true)
-        assertTrue(litSpan(render(21.0), 1).first.isNaN())
+        assertEquals(y0, litSpan(render(21.0), 1).first, 1e-9)
         val again = litSpan(render(21.8), 1).first
         assertEquals(y1, again, 0.05)
     }
@@ -113,7 +117,8 @@ class DepthSliceAnimationTest {
         // Walking round to the side and looking along +x moves nothing.
         PhoneTracking.publish(pose(doubleArrayOf(-2.5, 0.0, 1.2), doubleArrayOf(1.0, 0.0, 0.0)))
         val after = render(5.0)
-        assertTrue("the slice stays put", parked.bytes.contentEquals(after.bytes))
+        // (The glow under the slice's soft edges rises with the wall clock while the tracker has no fix.)
+        assertEquals("the slice stays put", litLeds(parked), litLeds(after))
         assertEquals(y1, litSpan(after, 1).first, 0.06)
         // The next touch sends a new slice square to the new view.
         DepthSliceAnimation.onPress(true)

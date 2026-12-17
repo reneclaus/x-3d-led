@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,8 +20,12 @@ import com.x3dled.app.ui.components.ConnectButton
 import com.x3dled.app.ui.components.TreesButton
 import com.x3dled.app.ui.theme.X3dLedTheme
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.app.wled.connectFake
+import com.x3dled.app.wled.fakeWledRepository
+import com.x3dled.core.anim.HideAndSeekAnimation
 import com.x3dled.core.model.LedCloud
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -133,6 +139,56 @@ class PlayScreenshotTest {
             view.draw(android.graphics.Canvas(bmp))
             File(dir, "params_${anim.id}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    /** Hide and Seek's button while the tree plays, at rest and held down. */
+    @Test
+    fun rendersThePressButtonPlayingAndHeld() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val repo = fakeWledRepository()
+        runBlocking { repo.connectFake(500).getOrThrow() }
+        val controller =
+            PlaybackController(
+                appContext = ctx,
+                treeProfileStore = store,
+                wledRepository = repo,
+                startServiceHook = { _, _ -> },
+                stopServiceHook = { _, _ -> },
+                phoneTracker = object : AimSource {
+                    override fun start(cloud: LedCloud) = Unit
+
+                    override fun stop() = Unit
+                }
+            )
+        val vm = PlayViewModel(store, repo, controller)
+        vm.selectAnimation(HideAndSeekAnimation.id)
+        composeRule.setContent { X3dLedTheme { PlayScreen(viewModel = vm) } }
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            vm.uiState.value.playback.isPlaying
+        }
+        val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+        fun shoot(name: String) {
+            composeRule.mainClock.advanceTimeBy(300)
+            composeRule.waitForIdle()
+            val view = composeRule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(1080, 2100, Bitmap.Config.ARGB_8888)
+            view.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(2100, android.view.View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, 1080, 2100)
+            view.draw(android.graphics.Canvas(bmp))
+            File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        shoot("press_button_playing.png")
+        composeRule.onNodeWithTag("press_button").performTouchInput { down(center) }
+        shoot("press_button_held.png")
+        composeRule.onNodeWithTag("press_button").performTouchInput { up() }
+        composeRule.onNodeWithTag("play_toggle_button").performClick()
+        runBlocking { repo.disconnect() }
     }
 
     @Test

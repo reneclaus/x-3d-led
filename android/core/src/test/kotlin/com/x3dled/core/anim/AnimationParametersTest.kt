@@ -72,7 +72,8 @@ class AnimationParametersTest {
     private fun film(anim: LedAnimation, params: AnimationParams): List<ByteArray> {
         anim.reset()
         val buf = RgbBuffer(cloud.ledCount)
-        return listOf(0.5, 2.0, 4.5, 9.0, 20.0, 45.0, 70.0, 95.0).map { t ->
+        // 3.5 s: just after Hide and Seek's preview sends a search sphere.
+        return listOf(0.5, 2.0, 3.5, 4.5, 9.0, 20.0, 45.0, 70.0, 95.0).map { t ->
             anim.render(cloud, t, params, buf)
             buf.bytes.copyOf()
         }.also { anim.reset() }

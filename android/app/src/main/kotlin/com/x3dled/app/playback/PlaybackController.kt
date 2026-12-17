@@ -161,16 +161,11 @@ class PlaybackController(
     }
 
     /**
-     * A finger went down on (true) or lifted from (false) the Play page's 3D view: passed to the
-     * selected animation if it is played by touch ([TouchAnimation]).
+     * A finger went down on (true) or lifted from (false) the Play page's button: passed to the
+     * selected animation if it is played with one ([TouchAnimation]).
      */
     fun setTouch(down: Boolean) {
         (AnimationRegistry.byId(_state.value.selectedAnimationId) as? TouchAnimation)?.onPress(down)
-    }
-
-    /** A short touch on the Play page's 3D view that lifted without moving: passed to the selected animation if it is played by touch. */
-    fun tap() {
-        (AnimationRegistry.byId(_state.value.selectedAnimationId) as? TouchAnimation)?.onTap()
     }
 
     /**

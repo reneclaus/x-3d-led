@@ -41,6 +41,16 @@ class BeamGamesTest {
     @After
     fun tidy() = start()
 
+    /** A press of Hide and Seek's button. */
+    private fun press() {
+        HideAndSeekAnimation.onPress(true)
+        HideAndSeekAnimation.onPress(false)
+    }
+
+    /** Where a search sphere from [eye] starts: just short of the tree's nearest LED. */
+    private fun shellStart(): Double =
+        cloud.leds.minOf { BeamGame.dist(eye, doubleArrayOf(it.x, it.y, it.z)) } - 0.07
+
     /** The phone at [eye] pointing at [at]. */
     private fun poseAt(at: DoubleArray): PhonePose {
         val d = DoubleArray(3) { at[it] - eye[it] }
@@ -136,26 +146,28 @@ class BeamGamesTest {
 
     @Test
     fun aSearchSphereFromThePhoneShowsTheTargetInTheBeamAndASecondTapHidesIt() {
-        hs(0.0, null)
+        // A slow sphere: the ball is only a few centimeters behind the tree's front.
+        val p = params.copy(sphereSpeed = 0.3f)
+        hs(0.0, null, p)
         val c = HideAndSeekAnimation.target()
         val on = poseAt(c)
-        hs(0.5, on)
-        HideAndSeekAnimation.onTap()
-        hs(0.5, on)
-        // The sphere grows from the phone and shows the ball when it gets there.
-        val reach = 0.5 + (BeamGame.dist(eye, c) - params.targetSize) / params.sphereSpeed
-        hs(reach - 0.1, on)
+        hs(0.5, on, p)
+        press()
+        hs(0.5, on, p)
+        // The sphere grows from the tree's front (centered on the phone) and shows the ball when it gets there.
+        val reach = 0.5 + (BeamGame.dist(eye, c) - params.targetSize - shellStart()) / p.sphereSpeed
+        hs(reach - 0.1, on, p)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
-        hs(reach + 0.05, on)
+        hs(reach + 0.05, on, p)
         assertEquals(HideAndSeekAnimation.Phase.FOUND, HideAndSeekAnimation.state())
-        val b = hs(reach + 1.5, on)
+        val b = hs(reach + 1.5, on, p)
         val ball = near(c, 0.05)
         assertTrue("the ball shows in its own white", ball.all { b.getBlue(it) > 180 && b.getGreen(it) > 150 })
         // Tap again: it fades and hides elsewhere.
-        HideAndSeekAnimation.onTap()
-        hs(reach + 1.6, on)
+        press()
+        hs(reach + 1.6, on, p)
         assertEquals(HideAndSeekAnimation.Phase.HIDING, HideAndSeekAnimation.state())
-        hs(reach + 3.0, on)
+        hs(reach + 3.0, on, p)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
         assertTrue(BeamGame.dist(c, HideAndSeekAnimation.target()) > 0.3)
     }
@@ -166,15 +178,18 @@ class BeamGamesTest {
         val c = HideAndSeekAnimation.target()
         val away = poseAt(doubleArrayOf(c[0] + 1.2, c[1], c[2]))
         hs(0.4, away)
-        HideAndSeekAnimation.onTap()
+        press()
         hs(0.5, away)
-        // 1.7 s on, the shell is 2.55 m from the phone, through the middle of the tree.
-        val mid = hs(2.2, away)
+        // At once, the shell lights the front of the tree.
+        val first = hs(0.5 + 1.0 / 30, away)
+        assertTrue("the shell shows on the next frame", cloud.leds.indices.count { first.sum(it) > 150 } > 3)
+        // 0.45 s on, it is 0.675 m further from the phone, through the middle of the tree.
+        val mid = hs(0.95, away)
         val shell = cloud.leds.indices.filter { mid.sum(it) > 300 }
         assertTrue("the search sphere lights a shell: ${shell.size}", shell.size > 10)
         for (i in shell) {
             val l = cloud.leds[i]
-            assertEquals("centered on the phone", 2.55, BeamGame.dist(doubleArrayOf(l.x, l.y, l.z), eye), 0.2)
+            assertEquals("centered on the phone", shellStart() + 0.675, BeamGame.dist(doubleArrayOf(l.x, l.y, l.z), eye), 0.2)
         }
         hs(6.0, away)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
@@ -189,9 +204,9 @@ class BeamGamesTest {
         val away = poseAt(doubleArrayOf(c[0] + 1.2, c[1], c[2]))
         val green = params.copy(sphereColorHue = 120f, sphereColorSaturation = 1f, sphereBrightness = 0.5f)
         hs(0.4, away, green)
-        HideAndSeekAnimation.onTap()
+        press()
         hs(0.5, away, green)
-        val mid = hs(2.2, away, green)
+        val mid = hs(0.95, away, green)
         val shell = cloud.leds.indices.filter { mid.getGreen(it) > 50 }
         assertTrue("shell ${shell.size}", shell.size > 10)
         // Green, and never above half of full.

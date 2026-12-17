@@ -409,10 +409,15 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 - **Why**: Faint effects were invisible on screen; a Compose `Canvas` needs no GL context and runs
   under Robolectric. (HISTORY 2.5, 6.39)
 
-### A4. Interactive animations use touches on the tree view
-- **Decision**: `TouchAnimation` gets press/release (a swipe counts as release) and taps (a touch
-  that lifts within the long-press time without moving).
-- **Why**: Depth Slice is pushed by holding; Hide and Seek fires on a tap. (HISTORY 6.44, 6.45)
+### A4. Interactive animations are played with a big round button
+- **Decision**: A `TouchAnimation` shows a big round button (its `buttonLabel`) on its Play page
+  in place of the 3D view. `onPress(true)` comes the moment a finger goes down on it and
+  `onPress(false)` when it lifts; the button keeps the whole touch, so sliding while holding
+  neither swipes the page nor lets go. It is grayed out and ignores touches while not playing.
+  Depth Slice pushes while held; Hide and Seek searches (or hides) on the press.
+- **Why**: Touches on the tree view had to share it with the page's swipes, so a tap could only
+  be known once the finger lifted, and a thumb that drifted while holding let go (or changed
+  page). (HISTORY 6.44, 6.45, 6.66)
 
 ### A5. GIFs are decoded by our own code
 - **Decision**: `GifDecoder` (LZW, interlace, local palettes, transparency, disposal) in `:core`;
