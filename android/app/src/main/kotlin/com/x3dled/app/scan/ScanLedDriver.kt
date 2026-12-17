@@ -4,6 +4,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.x3dled.core.colorscan.ColorCodePattern
+import com.x3dled.core.colorscan.ColorLevels
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.wled.DdpPacketizer
@@ -64,7 +65,14 @@ class ScanLedDriver(
     private val lock = Object()
     private val packetizer = DdpPacketizer()
     private val rgb = ByteArray(ledCount * 3)
-    private val pattern = ColorCodePattern(ledCount, settings.seed, settings.colors, settings.code)
+    @Volatile private var pattern = ColorCodePattern(ledCount, settings.seed, settings.colors, settings.code)
+
+    /** New drive levels for the code and the aiming white (the scan's calibration); not while the code runs. */
+    fun setColors(colors: ColorLevels) {
+        synchronized(lock) { pattern = ColorCodePattern(ledCount, settings.seed, colors, settings.code) }
+        // The idle frame is redrawn with the new levels at once.
+        idleFrame = idleFrame?.copyOf()
+    }
 
     fun start() {
         if (running) return

@@ -100,13 +100,21 @@ class ColorScanTest {
     }
 
     @Test
-    fun decoderIdentifiesGolayCodedTracksInElevenSteps() {
+    fun decoderIdentifiesGolayCodedTracksInElevenSteps() = golayTracks(31_000_000L)
+
+    @Test
+    fun decoderFindsLatenciesUpToAboutATenthOfASecond() {
+        // A slow controller or link: the wider candidate grid finds it (DECISIONS.md S5).
+        golayTracks(87_000_000L)
+        golayTracks(113_000_000L)
+    }
+
+    private fun golayTracks(latency: Long) {
         val leds = 600
         val rnd = Random(6)
         val pattern = ColorCodePattern(leds, 1L, ColorLevels())
         val dec = ColorCodeDecoder(leds, ColorCodeDecoder.Config.forCode(pattern.scheme).copy(rowSkewFraction = 0.0))
         val stepNs = 33_333_333L
-        val latency = 31_000_000L
         val out = ByteArray(3 * leds)
         val sym = ArrayList<ByteArray>()
         val shownAt = ArrayList<Long>()
@@ -125,7 +133,9 @@ class ColorScanTest {
                 dec.onStepSent(nextStep, send, sym.last())
                 nextStep++
             }
-            val shown = shownAt.indexOfLast { it <= ft + 500_000L }.coerceIn(0, sym.size - 1)
+            // Before the first step shows, the tree is dark: no blobs.
+            val shown = shownAt.indexOfLast { it <= ft + 500_000L }
+            if (shown < 0) continue
             for ((i, led) in tracked.withIndex()) {
                 val s = sym[shown][led].toInt()
                 for (c in 0 until 3) logp[3 * i + c] = if (c + 1 == s) ln(0.96) else ln(0.02)
@@ -135,7 +145,7 @@ class ColorScanTest {
                 ids.getOrPut(id.trackId) { ArrayList() }.add(id.led)
             }
         }
-        assertEquals(31.0, dec.latencyMs, 4.01)
+        assertEquals(latency / 1e6, dec.latencyMs, 4.01)
         assertTrue(ids.size >= 57, "identified ${ids.size} tracks")
         for ((t, l) in ids) assertTrue(l.all { it == tracked[t] }, "track $t -> $l")
     }
@@ -323,6 +333,56 @@ class ColorScanTest {
         assertTrue(med < 0.005, "median error $med m")
         val res = sfm.residualsPx().sorted()
         assertTrue(res[res.size / 2] < 0.6, "median residual ${res[res.size / 2]} px")
+    }
+
+    @Test
+    fun liveMapWaitsForRealParallaxWhenTheScanStartsByPanning() {
+        // The first 30 keyframes turn the camera in place (image motion, no depth), then the
+        // walk around the tree starts. A map started from two panned views never grows.
+        fun run(minAngleDeg: Double): Int {
+            val rnd = Random(9)
+            val n = 200
+            val pts = Array(n) { i ->
+                val h = i / (n - 1.0)
+                val r = 0.5 * (1 - h) + 0.05
+                val a = 9.0 * i / n * 2 * Math.PI
+                doubleArrayOf(r * cos(a), r * sin(a), 0.2 + 1.5 * h)
+            }
+            val fx = 1400.0
+            val sfm = ColorScanSfm(fx, ColorScanSfm.Config(initMinRayAngleDeg = minAngleDeg))
+            val eye0 = doubleArrayOf(2.3, 0.0, 1.1)
+            for (k in 0 until 130) {
+                val (eye, target) = if (k < 30) {
+                    val pan = Math.toRadians(-8.0 + 16.0 * k / 29)
+                    eye0 to doubleArrayOf(2.3 - cos(pan), sin(pan), 0.9)
+                } else {
+                    val ang = Math.toRadians(120.0 * (k - 30) / 100)
+                    doubleArrayOf(2.3 * cos(ang), 2.3 * sin(ang), 1.1) to doubleArrayOf(0.0, 0.0, 0.9)
+                }
+                val (r, t) = lookAt(eye, target)
+                val leds = ArrayList<Int>()
+                val xn = ArrayList<Double>()
+                for (i in 0 until n) {
+                    if (rnd.nextDouble() < 0.25) continue
+                    val y = CsMath.mulVec3(r, pts[i])
+                    val z = y[2] + t[2]
+                    val u = (y[0] + t[0]) / z
+                    val v = (y[1] + t[1]) / z
+                    if (abs(u) > 0.6 || abs(v) > 0.6) continue
+                    leds.add(i)
+                    xn.add(u + rnd.nextGaussian(0.3 / fx))
+                    xn.add(v + rnd.nextGaussian(0.3 / fx))
+                }
+                sfm.addKeyframe(k.toLong(), leds.toIntArray(), xn.toDoubleArray())
+                sfm.update()
+            }
+            return sfm.poses.size
+        }
+        val registered = run(ColorScanSfm.Config().initMinRayAngleDeg)
+        assertTrue(registered > 120, "registered $registered of 130")
+        // the scene does trip the old rule (any pair with image motion)
+        val anyPair = run(0.0)
+        assertTrue(anyPair < 60, "without the ray angle check: registered $anyPair of 130")
     }
 
     @Test

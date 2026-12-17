@@ -2,6 +2,7 @@ package com.x3dled.app.data
 
 import android.content.Context
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.ScanColors
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
@@ -30,7 +31,9 @@ data class TreeProfile(
      * The LED spacing [cloud] is scaled with (m, [com.x3dled.core.colorscan.TreeSize]); a rescan solves with it so the tree
      * keeps its size. Null for profiles saved before it was kept: they used the default.
      */
-    val neighborSpacingM: Double? = null
+    val neighborSpacingM: Double? = null,
+    /** The color calibration of the tree's last scan (null before it was kept). */
+    val scanColors: ScanColors? = null
 ) {
     /** The spacing a rescan of this tree solves with. */
     val solveSpacingM: Double get() = neighborSpacingM ?: ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
@@ -95,7 +98,8 @@ class TreeProfileStore(private val context: Context) {
         name: String,
         cloud: LedCloud,
         keyframes: ScanKeyframes? = null,
-        neighborSpacingM: Double? = null
+        neighborSpacingM: Double? = null,
+        scanColors: ScanColors? = null
     ): TreeProfile =
         synchronized(lock) {
             val cleanName = name.trim().ifEmpty { "Scanned Tree" }
@@ -110,7 +114,8 @@ class TreeProfileStore(private val context: Context) {
                     cloud = cloud.copy(treeId = id),
                     scanCount = keyframes?.takes ?: 0,
                     lastScannedAtEpochMs = System.currentTimeMillis(),
-                    neighborSpacingM = neighborSpacingM
+                    neighborSpacingM = neighborSpacingM,
+                    scanColors = scanColors
                 )
             writeProfileFile(profile)
             neighborSpacingM?.let { lastNeighborSpacingM = it }
@@ -119,7 +124,13 @@ class TreeProfileStore(private val context: Context) {
         }
 
     /** Replaces a tree's map with a rescan's joint solve and keeps its keyframes for the next one. */
-    fun updateFromRescan(id: String, cloud: LedCloud, keyframes: ScanKeyframes, neighborSpacingM: Double): TreeProfile? =
+    fun updateFromRescan(
+        id: String,
+        cloud: LedCloud,
+        keyframes: ScanKeyframes,
+        neighborSpacingM: Double,
+        scanColors: ScanColors? = null
+    ): TreeProfile? =
         synchronized(lock) {
             val current = _profiles.value.firstOrNull { it.id == id } ?: return null
             if (current.isDemo) return null
@@ -129,7 +140,8 @@ class TreeProfileStore(private val context: Context) {
                     cloud = cloud.copy(treeId = id),
                     scanCount = keyframes.takes,
                     lastScannedAtEpochMs = System.currentTimeMillis(),
-                    neighborSpacingM = neighborSpacingM
+                    neighborSpacingM = neighborSpacingM,
+                    scanColors = scanColors ?: current.scanColors
                 )
             writeProfileFile(updated)
             lastNeighborSpacingM = neighborSpacingM

@@ -16,8 +16,9 @@ the map this scan produces: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER
 
 ```mermaid
 flowchart TD
+    N["Calibration: all red, green, blue<br/>(drive levels, color model)"] --> A
     A["WLED: every LED on a 30 Hz RGB code (DDP)"] --> C
-    B["Camera2 1080p60, 1 ms exposure, ISO 400"] --> D["GPU blob detection<br/>(position, halo color)"]
+    B["Camera2 1080p60, 1 ms exposure, ISO 400<br/>(or the nearest the camera offers)"] --> D["GPU blob detection<br/>(position, halo color)"]
     D --> E["Frame-to-frame blob tracking"]
     E --> C["Per-track color decoding<br/>(latency self-calibration, 11-step windows,<br/>geometry-gated decoding)"]
     C --> F["Keyframes: identified LEDs per frame (10/s)"]
@@ -42,6 +43,15 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 - High-speed 120/240 fps sessions ignore the exposure request, so they are not used.
 - Every capture result also gives the exposure time, rolling-shutter skew and the per-frame
   intrinsics (focus breathing), which the decoder and the SfM use.
+- **Other cameras** (`CameraPlan`, HISTORY 6.73): the camera's capabilities are read when the
+  preview opens. The stream falls back to the largest size of the same aspect that keeps 60 fps
+  (at least 640 wide), else the asked size at the fastest rate it has. Exposure and ISO are
+  clamped to the camera's ranges. Without manual sensor control auto exposure runs at its
+  lowest compensation; without a daylight white balance mode auto white balance is locked when
+  the scan starts. Autofocus, OIS, video stabilization, edge enhancement and noise reduction are
+  set only where offered. Each fallback that can cost LEDs puts a warning on the scan page, and
+  so does a camera without lens intrinsics (a 70° view is assumed). Sensor timestamps not on
+  the elapsedRealtimeNanos clock are moved onto it, as the send times are.
 
 ## 2. LED Code
 
@@ -67,7 +77,28 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   poses. Binary on/off codes break tracks on every off step (HISTORY 6.22).
 - 30 Hz: the controller is capped at about 42 fps, and 3–4% of steps arrive late or not at all
   over Wi-Fi. Late steps cost a little decode margin; they do not mislabel.
-- Levels are 110 with green at 0.55 gain, so the three colors are about equally bright.
+- Levels are calibrated at the start of each scan so the three colors look equally bright to
+  the camera (below); before the first calibration they are 110 with green at 0.55 gain.
+
+### Calibration at the start (HISTORY 6.73)
+
+`ColorCalibration`, run by `ScanController` after Start, before the code:
+
+1. White balance is locked (when not fixed by a daylight mode), and the tree shows every LED at
+   one color's drive value: red, then green, then blue, about 0.6 s each. Blobs from 0.2 s to
+   0.5 s into the phase count, once the tree has switched.
+2. A blob counts for the color when that channel is the largest and at least 45% of its (halo)
+   color, so white room lights and sun glints drop out.
+3. The median blurred peak of a color's blobs should be 150 (±15%). Otherwise its drive value
+   is scaled by (150 / median)^2.2, clamped to [1/3, 3], or cut to a third when the median is
+   saturated (230 or more), and the color is shown again: at most 3 rounds.
+4. The color model (section 4) is fitted from each color's last phase.
+
+The levels and the model go into the take's `meta.json` (`settings`, and a `calibration`
+record with the sample counts, median peaks and rounds) and into the tree profile
+(`scanColors`), and start the next scan: the tree's own for a rescan, else the last scan's.
+Under 40 blobs of a color (the tree not in view) keeps the starting levels and the default
+model, with a warning on the scan page; a color still too dim at full drive is warned about too.
 
 ## 3. Blob Detection (GPU)
 
@@ -88,7 +119,11 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
   pixels; a track survives 3 missed frames. Frames more than 1 s apart (a paused scan) end every
   track, so a blob near an old track's place after the pause starts a new one.
 - `ColorModel`: a Gaussian per color on the halo chromaticity (r, g) / (r + g + b) gives each
-  blob a log-posterior for red, green and blue.
+  blob a log-posterior for red, green and blue. Each scan fits its own at the start (section 2):
+  per color the median chromaticity, and the covariance of the 80% of samples nearest it,
+  scaled by 1.67 for the trimming (the inner 80% of a 2D Gaussian holds 0.6 of its variance),
+  plus 0.0005 on the diagonal because one view of the tree is not the whole walk. The defaults
+  were fitted on one Pixel 8a take.
 
 ## 5. Decoding
 
@@ -97,9 +132,14 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 - **Timing**: step k shows during [send_k + L, send_k+1 + L) on every LED at once. A blob on
   sensor row v is exposed from t + 0.6 · v / H · skew for the exposure time. Observations within
   a guard band of a step edge are dropped.
-- **Latency self-calibration**: a decoder state runs per candidate latency L (15–43 ms). The one
-  with the largest summed margin of accepted windows leads, and the others are dropped after 300
-  accepted windows. Real scans lock at 31–35 ms.
+- **Latency self-calibration**: a decoder state runs per candidate latency L (15–119 ms in 4 ms
+  steps). The one with the largest summed margin of accepted windows leads. Once enough windows
+  are in, candidates under half the leader's margin are dropped, and the rest after 300
+  accepted windows. Real scans lock at 23–35 ms; the wide range is for slower controllers and
+  networks.
+- **Reports wait for a clear leader**: a candidate about one step (33 ms) off the truth still
+  accepts some windows, mostly wrong LEDs. Labels are only reported once the leader has 20
+  accepted windows and leads every candidate more than 10 ms away by the lock factor.
 - **Windows**: every 11 observed steps of a track (16 with the random code) are scored against
   every LED's sent symbols. The best LED is accepted when it leads the runner-up by 10 nats of
   log-likelihood.
@@ -228,7 +268,9 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
 
 - A keyframe joins the map 1 s after capture, once its tracks have been decoded (labels arrive
   about 0.5 s after a track's first frame).
-- The map initializes after 20 keyframes, then registers each new keyframe by PnP from its
+- The map initializes after 20 keyframes, from the best-scoring pair whose points have a median
+  ray angle of at least 0.2° (a pair related mostly by rotation has image motion but no depth,
+  and a map started from it never grows; HISTORY 6.73), then registers each new keyframe by PnP from its
   neighbor's pose and triangulates LEDs with new views. Each LED is re-triangulated robustly
   from all of its views whenever its view count doubles, so an early two-view point cannot stick.
 - A local bundle adjustment every 5 registrations: the last 15 keyframes are free, with up to 30

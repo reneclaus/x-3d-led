@@ -12,10 +12,13 @@ import com.x3dled.app.data.TreeProfile
 import com.x3dled.app.data.TreeProfileStore
 import com.x3dled.app.wled.ConnectionState
 import com.x3dled.app.wled.WledRepository
+import com.x3dled.core.colorscan.ColorCalibration
 import com.x3dled.core.colorscan.ColorCodePattern
+import com.x3dled.core.colorscan.ColorLevels
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.ScanColors
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
 import com.x3dled.core.colorscan.TreeSize
@@ -83,7 +86,9 @@ data class ScanResult(
     /** Per-LED outcome against the tree's map before this scan (a first scan: found / missing). */
     val comparison: ScanComparison? = null,
     /** The LED spacing [cloud] is scaled with; saving with a measured height changes both ([TreeSize]). */
-    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
+    /** The scan's color calibration, saved with the tree. */
+    val scanColors: ScanColors? = null
 )
 
 /** A saved tree the next scan adds views to (Trees page, "Rescan"). */
@@ -100,7 +105,9 @@ data class RescanTarget(
     /** The tree's map before this scan. */
     val cloud: LedCloud? = null,
     /** The LED spacing the tree's map is scaled with: the rescan solves with it, so the tree keeps its size. */
-    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
+    /** The tree's last color calibration: the rescan's calibration starts from its levels. */
+    val scanColors: ScanColors? = null
 )
 
 data class ScanUiState(
@@ -134,7 +141,13 @@ data class ScanUiState(
     val keepRawRecording: Boolean = true,
     val takes: List<ScanTakeInfo> = emptyList(),
     /** Set when this scan will be solved together with a saved tree's earlier scans. */
-    val rescan: RescanTarget? = null
+    val rescan: RescanTarget? = null,
+    /** Where the camera falls short of what the scan asks for ([CameraPlan.warnings]). */
+    val cameraWarnings: List<String> = emptyList(),
+    /** The tree shows each color in turn while the scan calibrates its colors ([ColorCalibration]). */
+    val calibrating: Boolean = false,
+    /** Set when the color calibration did not fully work ([ColorCalibration.Result.warning]). */
+    val calibrationWarning: String? = null
 )
 
 /**
@@ -153,8 +166,17 @@ class ScanController(
     private val appContext: Context,
     private val wledRepository: WledRepository,
     private val treeProfileStore: TreeProfileStore,
-    private val settings: ColorScanSettings = ColorScanSettings()
+    private val baseSettings: ColorScanSettings = ColorScanSettings()
 ) {
+    /**
+     * The settings in use: [baseSettings] as the camera allows ([CameraPlan], set when the preview
+     * starts) with the scan's calibrated colors (set when a scan starts).
+     */
+    @Volatile private var settings: ColorScanSettings = baseSettings
+
+    /** Added to camera timestamps to put them on elapsedRealtimeNanos (0 for a REALTIME camera clock). */
+    @Volatile private var cameraClockOffsetNs = 0L
+
     /** Own scope so [release] still runs after the owning ViewModel's scope is canceled. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -182,6 +204,9 @@ class ScanController(
     private var pausedNs = 0L
 
     @Volatile private var live: LiveColorScan? = null
+
+    /** The current scan's color calibration (for the take's meta.json). */
+    private var calibration: ColorCalibration.Result? = null
     private var scanStartNs = 0L
     private var takeDir: File? = null
     private var writer: ExecutorService? = null
@@ -244,7 +269,8 @@ class ScanController(
                     measured = profile.cloud.measuredCount,
                     needViews = kfs.needViews.size,
                     cloud = profile.cloud,
-                    neighborSpacingM = profile.solveSpacingM
+                    neighborSpacingM = profile.solveSpacingM,
+                    scanColors = profile.scanColors
                 )
             } else {
                 null
@@ -266,6 +292,13 @@ class ScanController(
             opMutex.withLock {
                 if (_state.value.previewing) return@withLock
                 try {
+                    val cam = camera ?: newCamera().also { camera = it }
+                    // What the camera can do decides the stream and the controls (DECISIONS.md S1).
+                    val plan = CameraPlan.resolve(cam.caps, baseSettings)
+                    settings = plan.settings.copy(colors = settings.colors, colorModel = settings.colorModel)
+                    cameraClockOffsetNs =
+                        if (cam.caps.realtimeTimestamps) 0L else SystemClock.elapsedRealtimeNanos() - System.nanoTime()
+                    _state.update { it.copy(cameraWarnings = plan.warnings) }
                     val p =
                         pipeline
                             ?: ScanGlPipeline(settings.streamWidth, settings.streamHeight).also {
@@ -273,8 +306,8 @@ class ScanController(
                                 pipeline = it
                             }
                     p.blobThreshold = settings.blobThreshold
+                    p.clockOffsetNs = cameraClockOffsetNs
                     pendingPreview?.let { (sf, pw, ph) -> p.setPreviewSurface(sf, pw, ph) }
-                    val cam = camera ?: newCamera().also { camera = it }
                     cam.resultListener = { onCaptureResult(it) }
                     p.sensorOrientation =
                         cam.characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
@@ -413,6 +446,15 @@ class ScanController(
             }
             return
         }
+        // The colors first: drive levels and color model for this string and camera (DECISIONS.md S16).
+        val start = rescan?.scanColors ?: lastColors()
+        val cal = calibrateColors(p, cam, d, start?.levels ?: baseSettings.colors)
+        settings = settings.copy(colors = cal.levels, colorModel = cal.model ?: start?.model)
+        d.setColors(cal.levels)
+        calibration = cal
+        if (cal.model != null) {
+            prefs.edit().putString(KEY_LAST_COLORS, Json.encodeToString(ScanColors.serializer(), ScanColors(cal.levels, cal.model))).apply()
+        }
         scanStartNs = SystemClock.elapsedRealtimeNanos()
         paused = false
         pausedNs = 0L
@@ -431,7 +473,9 @@ class ScanController(
                 if (previous != null) rescanPoints else emptyMap(),
                 ColorCodePattern.schemeFor(settings.code, ledCount),
                 // A rescan keeps the tree's size; a new tree starts from the last tree's spacing.
-                if (previous != null) rescan!!.neighborSpacingM else treeProfileStore.lastNeighborSpacingM
+                if (previous != null) rescan!!.neighborSpacingM else treeProfileStore.lastNeighborSpacingM,
+                settings.colorModel,
+                cameraClockOffsetNs
             )
         live = sc
         val keepRaw = BuildConfig.DEBUG && _state.value.keepRawRecording
@@ -492,6 +536,54 @@ class ScanController(
                 result = null
             )
         }
+    }
+
+    /** The last scan's color calibration (the next one starts from its levels), or null. */
+    private fun lastColors(): ScanColors? =
+        prefs.getString(KEY_LAST_COLORS, null)?.let { runCatching { Json.decodeFromString(ScanColors.serializer(), it) }.getOrNull() }
+
+    /**
+     * Shows each color on the tree in turn and calibrates the drive levels and the color model
+     * from the camera's blobs ([ColorCalibration], DECISIONS.md S16): a phase is [CAL_PHASE_NS]
+     * long, and frames from its first [CAL_SETTLE_NS] are not used (the tree shows a frame up to
+     * about 120 ms after it is sent). Auto white balance, where the camera has no fixed one, is
+     * locked first.
+     */
+    private suspend fun calibrateColors(p: ScanGlPipeline, cam: ScanCamera, d: ScanLedDriver, start: ColorLevels): ColorCalibration.Result {
+        _state.update { it.copy(calibrating = true, status = "Calibrating colors", calibrationWarning = null, error = null, message = null) }
+        cam.lockWhiteBalance(true)
+        val cal = ColorCalibration(start, TakeIo.BLOB_FIELDS)
+        var from = Long.MAX_VALUE
+        var until = Long.MIN_VALUE
+        p.blobSink = { fb ->
+            synchronized(cal) { if (fb.timestampNs in from..until) cal.onFrame(fb.blobs, fb.nWritten) }
+        }
+        try {
+            while (true) {
+                val ph = synchronized(cal) { cal.phase() } ?: break
+                val frame = ByteArray(3 * d.ledCount)
+                for (i in 0 until d.ledCount) frame[3 * i + ph.color] = ph.drive.toByte()
+                d.idleFrame = frame
+                val t = SystemClock.elapsedRealtimeNanos()
+                synchronized(cal) {
+                    from = t + CAL_SETTLE_NS
+                    until = t + CAL_PHASE_NS
+                }
+                // Blobs reach the sink a few frames after their exposure.
+                delay((CAL_PHASE_NS + CAL_READBACK_NS) / 1_000_000L)
+                synchronized(cal) { cal.endPhase() }
+            }
+        } finally {
+            p.blobSink = null
+            d.idleFrame = null
+        }
+        val res = cal.result()
+        event(
+            "calibration",
+            "levels ${res.levels} model ${res.model != null} samples ${res.samples.toList()} peaks ${res.medianPeaks.map { "%.0f".format(it) }} rounds ${res.rounds}"
+        )
+        _state.update { it.copy(calibrating = false, calibrationWarning = res.warning) }
+        return res
     }
 
     fun stopScan() {
@@ -663,7 +755,8 @@ class ScanController(
                         keyframes = solved.keyframes,
                         rescan = rescan,
                         comparison = cloud?.let { ScanComparison.compare(rescan?.cloud, it) },
-                        neighborSpacingM = sc.neighborSpacingM
+                        neighborSpacingM = sc.neighborSpacingM,
+                        scanColors = ScanColors(settings.colors, settings.colorModel)
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "solve", t)
@@ -736,7 +829,7 @@ class ScanController(
         val res = _state.value.result ?: return null
         val sized = TreeSize.resize(res.cloud ?: return null, res.neighborSpacingM, heightM)
         val cloud = sized.cloud
-        val profile = treeProfileStore.saveProfile(name, cloud, res.keyframes, sized.neighborSpacingM)
+        val profile = treeProfileStore.saveProfile(name, cloud, res.keyframes, sized.neighborSpacingM, res.scanColors)
         if (res.rescan != null) treeProfileStore.requestRescan(null)
         _state.update {
             it.copy(
@@ -756,7 +849,7 @@ class ScanController(
         val kfs = res.keyframes ?: return null
         val sized = TreeSize.resize(res.cloud ?: return null, res.neighborSpacingM, heightM)
         val cloud = sized.cloud
-        val profile = treeProfileStore.updateFromRescan(target.treeId, cloud, kfs, sized.neighborSpacingM) ?: return null
+        val profile = treeProfileStore.updateFromRescan(target.treeId, cloud, kfs, sized.neighborSpacingM, res.scanColors) ?: return null
         treeProfileStore.requestRescan(null)
         _state.update {
             it.copy(
@@ -790,7 +883,7 @@ class ScanController(
 
     private fun onCaptureResult(r: TotalCaptureResult) {
         firstResult?.invoke()
-        val ts = r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        val ts = (r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return) + cameraClockOffsetNs
         if (lastResultNs > 0 && ts > lastResultNs) {
             val inst = 1e9 / (ts - lastResultNs)
             camFpsEma = if (camFpsEma == 0.0) inst else 0.95 * camFpsEma + 0.05 * inst
@@ -996,6 +1089,18 @@ class ScanController(
                 }
             )
             put("settings", Json.encodeToJsonElement(ColorScanSettings.serializer(), settings))
+            calibration?.let { c ->
+                put(
+                    "calibration",
+                    buildJsonObject {
+                        put("samples", buildJsonArray { c.samples.forEach { add(JsonPrimitive(it)) } })
+                        put("medianBlurPeaks", buildJsonArray { c.medianPeaks.forEach { add(JsonPrimitive(it.takeIf { v -> v.isFinite() })) } })
+                        put("rounds", c.rounds)
+                        put("fittedModel", c.model != null)
+                        c.warning?.let { put("warning", it) }
+                    }
+                )
+            }
             // The LED code the take was sent with (replay picks the decoder by it).
             put("code", ColorCodePattern.schemeFor(settings.code, st.info.ledCount))
             put(
@@ -1010,6 +1115,9 @@ class ScanController(
                         "timestampSource",
                         ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ?: -1
                     )
+                    // Added to every camera timestamp in the take (0 for a REALTIME clock).
+                    put("clockOffsetNs", cameraClockOffsetNs)
+                    put("warnings", buildJsonArray { _state.value.cameraWarnings.forEach { add(JsonPrimitive(it)) } })
                     put(
                         "activeArray",
                         "${active?.left},${active?.top},${active?.width()},${active?.height()}"
@@ -1110,6 +1218,10 @@ class ScanController(
 
         private const val TAG = "ScanController"
         private const val RESUME_SETTLE_NS = 150_000_000L
+        private const val KEY_LAST_COLORS = "last_scan_colors"
+        private const val CAL_PHASE_NS = 500_000_000L
+        private const val CAL_SETTLE_NS = 200_000_000L
+        private const val CAL_READBACK_NS = 120_000_000L
         private const val KEY_KEEP_RAW = "keepRawRecording"
         private val prettyJson = Json { prettyPrint = true }
     }

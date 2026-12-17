@@ -1,5 +1,6 @@
 package com.x3dled.core.cli
 
+import com.x3dled.core.colorscan.ColorCalibration
 import com.x3dled.core.colorscan.ColorCodeDecoder
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSolve
@@ -47,6 +48,8 @@ object ColorScanMain {
         var latencyMs: Double? = null
         var priorCloud: File? = null
         var gate = true
+        var extraLatencyMs = 0.0
+        var fitColors = false
         var i = 0
         while (i < args.size) {
             if (args[i] == "--live") {
@@ -60,6 +63,12 @@ object ColorScanMain {
                 live = true
                 simulateOff = true
                 i++
+            } else if (args[i] == "--fit-colors") {
+                fitColors = true
+                i++
+            } else if (args[i] == "--extra-latency-ms") {
+                extraLatencyMs = args[i + 1].toDouble()
+                i += 2
             } else if (args[i] == "--no-gate") {
                 gate = false
                 i++
@@ -96,6 +105,7 @@ object ColorScanMain {
             }
         }
         require(takes.isNotEmpty()) { "usage: ColorScanMain <take_dir>... [--out file]" }
+        require(extraLatencyMs == 0.0 || !simulateOff) { "--extra-latency-ms does not work with --simulate-off" }
         val t0 = System.nanoTime()
         val noImu = System.getProperty("colorscan.noImu") != null
         var kfs: ScanKeyframes? = keyframesIn?.let { ScanKeyframes.read(it) }
@@ -113,10 +123,14 @@ object ColorScanMain {
             val ledCount = TakeReplay.ledCount(dir)
             kfs?.let { require(it.ledCount == ledCount) { "${dir.name} has $ledCount LEDs, the keyframes ${it.ledCount}" } }
             val prior = kfs?.let { k -> (0 until k.ledCount).toSet() - k.needViews }.orEmpty()
+            // The take's own calibrated model, or one fitted from its blobs (--fit-colors).
+            val colorModel = if (fitColors) ColorCalibration.fitModel(replay.colorSamples()) else replay.colorModel
+            if (ti == 0 && colorModel != null) println("${dir.name}: color model mu ${colorModel.mu.map { "%.3f".format(it) }}")
             fun newSession() = ColorScanSession(
                 ledCount,
                 ColorScanSession.Config(
-                    decoder = ColorCodeDecoder.Config.forCode(replay.code).copy(countTrackWindows = dump != null).let { c ->
+                    colorModel = colorModel,
+                    decoder = ColorCodeDecoder.Config.forCode(replay.code).copy(countTrackWindows = dump != null, frameHeight = replay.height).let { c ->
                         latencyMs?.let { c.copy(latencyCandidatesMs = doubleArrayOf(it), defaultLatencyMs = it) } ?: c
                     },
                     logIdentifications = dump != null,
@@ -148,7 +162,9 @@ object ColorScanMain {
                 ) { now, _ -> liveStats.step(mapper!!, session, now) }
                 println("  frames' blobs removed (LED off): ${sim.removed} of ${sim.total}")
             } else {
-                replay.run(session, useImu = !noImu) { now, _ -> if (mapper != null) liveStats.step(mapper, session, now) }
+                replay.run(session, useImu = !noImu, sendShiftNs = (extraLatencyMs * 1e6).toLong()) { now, _ ->
+                    if (mapper != null) liveStats.step(mapper, session, now)
+                }
             }
             if (mapper != null) {
                 liveStats.finish(mapper, session)
@@ -285,9 +301,13 @@ private class LiveStats {
     val events = ArrayList<String>()
     val countAt = ArrayList<Pair<Double, Int>>()
 
+    /** Scan time (s) at which the decoder locked its latency, or NaN. */
+    var lockedAtSec = Double.NaN
+
     fun step(mapper: LiveMapper, session: ColorScanSession, now: Long) {
         if (startNs < 0) startNs = now
         lastNs = now
+        if (lockedAtSec.isNaN() && session.decoder.latencyLocked) lockedAtSec = (now - startNs) / 1e9
         val kfs = mapper.takeKeyframes(session, now)
         if (kfs.isEmpty()) return
         kfs.forEach { mapper.addKeyframe(it) }
@@ -333,8 +353,9 @@ private class LiveStats {
         println(
             "$name live: ${updateMs.size} updates, ms p50 %.1f p95 %.1f max %.1f, total %.1f s over %.1f s scan; ".format(
                 q(u, 0.5), q(u, 0.95), u.lastOrNull() ?: Double.NaN, u.sum() / 1e3, dur
-            ) + "first pose at %.1f s, keyframe lag p50 %.0f ms p95 %.0f ms; registered %d/%d, localized %d".format(
-                (firstPoseNs - startNs) / 1e9, q(l, 0.5), q(l, 0.95), mapper.registeredCount, mapper.keyframeCount, mapper.localizedCount
+            ) + "first pose at %.1f s, keyframe lag p50 %.0f ms p95 %.0f ms; registered %d/%d, localized %d; latency locked at %.1f s".format(
+                (firstPoseNs - startNs) / 1e9, q(l, 0.5), q(l, 0.95), mapper.registeredCount, mapper.keyframeCount, mapper.localizedCount,
+                lockedAtSec
             )
         )
         val marks = listOf(0.25, 0.5, 0.75, 1.0).map { f ->

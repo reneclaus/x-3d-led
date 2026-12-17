@@ -24,6 +24,27 @@ class TakeReplay(private val dir: File) {
     val height = camera["streamHeight"]?.jsonPrimitive?.int ?: 1080
     val sensorOrientation = camera["sensorOrientation"]?.jsonPrimitive?.int ?: 90
 
+    /** The settings the take was recorded with (null if unreadable). */
+    val settings: ColorScanSettings? =
+        meta["settings"]?.let { runCatching { Json { ignoreUnknownKeys = true }.decodeFromJsonElement(ColorScanSettings.serializer(), it) }.getOrNull() }
+
+    /** The take's calibrated color model (DECISIONS.md S16); null for takes before it: the default. */
+    val colorModel: ColorModelParams? get() = settings?.colorModel
+
+    /**
+     * Blob color samples per color as [ColorCalibration] gates them, from the whole take (blobs of
+     * all three colors at once, so a blob's own color decides): to try a fitted model on a take.
+     */
+    fun colorSamples(): Array<List<DoubleArray>> {
+        val (dims, frames) = File(dir, "blobs.bin").inputStream().use { TakeIo.readBlobs(it) }
+        val fields = meta["files"]?.jsonObject?.get("blobFields")?.jsonArray?.map { it.jsonPrimitive.content }
+            ?: TakeIo.BLOB_FIELDS.take(dims[3])
+        val cal = ColorCalibration(ColorLevels(), fields)
+        val out = Array(3) { ArrayList<DoubleArray>() }
+        for (fr in frames) for (c in 0 until 3) cal.samples(c, fr.blobs, fr.blobs.size / dims[3], out[c])
+        return Array(3) { out[it] }
+    }
+
     /** The take's LED code ([ColorCodePattern.CODE_RANDOM] for takes recorded before HISTORY.md 6.32). */
     val code: String = meta["code"]?.jsonPrimitive?.content ?: ColorCodePattern.CODE_RANDOM
 
@@ -43,12 +64,14 @@ class TakeReplay(private val dir: File) {
      * [useImu]: pass the camera orientation from imu.csv's game rotation vector with each frame.
      * [symbolsHook] may change a step's symbols (a copy) before the session sees them, and
      * [frameFilter] a frame (by index) before it is processed, e.g. to simulate LEDs turned off.
+     * [sendShiftNs] moves every step's send time earlier, as if the tree showed it that much later.
      */
     fun run(
         session: ColorScanSession,
         useImu: Boolean = true,
         symbolsHook: ((Long, Long, ByteArray) -> Unit)? = null,
         frameFilter: ((Int, ColorScanSession.Frame) -> ColorScanSession.Frame)? = null,
+        sendShiftNs: Long = 0L,
         onFrame: ((Long, ColorScanSession.FrameResult) -> Unit)? = null
     ) {
         val grv = if (useImu) gameRotationVectors() else emptyList()
@@ -65,9 +88,10 @@ class TakeReplay(private val dir: File) {
         var si = 0
         var ci = 0
         for ((fi, fr) in frames.withIndex()) {
-            while (si < steps.size && steps[si].sendNs <= fr.timestampNs) {
-                val sym = if (symbolsHook != null) steps[si].symbols.copyOf().also { symbolsHook(steps[si].step, steps[si].sendNs, it) } else steps[si].symbols
-                session.onStepSent(steps[si].step, steps[si].sendNs, sym)
+            while (si < steps.size && steps[si].sendNs - sendShiftNs <= fr.timestampNs) {
+                val sendNs = steps[si].sendNs - sendShiftNs
+                val sym = if (symbolsHook != null) steps[si].symbols.copyOf().also { symbolsHook(steps[si].step, sendNs, it) } else steps[si].symbols
+                session.onStepSent(steps[si].step, sendNs, sym)
                 si++
             }
             while (ci + 1 < cap.t.size && kotlin.math.abs(cap.t[ci + 1] - fr.timestampNs) <= kotlin.math.abs(cap.t[ci] - fr.timestampNs)) ci++

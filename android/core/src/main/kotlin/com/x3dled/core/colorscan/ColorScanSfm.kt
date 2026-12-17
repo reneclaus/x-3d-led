@@ -32,6 +32,11 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
         val initMinCommon: Int = 30,
         val initMaxKeyframeGap: Int = 60,
         val initCandidates: Int = 400,
+        /**
+         * Least median ray angle at the initial pair's points. A pair related mostly by rotation
+         * passes the image-parallax check but fixes no depth: a map started from it never grows.
+         */
+        val initMinRayAngleDeg: Double = 0.2,
         val ransacIterations: Int = 200,
         val pnpPx: Double = 4.0,
         val triPx: Double = 4.0,
@@ -499,6 +504,7 @@ class ColorScanSfm(private val fx: Double, private val config: Config = Config()
             angles[k] = rayAngleDeg(DoubleArray(3), c2, x)
         }
         val ang = median(angles)
+        if (ang < config.initMinRayAngleDeg) return null
         return InitResult(a, b, r, t, pts, good.size * min(ang, 8.0))
     }
 

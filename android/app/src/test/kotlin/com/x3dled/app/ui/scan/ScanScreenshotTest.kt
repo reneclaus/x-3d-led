@@ -80,6 +80,18 @@ class ScanScreenshotTest {
         connected = true
         state = ScanUiState(previewing = true, status = "Ready", wledLabel = "Tree · 600 LEDs")
         shoot(dir, "scan_ready")
+        state = ScanUiState(
+            previewing = true,
+            status = "Ready",
+            wledLabel = "Tree · 600 LEDs",
+            cameraWarnings = listOf(
+                "The camera can't film 1080p at 60 fps: using 720p at 60 fps, so distant LEDs are harder to see.",
+                "The phone gives no lens calibration: a 70° view is assumed, so the tree may come out stretched or squashed."
+            )
+        )
+        shoot(dir, "scan_camera_warnings")
+        state = ScanUiState(previewing = true, status = "Ready", wledLabel = "Tree · 600 LEDs", calibrating = true)
+        shoot(dir, "scan_calibrating")
         val scanning = halfWalkedScan()
         state = scanning
         shoot(dir, "scan_scanning")

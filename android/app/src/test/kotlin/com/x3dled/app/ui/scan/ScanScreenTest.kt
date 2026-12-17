@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -176,6 +177,34 @@ class ScanScreenTest {
         composeRule.onNodeWithTag("scan_pause").performClick()
         composeRule.onNodeWithTag("scan_finish").performClick()
         assertEquals(listOf("pause", "inspect true", "inspect false", "resume", "finish"), actions.calls)
+    }
+
+    @Test
+    fun cameraFallbacksShowBeforeTheScanAndTheCalibrationWhileItRuns() {
+        val actions = RecordingActions()
+        val warning = "The phone gives no lens calibration: a 70° view is assumed, so the tree may come out stretched or squashed."
+        var state by mutableStateOf(ScanUiState(previewing = true, status = "Ready", wledLabel = "Tree · 3 LEDs", cameraWarnings = listOf(warning)))
+        composeRule.setContent {
+            X3dLedTheme { ScanPage(state = state, actions = actions, onClose = {}) }
+        }
+        composeRule.onNodeWithTag("scan_camera_warnings").assertIsDisplayed()
+        composeRule.onNodeWithText(warning).assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_calibrating").assertDoesNotExist()
+        // Start calibrates first: the tree flashes its colors, Start waits.
+        state = state.copy(calibrating = true)
+        composeRule.onNodeWithTag("scan_calibrating").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan_start").assertIsNotEnabled()
+        // A calibration that did not fully work says so while scanning.
+        state = state.copy(
+            calibrating = false,
+            scanning = true,
+            calibrationWarning = "The LEDs look dim to the camera: come closer to the tree.",
+            live = LiveColorScan.Snapshot(ledCount = 3, captured = 1, weak = 1, unseen = 1)
+        )
+        composeRule.onNodeWithTag("scan_calibrating").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_calibration_warning").assertIsDisplayed()
+        state = state.copy(paused = true)
+        composeRule.onNodeWithTag("scan_calibration_warning").assertDoesNotExist()
     }
 
     @Test

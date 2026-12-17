@@ -216,7 +216,7 @@ fun ScanScreen(
 }
 
 /** Scanning, paused, finishing or solving: the page cannot be left. */
-private val ScanUiState.busy: Boolean get() = scanning || solving || finishing
+private val ScanUiState.busy: Boolean get() = scanning || calibrating || solving || finishing
 
 /**
  * The scan page without its camera and view model: the camera ([camera], 9:16) in the top two
@@ -359,7 +359,8 @@ private fun ScanControls(state: ScanUiState, actions: ScanActions) {
         } else {
             Button(
                 onClick = actions::startScan,
-                enabled = state.previewing && state.wledLabel != null && !state.finishing && !state.solving && state.result == null,
+                enabled = state.previewing && state.wledLabel != null && !state.calibrating && !state.finishing &&
+                    !state.solving && state.result == null,
                 modifier = wide.testTag("scan_start")
             ) { Text("Start", maxLines = 1) }
         }
@@ -383,6 +384,7 @@ private fun BeforeScan(state: ScanUiState, actions: ScanActions, modifier: Modif
             )
         }
         state.rescan?.let { RescanBanner(it, onCancel = actions::cancelRescan) }
+        CameraWarnings(state.cameraWarnings)
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
@@ -442,10 +444,25 @@ private fun TimeChip(state: ScanUiState, modifier: Modifier) {
     }
 }
 
-/** Warnings over the bottom of the camera: too fast, not yet in sync, falling behind, errors; the Inspect key. */
+/** Where the camera falls short of what the scan asks for, before a scan (amber). */
+@Composable
+private fun CameraWarnings(warnings: List<String>) {
+    if (warnings.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("scan_camera_warnings")) {
+        for (w in warnings) Text(w, color = WarningAmber, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/**
+ * Warnings over the bottom of the camera: calibrating, too fast, not yet in sync, falling behind,
+ * a calibration that did not fully work, errors; the Inspect key.
+ */
 @Composable
 private fun StatusPills(state: ScanUiState) {
     val s = state.live
+    if (state.calibrating) {
+        Pill("Calibrating colors: keep the whole tree in view", Color(0xCC000000), "scan_calibrating")
+    }
     if (state.inspecting) {
         Pill("The tree shows green placed, yellow found, red not found", Color(0xCC000000), "scan_inspect_key")
     }
@@ -454,7 +471,10 @@ private fun StatusPills(state: ScanUiState) {
         if (!s.latencyLocked) Pill("Syncing with the tree…", Color(0x99000000), "scan_syncing")
         if (s.backlog > 30) Pill("Phone is falling behind (${s.backlog} frames)", Color(0x99000000), "scan_backlog")
     }
-    if (state.scanning) {
+    if (state.scanning && !state.paused) {
+        state.calibrationWarning?.let { Pill(it, Color(0xE6A15C00), "scan_calibration_warning") }
+    }
+    if (state.scanning || state.calibrating) {
         (state.error ?: s?.error)?.let { Pill(it, Color(0xE6B00020), "scan_error") }
     }
 }
@@ -682,3 +702,6 @@ private fun Takes(state: ScanUiState, actions: ScanActions) {
         }
     }
 }
+
+/** Text color of the camera warnings before a scan. */
+private val WarningAmber = Color(0xFFFBBF24)

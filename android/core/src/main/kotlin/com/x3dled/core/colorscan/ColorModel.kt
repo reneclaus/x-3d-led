@@ -2,6 +2,23 @@ package com.x3dled.core.colorscan
 
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlinx.serialization.Serializable
+
+/**
+ * A [ColorModel]'s fitted values, as stored in a take's `meta.json` and a tree profile: per color
+ * (red, green, blue) the chromaticity mean (x, y) and covariance (xx, xy, yx, yy).
+ */
+@Serializable
+data class ColorModelParams(
+    val mu: List<Double>,
+    val cov: List<Double>
+) {
+    fun model(): ColorModel = ColorModel(mu.toDoubleArray(), cov.toDoubleArray())
+
+    companion object {
+        val DEFAULT = ColorModelParams(ColorModel.DEFAULT_MU.toList(), ColorModel.DEFAULT_COV.toList())
+    }
+}
 
 /**
  * Per-color Gaussian on blob chromaticity `(r, g) / (r + g + b)` (DECISIONS.md S4).
@@ -9,7 +26,8 @@ import kotlin.math.ln
  *
  * The color should come from the blob's unsaturated above-half-level pixels ("halo"): a clipped
  * core reads white whatever the LED color. Defaults were fitted on the 2026-12-09 strip-timing
- * take (Pixel 8a, AWB locked, WS2812 level 110 with green gain 0.55; 0.28% error).
+ * take (Pixel 8a, AWB locked, WS2812 level 110 with green gain 0.55; 0.28% error); a scan fits
+ * its own at the start ([ColorCalibration], DECISIONS.md S16).
  */
 class ColorModel(
     mu: DoubleArray = DEFAULT_MU,

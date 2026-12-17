@@ -19,8 +19,8 @@ import com.x3dled.core.colorscan.ColorScanSettings
 /**
  * Camera2 control for the color scan: the back camera in a standard session at the scan's
  * frame rate with manual exposure and ISO, continuous autofocus, daylight white balance and no
- * stabilization, feeding one surface (the GPU pipeline). What the camera actually did is in
- * each capture result.
+ * stabilization, feeding one surface (the GPU pipeline); where the camera lacks one of these, the
+ * nearest it offers ([CameraPlan]). What the camera actually did is in each capture result.
  */
 class ScanCamera(context: Context) {
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -42,6 +42,12 @@ class ScanCamera(context: Context) {
     val cameraId: String = pickBackCamera()
 
     val characteristics: CameraCharacteristics = manager.getCameraCharacteristics(cameraId)
+
+    /** What the camera offers; the repeating request only asks for that ([CameraPlan]). */
+    val caps: CameraCaps = CameraCaps.of(characteristics)
+
+    // Auto white balance locked ([lockWhiteBalance]); read on the camera thread.
+    private var awbLocked = false
 
     private fun pickBackCamera(): String =
         manager.cameraIdList.firstOrNull {
@@ -129,21 +135,35 @@ class ScanCamera(context: Context) {
         settings: ColorScanSettings
     ): String? =
         try {
+            // Only what the camera offers: the stream size and frame rate were chosen by the
+            // caller's plan, exposure and ISO are clamped to the camera's ranges here.
+            val plan = CameraPlan.resolve(caps, settings, chooseStream = false)
+            val ps = plan.settings
             val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
             b.addTarget(target)
             b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(settings.fps, settings.fps))
-            b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, settings.exposureUs * 1000L)
-            b.set(CaptureRequest.SENSOR_SENSITIVITY, settings.iso)
-            b.set(CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / settings.fps)
-            // Fixed white balance so LED colors stay comparable across frames.
-            b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT)
-            b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-            b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
-            b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+            plan.aeFpsRange?.let { b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(it.first, it.last)) }
+            if (plan.manualExposure) {
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, ps.exposureUs * 1000L)
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, ps.iso)
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / ps.fps)
+            } else {
+                // No manual control: auto exposure as dark as it goes keeps the LEDs smallest.
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+                b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, plan.aeCompensation)
+            }
+            // Fixed white balance so LED colors stay comparable across frames (or auto, locked
+            // once the scan starts).
+            b.set(CaptureRequest.CONTROL_AWB_MODE, plan.awbMode)
+            if (plan.lockAwbAtStart && awbLocked) b.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            plan.afMode?.let { b.set(CaptureRequest.CONTROL_AF_MODE, it) }
+            if (plan.oisOff) b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            if (plan.videoStabilizationOff) {
+                b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            }
+            if (plan.edgeOff) b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
+            if (plan.noiseReductionFast) b.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
             s.setRepeatingRequest(
                 b.build(),
                 object : CameraCaptureSession.CaptureCallback() {
@@ -164,6 +184,22 @@ class ScanCamera(context: Context) {
             Log.e(TAG, msg, t)
             msg
         }
+
+    /**
+     * Locks (or unlocks) the auto white balance of the running stream, where the plan uses one
+     * ([CameraPlan.lockAwbAtStart]); a fixed white balance needs no lock.
+     */
+    fun lockWhiteBalance(lock: Boolean) {
+        handler.post {
+            if (awbLocked == lock) return@post
+            awbLocked = lock
+            val s = session ?: return@post
+            val dev = device ?: return@post
+            val t = target ?: return@post
+            val cur = settings ?: return@post
+            startRepeating(s, dev, t, cur)
+        }
+    }
 
     /** Changes the manual exposure (time and ISO) of the running stream; ignored when not streaming. */
     fun setExposure(exposureUs: Int, iso: Int) {
@@ -196,6 +232,7 @@ class ScanCamera(context: Context) {
         session = null
         target = null
         settings = null
+        awbLocked = false
     }
 
     fun release() {

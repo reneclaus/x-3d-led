@@ -43,7 +43,9 @@ class ColorScanSession(
          * moved anywhere in between, so a blob near an old track's place is no evidence that it
          * is the same LED.
          */
-        val trackBreakNs: Long = 1_000_000_000L
+        val trackBreakNs: Long = 1_000_000_000L,
+        /** The scan's calibrated color model ([ColorCalibration]); null: the default. */
+        val colorModel: ColorModelParams? = null
     )
 
     /** Pinhole + Brown-Conrady (OpenCV order k1, k2, p1, p2, k3) for one frame. */
@@ -167,7 +169,7 @@ class ColorScanSession(
         val worldFromCamera: DoubleArray?
     )
 
-    private val model = ColorModel()
+    private val model = config.colorModel?.model() ?: ColorModel()
     private val tracker = BlobTracker(maxGap = config.trackerMaxGap)
     val decoder = ColorCodeDecoder(ledCount, config.decoder)
 

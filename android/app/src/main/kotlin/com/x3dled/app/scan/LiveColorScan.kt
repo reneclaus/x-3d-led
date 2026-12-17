@@ -9,6 +9,7 @@ import android.os.Process
 import android.util.Log
 import com.x3dled.app.util.WorkHint
 import com.x3dled.core.colorscan.ColorCodeDecoder
+import com.x3dled.core.colorscan.ColorModelParams
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.LiveMapper
@@ -59,7 +60,14 @@ class LiveColorScan(
      * The LED spacing (m) the final solve scales the map with ([com.x3dled.core.colorscan.TreeSize]);
      * the live map only uses it to show the guide in meters.
      */
-    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
+    /** The scan's calibrated color model ([com.x3dled.core.colorscan.ColorCalibration]); null: the default. */
+    colorModel: ColorModelParams? = null,
+    /**
+     * Added to camera timestamps to put them on the elapsedRealtimeNanos clock of the LED steps
+     * and the IMU (0 when the camera's timestamp source is REALTIME).
+     */
+    private val cameraClockOffsetNs: Long = 0L
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -108,7 +116,11 @@ class LiveColorScan(
     private val prior: Set<Int> = previous?.let { p -> (0 until p.ledCount).toSet() - p.needViews }.orEmpty()
     private val session = ColorScanSession(
         ledCount,
-        ColorScanSession.Config(decoder = ColorCodeDecoder.Config.forCode(code), priorCaptured = prior)
+        ColorScanSession.Config(
+            decoder = ColorCodeDecoder.Config.forCode(code).copy(frameHeight = streamH),
+            priorCaptured = prior,
+            colorModel = colorModel
+        )
     )
 
     // Live map: created on the first frame (needs the focal length), fed from the worker thread,
@@ -228,7 +240,7 @@ class LiveColorScan(
 
     /** Camera callback thread. */
     fun onCaptureResult(r: TotalCaptureResult) {
-        val ts = r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        val ts = (r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return) + cameraClockOffsetNs
         val m =
             FrameMeta(
                 ts,

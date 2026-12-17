@@ -2,7 +2,10 @@ package com.x3dled.app.data
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.x3dled.core.colorscan.ColorLevels
+import com.x3dled.core.colorscan.ColorModelParams
 import com.x3dled.core.colorscan.ColorScanTreeFrame
+import com.x3dled.core.colorscan.ScanColors
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
@@ -140,6 +143,24 @@ class TreeProfileStoreTest {
         assertEquals(0.0167, saved.solveSpacingM, 0.0)
         assertEquals(0.0167, TreeProfileStore(ctx).lastNeighborSpacingM, 1e-6)
         assertEquals(0.0167, TreeProfileStore(ctx).profiles.value.first { it.id == saved.id }.solveSpacingM, 0.0)
+    }
+
+    @Test
+    fun scanColorsAreKeptWithTheTreeAndThroughARescanWithoutNewOnes() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        val cloud = LedCloud(
+            treeId = "x",
+            ledCount = 2,
+            leds = listOf(LedPoint(0, 0.0, 0.0, 1.0, status = LedStatus.MEASURED), LedPoint(1, 0.0, 0.1, 1.0, status = LedStatus.MEASURED))
+        )
+        val colors = ScanColors(ColorLevels(level = 140, redGain = 0.9, greenGain = 0.4, blueGain = 1.0), ColorModelParams.DEFAULT)
+        val saved = store.saveProfile("Calibrated", cloud, keyframes(takes = 1, needViews = emptySet()), scanColors = colors)
+        assertEquals(colors, TreeProfileStore(ctx).profiles.value.first { it.id == saved.id }.scanColors)
+        val kept = store.updateFromRescan(saved.id, cloud, keyframes(takes = 2, needViews = emptySet()), neighborSpacingM = 0.05)!!
+        assertEquals(colors, kept.scanColors)
+        val newer = ScanColors(ColorLevels(level = 90))
+        assertEquals(newer, store.updateFromRescan(saved.id, cloud, keyframes(takes = 3, needViews = emptySet()), neighborSpacingM = 0.05, scanColors = newer)!!.scanColors)
     }
 
     private fun keyframes(takes: Int, needViews: Set<Int>) = ScanKeyframes(

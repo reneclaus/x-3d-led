@@ -45,6 +45,14 @@ cd android && ./gradlew :core:runColorScan --args="<take> --keyframes-in tree.kf
 # Pin the decoder's display latency (diagnosis)
 cd android && ./gradlew :core:runColorScan --args="<take> --latency-ms 27"
 
+# A slower controller or network: the tree shows every step 60 ms later than recorded (not with
+# --simulate-off); the decoder should find the latency 60 ms higher
+cd android && ./gradlew :core:runColorScan --args="<take> --live --extra-latency-ms 60"
+
+# Decode with a color model fitted to the take's own blobs (as the start-of-scan calibration
+# does); without it a take uses the model it was recorded with, or the default
+cd android && ./gradlew :core:runColorScan --args="<take> --live --fit-colors"
+
 # Simulate localized LEDs going dark (every 4th kept as an anchor)
 cd android && ./gradlew :core:runColorScan --args="<take> --simulate-off --anchor-stride 4 --live-out live.json"
 # Live map with and without geometry-gated decoding (A/B)
@@ -94,10 +102,14 @@ error and beam error, over several takes and all simulator scenarios.
 
 - **WLED**: DDP header layout, sequence numbers and multi-packet fragmentation; JSON parsing and
   HTTP errors against a mock server.
-- **Color scan** (`ColorScanTest`, `ColorCodePatternTest`):
+- **Color scan** (`ColorScanTest`, `ColorCodePatternTest`, `ColorCalibrationTest`):
   - EJML helpers, the color model, the tracker through shifts and dropouts.
-  - The decoder identifies tracks and calibrates latency on synthetic steps.
-  - SfM recovers a synthetic tree; strand assist places narrow-view and ambiguous LEDs.
+  - The decoder identifies tracks and calibrates latency on synthetic steps, at latencies up to
+    113 ms without reporting a wrong LED first.
+  - SfM recovers a synthetic tree; strand assist places narrow-view and ambiguous LEDs; the live
+    map does not start from a pair of panned views (it would never grow).
+  - The start-of-scan calibration brings a string with unusual brightness and colors to the
+    target brightness and fits its colors; saturated, too-dim and not-in-view colors.
   - Tree frame: up and scale recovery, gravity from the rotation vector, gap filling.
   - Blob layout (halo color fallback), intrinsics from the active array, coverage hints.
   - Code determinism and color levels; take files round-trip through `TakeIo`/`TakeReplay`.
@@ -150,11 +162,18 @@ error and beam error, over several takes and all simulator scenarios.
 - `TreeStageTest`: the tree map's stage fills the view, its wall is always the far half and its
   base hides when the camera goes below it.
 - `ScanScreenTest`: without camera permission or WLED, Start is disabled and the screen points
-  to Connect; the raw-recording switch persists; a rescan shows its banner and can be canceled.
+  to Connect; the raw-recording switch persists; a rescan shows its banner and can be canceled;
+  camera fallback warnings show before a scan, the calibrating notice while calibrating, and a
+  calibration warning while scanning. `ScanScreenshotTest` renders the page's states, including
+  `scan_camera_warnings.png` and `scan_calibrating.png`.
+- `CameraPlanTest`: a Pixel-like camera gets the asked settings without warnings; a smaller
+  stream or a lower frame rate, clamped exposure and ISO, no manual sensor, no daylight white
+  balance, no lens calibration, and fixed focus each resolve as intended, with their warnings.
 - `ScanResultPageTest`: a rescan's result offers Update or Save as new and its legend counts the
   changes; a first scan offers Save, and Discard asks to confirm.
 - `TreesScreenTest`, `TreeProfileStoreTest`: Rescan is enabled only for trees with stored
-  keyframes; keyframes are saved, updated by a rescan and deleted with the tree.
+  keyframes; keyframes are saved, updated by a rescan and deleted with the tree; a tree keeps its
+  scan colors (levels and model) through a rescan without new ones.
 - `ConnectScreenTest`, `WledDeviceStoreTest`: discovery runs when the panel opens; an added
   controller joins the list, connects on a tap, takes the controller's name, renames and deletes;
   discovered ones hide and unhide; the list puts the most recently connected first and survives a

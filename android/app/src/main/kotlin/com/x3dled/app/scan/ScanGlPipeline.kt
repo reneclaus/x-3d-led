@@ -83,6 +83,9 @@ class ScanGlPipeline(val width: Int, val height: Int) {
 
     @Volatile var blobSink: ((FrameBlobs) -> Unit)? = null
 
+    /** Added to frame timestamps: puts a camera clock that is not REALTIME on elapsedRealtimeNanos. */
+    @Volatile var clockOffsetNs = 0L
+
     /** Latest frame's blobs for the on-screen overlay (any thread may read). */
     @Volatile var latest: FrameBlobs? = null
         private set
@@ -407,7 +410,7 @@ class ScanGlPipeline(val width: Int, val height: Int) {
             GLES31.glUnmapBuffer(GLES31.GL_SHADER_STORAGE_BUFFER)
         }
         GLES31.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, 0)
-        val fb = FrameBlobs(pf.ts, pf.seq, n, detected, pf.procMs, floats)
+        val fb = FrameBlobs(pf.ts + clockOffsetNs, pf.seq, n, detected, pf.procMs, floats)
         latest = fb
         blobSink?.invoke(fb)
     }

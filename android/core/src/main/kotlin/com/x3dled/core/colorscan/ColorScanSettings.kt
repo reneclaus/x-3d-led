@@ -1,11 +1,13 @@
 package com.x3dled.core.colorscan
 
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 
 /**
  * Camera and LED parameters of a color scan (DECISIONS.md S1, S2): 1080p60 with manual
- * 1 ms exposure at ISO 400 and continuous autofocus; every LED on the RGB code at 30 Hz until
- * the live map has localized it.
+ * 1 ms exposure at ISO 400 and continuous autofocus (or the nearest the camera offers); every
+ * LED on the RGB code at 30 Hz until the live map has localized it. The drive levels and the
+ * color model are the scan's own calibration (DECISIONS.md S16).
  * Recorded in each take's meta.json.
  */
 @Serializable
@@ -30,7 +32,9 @@ data class ColorScanSettings(
      * LED code ([ColorCodePattern.CODE_GOLAY] or [ColorCodePattern.CODE_RANDOM]); takes recorded
      * before it was added used the random code.
      */
-    val code: String = ColorCodePattern.CODE_GOLAY
+    val code: String = ColorCodePattern.CODE_GOLAY,
+    /** The color model the scan decodes with ([ColorCalibration]); null: [ColorModelParams.DEFAULT]. */
+    val colorModel: ColorModelParams? = null
 )
 
 /** LED drive levels: peak channel value for a full-on symbol, per-channel gains. */
@@ -40,4 +44,25 @@ data class ColorLevels(
     val redGain: Double = 1.0,
     val greenGain: Double = 0.55,
     val blueGain: Double = 1.0
+) {
+    /** Drive value (0..255) of color [c] (0 red, 1 green, 2 blue). */
+    fun drive(c: Int): Int = (level * (if (c == 0) redGain else if (c == 1) greenGain else blueGain)).roundToInt().coerceIn(0, 255)
+
+    companion object {
+        /** Levels from the three drive values: the brightest is the level, the others gains of it. */
+        fun of(drive: IntArray): ColorLevels {
+            val top = drive.max().coerceAtLeast(1)
+            return ColorLevels(top, drive[0] / top.toDouble(), drive[1] / top.toDouble(), drive[2] / top.toDouble())
+        }
+    }
+}
+
+/**
+ * A scan's color calibration ([ColorCalibration], DECISIONS.md S16): the drive levels and the
+ * color model it decoded with, kept with the tree and as the next scan's starting levels.
+ */
+@Serializable
+data class ScanColors(
+    val levels: ColorLevels,
+    val model: ColorModelParams? = null
 )

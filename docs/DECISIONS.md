@@ -170,9 +170,18 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   (code errors 0.6–2.3% at 1 ms, 5.5–12% at 8 ms). (HISTORY 6.19–6.22, 6.26)
 - **Rejected**: High-speed 120/240 fps sessions ignore the exposure request and deliver only
   30 fps to live processing. IMU-only poses drift 5–10 times too much. (HISTORY 6.19, 6.22)
+- **Other phones**: the camera's capabilities are read first (`CameraPlan`), and the scan uses the
+  nearest it offers, with a warning on the scan page for each fallback that can cost LEDs: a
+  smaller stream of the same aspect at 60 fps (else the asked size at the fastest rate it has),
+  exposure and ISO clamped to the camera's range (warned when the shortest exposure is over 2 ms),
+  auto exposure at its lowest compensation without manual sensor control, white balance locked
+  at the scan's start without a daylight mode, and controls the camera lacks left alone. A
+  camera without lens intrinsics gets a warning too: the scan assumes a 70° view. Sensor
+  timestamps not on the realtime clock are moved onto it, as the LED send times are. (HISTORY 6.73)
 
 ### S2. Every LED always lit, on an RGB code at 30 Hz
-- **Decision**: Each step, every LED shows red, green or blue. Levels 110, green at 0.55 gain.
+- **Decision**: Each step, every LED shows red, green or blue, at drive levels calibrated at the
+  scan's start (S16; level 110 with green at 0.55 gain before the first calibration).
 - **Why**: Always-lit LEDs can be tracked from frame to frame without poses, so decoding needs no
   camera pose. (HISTORY 6.22)
 - **Rejected**: Binary on/off codes: off steps break tracks (81 LEDs identified in 17 s against
@@ -199,12 +208,18 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 ### S5. Pose-free decoding with a self-calibrated latency
 - **Decision**: Blobs are tracked frame to frame by a global image shift, and each track's color
   sequence is scored against every LED. An LED is accepted at a 10-nat lead over the runner-up.
-  The display latency is calibrated from the data (candidates 15–43 ms). Windows where one color
-  dominates (10 of 11 steps) are skipped.
+  The display latency is calibrated from the data (candidates 15–119 ms in 4 ms steps; once
+  enough windows are in, candidates under half the leader's score are dropped). An LED is
+  reported only once the leading latency has 20 accepted windows and leads every candidate more
+  than 10 ms away by the lock factor. Windows where one color dominates (10 of 11 steps) are
+  skipped.
 - **Why**: No pose is needed to identify LEDs, so identifications can feed the SfM. Wrong labels
   were 0.00–0.09% of windows at this margin. The latency differs between sessions (23–35 ms).
-  Sunlight glints held one color for seconds and matched codes by chance. (HISTORY 6.22, 6.24,
-  6.31)
+  Sunlight glints held one color for seconds and matched codes by chance. A slower controller or
+  network adds latency: the wider range decodes a take replayed up to 85 ms later than recorded
+  (116 ms) with the same LEDs. Candidates about one step (33 ms) off the true latency accept
+  wrong LEDs by chance before the lock, which is why reports wait for a clear leader.
+  (HISTORY 6.22, 6.24, 6.31, 6.73)
 
 ### S6. Geometry-gated decoding for short tracks
 - **Decision**: Once the live map knows a keyframe's pose, unidentified blobs are decoded against
@@ -235,6 +250,10 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 - **Why**: A few percent of one core keeps up; the problem is small and irregular and GLES compute
   is fp32 only, so the GPU has nothing to win. Seeding makes the final solve several times faster
   (about 2 s against 6–9 s on the desktop) and more complete when LEDs have gone dark. (HISTORY 6.28, 6.30, 6.31)
+- **Start**: the first pair of keyframes must have a median ray angle of at least 0.2° at its
+  points. A pair related mostly by rotation passed the image-motion check and gave a map that
+  never grew (stuck at about 40 keyframes, nothing localized): on the 2026-12-10 10:24 take, 7 of
+  9 random seeds did that before, none after. (HISTORY 6.73)
 
 ### S9. Localized LEDs go dark; every 4th stays lit at full level
 - **Decision**: Once the live map has localized an LED it goes dark, except every 4th along the
@@ -305,6 +324,25 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
 - **Rejected**: Measuring the height with ARCore before the scan: it needs ARCore back (removed,
   S1) and a supported phone, cannot hit-test the treetop, and measures to the floor or the
   topper rather than the lights.
+
+### S16. Drive levels and color model calibrated at the scan's start
+- **Decision**: After Start, before the code runs, the tree shows all-red, all-green, all-blue
+  (about 0.6 s each; frames from 0.2 s to 0.5 s in, once the tree has switched), with white balance locked
+  (`ColorCalibration`). Per color, the median blurred peak of the blobs mostly of that color
+  should be 150 of 255 (±15%); otherwise the drive value is changed (gamma 2.2; a third when
+  saturated) and the color shown again, at most 3 rounds. The color model is fitted per color
+  from the last phase's blobs: median chromaticity, covariance of the 80% nearest scaled for
+  the trimming, plus a 0.0005 variance floor. The levels and model are saved in the take's
+  meta.json and with the tree, and start the next scan (the tree's own for a rescan, else the
+  last scan's). Too few blobs of a color (under 40) keep the levels and the default model, with
+  a warning on the scan page; so does a string too dim at full drive.
+- **Why**: The defaults were fitted on one string and one phone (Pixel 8a, WS2812); another
+  string's color balance or brightness or another camera's color response would decode worse or
+  not at all. Fitted on the sunny 2026-12-16 take's own blobs, the model identified 575 LEDs
+  (571 with the default) and placed 568 (562), though the live map localized 441 (465); on the
+  lab take both placed all 596 (live 587 against 580).
+  At level 110/0.55 the lab take's median blurred peaks were R 158, G 116, B 168 (about half
+  the blobs had saturated pixels: the halo carries the color, S4).
 
 ---
 

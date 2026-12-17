@@ -30,11 +30,29 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val rowSkewFraction: Double = 0.6,
         val frameHeight: Int = 1080,
         val logEpsOff: Double = ln(0.003),
-        /** Phase 0 measured 23 ms, the 2026-12-10 live scan 31-32 ms: keep the grid wide. */
-        val latencyCandidatesMs: DoubleArray = doubleArrayOf(15.0, 19.0, 23.0, 27.0, 31.0, 35.0, 39.0, 43.0),
+        /**
+         * Phase 0 measured 23 ms, the 2026-12-10 live scan 31-32 ms; a slower controller, a weak
+         * Wi-Fi link or a long string on one data pin can take several times that: 15-119 ms.
+         */
+        val latencyCandidatesMs: DoubleArray = DoubleArray(27) { 15.0 + 4.0 * it },
         val lockAfterWindows: Int = 300,
         /** The leader must beat the runner-up's summed margin by this factor to lock. */
         val lockLeadFactor: Double = 1.15,
+        /**
+         * From [lockAfterWindows] on, candidates below this share of the leader's summed margin
+         * are dropped even before the lock (tied neighbors can delay it; each candidate costs a
+         * decoder state).
+         */
+        val pruneShare: Double = 0.5,
+        /**
+         * Before the lock, the leader's identifications are reported only once it has accepted
+         * this many windows and leads every candidate more than [trustApartMs] away from it by
+         * [lockLeadFactor]. A candidate about one step (33 ms) off decodes each track against
+         * the step before or after and now and then accepts a wrong LED by chance; close
+         * neighbors of the right latency decode the same steps.
+         */
+        val trustAfterWindows: Int = 20,
+        val trustApartMs: Double = 10.0,
         /** Preferred latency when candidates tie (measured 23 ms at 60 fps, HISTORY.md 6.22). */
         val defaultLatencyMs: Double = 23.0,
         val maxTrackIdleNs: Long = 1_000_000_000L,
@@ -190,6 +208,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         val out = ArrayList<Identification>()
         if (firstStep < 0) return out
         val lead = leader()
+        val report = trusted(lead)
         val guard = (config.guardMs * 1e6).toLong()
         for (h in hyps) {
             for (i in 0 until n) {
@@ -202,7 +221,7 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
                 if (k != acc.curStep) {
                     if (k < acc.curStep) continue
                     val id = finishStep(h, trackIds[i], acc)
-                    if (id != null && h === lead) {
+                    if (id != null && h === lead && report) {
                         out.add(id)
                         windowsAccepted++
                     }
@@ -411,8 +430,20 @@ class ColorCodeDecoder(private val ledCount: Int, private val config: Config = C
         return hyps.filter { it.marginSum >= 0.99 * top }.minBy { abs(it.latencyNs - def) }
     }
 
+    /** Whether [lead]'s identifications can be reported ([Config.trustAfterWindows]). */
+    private fun trusted(lead: Hypothesis): Boolean {
+        if (hyps.size == 1) return true
+        if (lead.accepted < config.trustAfterWindows) return false
+        val apart = (config.trustApartMs * 1e6).toLong()
+        val rival = hyps.filter { abs(it.latencyNs - lead.latencyNs) > apart }.maxOfOrNull { it.marginSum } ?: return true
+        return lead.marginSum >= config.lockLeadFactor * rival
+    }
+
     private fun maybeLock() {
         if (hyps.size < 2 || hyps.sumOf { it.accepted } < config.lockAfterWindows) return
+        val top = hyps.maxOf { it.marginSum }
+        hyps.removeAll { it.marginSum < config.pruneShare * top }
+        if (hyps.size < 2) return
         val sorted = hyps.sortedByDescending { it.marginSum }
         if (sorted[0].marginSum < config.lockLeadFactor * sorted[1].marginSum) return
         val l = sorted[0]
