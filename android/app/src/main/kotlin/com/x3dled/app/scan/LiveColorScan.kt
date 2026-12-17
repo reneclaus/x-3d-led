@@ -54,7 +54,12 @@ class LiveColorScan(
     /** A rescan: the tree's measured LED positions, which the live map starts from. */
     private val priorPoints: Map<Int, DoubleArray> = emptyMap(),
     /** The LED code being sent ([com.x3dled.core.colorscan.ColorCodePattern.schemeFor]). */
-    code: String = com.x3dled.core.colorscan.ColorCodePattern.CODE_GOLAY
+    code: String = com.x3dled.core.colorscan.ColorCodePattern.CODE_GOLAY,
+    /**
+     * The LED spacing (m) the final solve scales the map with ([com.x3dled.core.colorscan.TreeSize]);
+     * the live map only uses it to show the guide in meters.
+     */
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
 ) {
     /** Numbers for the HUD; replaced after every frame. */
     data class Snapshot(
@@ -393,7 +398,7 @@ class LiveColorScan(
         val m = mapper ?: LiveMapper(
             session.ledCount,
             fx,
-            LiveMapper.Config(anchorStride = anchorStride),
+            LiveMapper.Config(anchorStride = anchorStride, neighborSpacingM = neighborSpacingM),
             (previous?.takes ?: 0) * ScanKeyframes.TAKE_ID_STRIDE,
             prior,
             priorPoints.filterKeys { it in prior }
@@ -476,11 +481,9 @@ class LiveColorScan(
 
     /**
      * After [finish]: SfM on this take's keyframes, together with [previous] for a rescan (tens of
-     * seconds on the phone, more for a rescan).
+     * seconds on the phone, more for a rescan), scaled to meters with [neighborSpacingM].
      */
-    fun solve(
-        neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
-    ): TreeSolve {
+    fun solve(): TreeSolve {
         val fx = if (fxCount > 0) fxSum / fxCount else 1.43 * streamW / 2
         val gravity = HashMap<Long, DoubleArray>()
         synchronized(grvT) {

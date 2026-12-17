@@ -6,7 +6,7 @@ works out which blob is which LED from the color sequences alone, and then solve
 camera poses and the LED positions from those identifications. No AR tracking is used: the
 identified LEDs are the features for structure from motion.
 
-Why it is built this way: [DECISIONS.md](DECISIONS.md) S1–S13. The measurements and the story
+Why it is built this way: [DECISIONS.md](DECISIONS.md) S1–S15. The measurements and the story
 behind it: [HISTORY.md](HISTORY.md) 6.21–6.32, cited below as "HISTORY 6.xx". The Kotlin
 implementation is `android/core/.../colorscan` (shared by the phone and the desktop replay
 CLI). `sim/colorscan` is the Python reference it was ported from. The other algorithms that use
@@ -111,7 +111,7 @@ continuous autofocus, daylight white balance and OIS off (`ScanCamera`, `ColorSc
 Once the live map has a keyframe's pose, it knows where the lit localized LEDs (the anchors)
 appear in that keyframe. It also knows roughly where each LED not yet localized must be: within
 wire reach of its nearest placed strand neighbor on each side (1.25 spacings per step plus
-3 cm, neighbors up to 8 steps away). For every blob of the keyframe that is not identified,
+0.32 spacing, neighbors up to 8 steps away). For every blob of the keyframe that is not identified,
 `LiveMapper.gateRequests` lists:
 
 - the anchors projecting within 15 px of the blob;
@@ -237,10 +237,11 @@ The same SfM runs incrementally while the user walks (`ColorScanSfm.update`, dri
 - **Localized** LEDs:
   - At least 8 views agree within 4 px, and they are at least 60% of the LED's views.
   - The views span at least 15°.
-  - The RMS 3D uncertainty is at most 1 cm (1 px noise, poses taken as exact), converted to
-    meters with the median strand spacing.
+  - The RMS 3D uncertainty is at most 0.11 LED spacing (1 px noise, poses taken as exact), 1 cm
+    on our 9.3 cm string. The spacing here is the median distance between placed strand
+    neighbors in the map's own units, so the live map needs no scale (DECISIONS S15).
   - At least one strand neighbor within 2 steps passes the same checks and is no further than
-    1.4 × 9.3 cm per step. This rejects tracks that are consistently mislabeled.
+    1.4 spacings per step. This rejects tracks that are consistently mislabeled.
 - On stop, a first scan's final solve starts from the live poses and the points most of whose
   views agree, if at least half the keyframes registered live. It does not initialize again:
   about 1–2 s instead of 6–9 s on the desktop (10 s on the phone). When LEDs went dark during the
@@ -296,8 +297,12 @@ thousand windows per take, and no real LED lost its identification.
 - **Up**: gravity from the game rotation vector at each keyframe, rotated into the world frame by
   the keyframe's pose and averaged (within 1° of the reference). Without IMU data, the normal of
   the plane through the camera centers, signed by the phone's portrait-up.
-- **Scale**: the median distance between neighboring LEDs on the strand equals the string's LED
-  spacing (9.3 cm on our string).
+- **Scale**: the median distance between neighboring LEDs on the strand equals an LED spacing:
+  the tree's own for a rescan, otherwise the last saved tree's (9.3 cm, our string, before any).
+  The result page shows the height of the lights this gives (lowest LED, z = 0, to the
+  99th-percentile measured height); a measured height typed over it scales the map, and the
+  spacing it implies is saved with the tree and as the next scan's spacing (`TreeSize`,
+  DECISIONS S15).
 - **Gap filling** (`fillGaps`): LEDs not placed lie on a Catmull-Rom curve through their measured
   neighbors (gaps up to 8) or on a line between them, marked `INTERPOLATED`. Up to 16 steps past
   either end are extrapolated along the last step; beyond that they are `UNSEEN`.

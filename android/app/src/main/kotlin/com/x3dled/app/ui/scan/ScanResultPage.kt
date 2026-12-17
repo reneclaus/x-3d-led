@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.x3dled.app.scan.ScanResult
 import com.x3dled.app.ui.components.LedLegend
@@ -31,6 +34,7 @@ import com.x3dled.app.ui.components.LedStatusColors
 import com.x3dled.app.ui.components.LedStripStatusBar
 import com.x3dled.app.ui.components.LegendItem
 import com.x3dled.app.ui.components.TreeMapView
+import com.x3dled.core.colorscan.TreeSize
 import com.x3dled.core.model.LedChange
 import com.x3dled.core.model.ScanComparison
 import java.text.SimpleDateFormat
@@ -78,13 +82,15 @@ fun changeLegend(comparison: ScanComparison): List<LegendItem> =
 /**
  * What a finished scan found: the tree in 3D (all the spare height) and as a strip, colored by
  * what changed against the tree's earlier map, then save (a new tree, or an update of the
- * rescanned one) or discard (red, asks first).
+ * rescanned one) or discard (red, asks first). The height of the lights is the estimate from the
+ * LED spacing ([ScanResult.neighborSpacingM]); a measured height typed over it sizes the tree
+ * ([TreeSize]). The callbacks get the typed height, or null when it was left as estimated.
  */
 @Composable
 fun ScanResultPage(
     result: ScanResult,
-    onSave: (String) -> Unit,
-    onUpdate: () -> Unit,
+    onSave: (name: String, heightM: Double?) -> Unit,
+    onUpdate: (heightM: Double?) -> Unit,
     onDiscard: () -> Unit,
     modifier: Modifier = Modifier,
     /** Being saved: the buttons wait. */
@@ -98,6 +104,11 @@ fun ScanResultPage(
                 ?: ("Tree " + SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(Date()))
         )
     }
+    val estimatedHeight = result.treeHeightM?.let { "%.2f".format(Locale.US, it) }.orEmpty()
+    var heightText by remember(result) { mutableStateOf(estimatedHeight) }
+    val heightValid = heightText.isBlank() || parseHeightM(heightText) != null
+    // Left as estimated (or cleared): the map keeps the size the solve gave it.
+    val heightM = if (heightText.trim() == estimatedHeight) null else parseHeightM(heightText)
     var confirmDiscard by remember { mutableStateOf(false) }
     BackHandler(enabled = !saving) { confirmDiscard = true }
 
@@ -143,8 +154,7 @@ fun ScanResultPage(
         val found = cloud.measuredCount
         Text(
             "Found $found of ${result.ledCount} LEDs" +
-                (rescan?.let { " (was ${it.measured})" } ?: "") +
-                (result.treeHeightM?.let { " · tree %.2f m tall".format(it) } ?: ""),
+                (rescan?.let { " (was ${it.measured})" } ?: ""),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.testTag("scan_result_headline")
         )
@@ -182,18 +192,39 @@ fun ScanResultPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text(if (rescan != null) "Name for a new tree" else "Tree name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("scan_tree_name")
-        )
-        val save = { onSave(name.trim().ifEmpty { "Tree" }) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(if (rescan != null) "Name for a new tree" else "Tree name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("scan_tree_name")
+            )
+            if (result.treeHeightM != null) {
+                OutlinedTextField(
+                    value = heightText,
+                    onValueChange = { heightText = it },
+                    label = { Text("Height (m)") },
+                    singleLine = true,
+                    isError = !heightValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.width(112.dp).testTag("scan_tree_height")
+                )
+            }
+        }
+        if (result.treeHeightM != null) {
+            Text(
+                "Lowest to highest LED, estimated from the LED spacing. Measure it to size the tree exactly.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (heightValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+            )
+        }
+        val canSave = !saving && heightValid
+        val save = { onSave(name.trim().ifEmpty { "Tree" }, heightM) }
         if (rescan != null) {
             Button(
-                onClick = onUpdate,
-                enabled = !saving,
+                onClick = { onUpdate(heightM) },
+                enabled = canSave,
                 modifier = Modifier.fillMaxWidth().testTag("scan_update")
             ) { Text("Update \"${rescan.name}\"") }
         }
@@ -210,16 +241,20 @@ fun ScanResultPage(
             if (rescan != null) {
                 OutlinedButton(
                     onClick = save,
-                    enabled = !saving,
+                    enabled = canSave,
                     modifier = Modifier.weight(1f).testTag("scan_save")
                 ) { Text("Save as new tree", maxLines = 1) }
             } else {
                 Button(
                     onClick = save,
-                    enabled = !saving,
+                    enabled = canSave,
                     modifier = Modifier.weight(1f).testTag("scan_save")
                 ) { Text("Save tree") }
             }
         }
     }
 }
+
+/** A height typed on the result page: meters within [TreeSize]'s range ("," as decimal point too), else null. */
+internal fun parseHeightM(text: String): Double? =
+    text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in TreeSize.MIN_HEIGHT_M..TreeSize.MAX_HEIGHT_M }

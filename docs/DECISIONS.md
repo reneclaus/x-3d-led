@@ -287,6 +287,25 @@ How it works: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md).
   LEDs that happen to sit at the same image place before and after. Seeing the missing LEDs on the
   real tree tells the user where to point next. (HISTORY 6.61)
 
+### S15. Size from a height given at saving; the live scan needs no scale
+- **Decision**: The live map's thresholds are in LED spacings (the median distance between placed
+  strand neighbors, in the map's own units): an LED is localized at an uncertainty of at most
+  0.11 spacing, and a gated region reaches 1.25 spacings per step plus 0.32 spacing. Only the
+  final solve uses meters: it scales the map to an LED spacing (the tree's own for a rescan,
+  else the last saved tree's, 9.3 cm before any). The result page shows the height of the
+  lights this gives; a measured height typed over it scales the map, and the spacing it implies
+  is saved with the tree (for its rescans) and as the next scan's spacing (`TreeSize`).
+- **Why**: Spacing differs between strings (60 LEDs/m strips are 1.7 cm), and a wrong spacing
+  sized the map several times wrong, beyond the phone tracker's search ranges. A height is easy to
+  measure; a spacing from the box is the wire length, longer than the straight distance the map
+  measures. On a real take (2026-12-10 10:24, LEDs going dark simulated) the live map placed the
+  same LEDs with the spacing 3x too small or 5x too large; at 54x it placed half. Expressed in
+  spacings, the thresholds give our string the same result as before (568 localized live, 256
+  gated, 592 placed). (HISTORY 6.72)
+- **Rejected**: Measuring the height with ARCore before the scan: it needs ARCore back (removed,
+  S1) and a supported phone, cannot hit-test the treetop, and measures to the floor or the
+  topper rather than the lights.
+
 ---
 
 ## P. Phone pose

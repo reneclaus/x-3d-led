@@ -151,6 +151,43 @@ class LiveMapperTest {
     }
 
     @Test
+    fun theLiveMapDecidesTheSameWhateverLedSpacingItIsGiven() {
+        // Its thresholds are in LED spacings: the spacing (wrong by 5x here, as for a 1.7 cm strip
+        // taken for the default string) only changes the meters the guide is shown in.
+        // LED 101 only shows up as unidentified blobs, which the gate lists candidates for.
+        val hidden = 101
+        val kfs = keyframes(falseLed = false, imuYaw = 0.0).map { kf ->
+            val i = kf.leds.indexOf(hidden)
+            if (i < 0) return@map kf
+            val keep = kf.leds.indices.filter { it != i }
+            LiveMapper.Keyframe(
+                kf.id, kf.timeNs, IntArray(keep.size) { kf.leds[keep[it]] }, DoubleArray(2 * keep.size) { kf.xn[2 * keep[it / 2] + it % 2] },
+                intArrayOf(TRACK_BASE + kf.id.toInt() / 3), doubleArrayOf(kf.xn[2 * i], kf.xn[2 * i + 1]), kf.worldFromCamera
+            )
+        }
+        fun run(spacingM: Double): Triple<List<Int>, List<List<Int>>, Float> {
+            val m = LiveMapper(n, fx, LiveMapper.Config(anchorStride = 4, neighborSpacingM = spacingM))
+            val lists = ArrayList<List<Int>>()
+            for (kf in kfs) {
+                m.addKeyframe(kf)
+                m.update(kf.timeNs)
+                val reqs = m.gateRequests()
+                lists.addAll(reqs.map { it.candidates.toList() })
+                m.addGateResults(reqs.filter { hidden in it.candidates }.map { LiveMapper.GateResult(it.keyframeId, hidden, it.x, it.y) })
+            }
+            return Triple((0 until n).filter { m.localized[it] }, lists, m.guide()!!.height)
+        }
+        val right = run(0.09)
+        val wrong = run(0.45)
+        assertTrue(right.first.size >= 180, "localized ${right.first.size}")
+        assertTrue(hidden in right.first)
+        assertTrue(right.second.size >= 10, "gate requests ${right.second.size}")
+        assertEquals(right.first, wrong.first)
+        assertEquals(right.second, wrong.second)
+        assertEquals(5.0, (wrong.third / right.third).toDouble(), 1e-3)
+    }
+
+    @Test
     fun gateListsTheFewLedsThatCanBeAtAnUnidentifiedBlob() {
         // LED 101 is never identified by its code: it only shows up as unidentified blobs (short
         // tracks). Once the map has its strand neighbors, its blobs get short candidate lists

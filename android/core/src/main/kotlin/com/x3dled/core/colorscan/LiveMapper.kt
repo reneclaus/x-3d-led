@@ -33,10 +33,17 @@ class LiveMapper(
         val labelLagNs: Long = 1_000_000_000L,
         val minInliers: Int = 8,
         val minSpreadDeg: Double = 15.0,
-        /** RMS 3D uncertainty for an LED to count as localized. */
-        val maxSigmaM: Double = 0.01,
+        /**
+         * RMS 3D uncertainty for an LED to count as localized, in LED spacings (the median
+         * distance between strand neighbors, the map's own unit): 0.11 is 1 cm on a 9.3 cm string.
+         */
+        val maxSigmaSpacings: Double = 0.11,
         /** Every n-th LED stays lit after it is localized (tracking anchors); 0 keeps all LEDs lit. */
         val anchorStride: Int = 4,
+        /**
+         * The string's LED spacing, only to show the guide ([guide]) in meters; nothing the live
+         * map decides depends on it, so a wrong value does not matter (DECISIONS.md S15).
+         */
         val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M,
         val sfm: ColorScanSfm.Config = ColorScanSfm.Config(),
         /** Geometry-gated decoding ([gateRequests], DECISIONS.md S6). */
@@ -47,9 +54,9 @@ class LiveMapper(
         val gateAnchorPx: Double = 15.0,
         /** An unlocalized LED's region: placed strand neighbors within this many steps... */
         val gateReach: Int = 8,
-        /** ...and within this many LED spacings per step of them, plus [gateSlackM]. */
+        /** ...and within this many LED spacings per step of them, plus [gateSlackSpacings] spacings. */
         val gateStepSlack: Double = 1.25,
-        val gateSlackM: Double = 0.03
+        val gateSlackSpacings: Double = 0.32
     )
 
     /**
@@ -110,9 +117,15 @@ class LiveMapper(
      */
     fun driveStates(): ByteArray = ByteArray(ledCount) { if (ledOff(it)) ColorCodePattern.OFF else ColorCodePattern.FULL }
 
-    /** Meters per SfM unit, from the LED spacing (NaN until enough neighbors are placed). */
-    var metersPerUnit = Double.NaN
+    /**
+     * One LED spacing in SfM units: the median distance between placed strand neighbors (NaN
+     * until there are enough). The live map's thresholds are in spacings, so it needs no scale.
+     */
+    var spacingUnits = Double.NaN
         private set
+
+    /** Meters per SfM unit, from [Config.neighborSpacingM] (NaN until [spacingUnits] is known); for display only. */
+    val metersPerUnit: Double get() = config.neighborSpacingM / spacingUnits
 
     val keyframeCount: Int get() = sfm.keyframeCount
     val registeredCount: Int get() = sfm.registeredCount
@@ -181,9 +194,9 @@ class LiveMapper(
         val out = ArrayList<GateRequest>()
         // the decoder keeps an unidentified track's steps for a few seconds only
         while (gatePending.isNotEmpty() && gatePending.first().timeNs < latestKeyframeNs - GATE_MAX_AGE_NS) gatePending.removeFirst()
-        if (gatePending.isEmpty() || metersPerUnit.isNaN()) return out
-        val spacing = config.neighborSpacingM / metersPerUnit
-        val slack = config.gateSlackM / metersPerUnit
+        if (gatePending.isEmpty() || spacingUnits.isNaN()) return out
+        val spacing = spacingUnits
+        val slack = config.gateSlackSpacings * spacingUnits
         val anywhere = ArrayList<Int>()
         // per unlocalized LED: up to two balls (center, radius) its position must lie in
         val regions = ArrayList<Pair<Int, List<Pair<DoubleArray, Double>>>>()
@@ -276,8 +289,8 @@ class LiveMapper(
         val out = ArrayList<Int>()
         if (changed.isEmpty()) return out
         val unit = sfm.medianNeighborDistance()
-        if (!unit.isNaN()) metersPerUnit = config.neighborSpacingM / unit
-        if (metersPerUnit.isNaN()) return out
+        if (!unit.isNaN()) spacingUnits = unit
+        if (spacingUnits.isNaN()) return out
         // Candidates: LEDs with new views or moved points, and the strand neighbors of those
         // (a neighbor becoming well placed can confirm an LED that had no new views).
         val cand = HashSet<Int>()
@@ -302,12 +315,12 @@ class LiveMapper(
         return q.inliers >= config.minInliers &&
             q.inliers >= 0.6 * q.views &&
             q.spreadDeg >= config.minSpreadDeg &&
-            q.sigma * metersPerUnit <= config.maxSigmaM
+            q.sigma <= config.maxSigmaSpacings * spacingUnits
     }
 
     /**
      * Some well-placed LED within [STRAND_REACH] along the strand is no further than the wire
-     * allows ([Config.neighborSpacingM] per step, with slack for the scale estimate). A track
+     * allows ([STRAND_SLACK] spacings per step). A track
      * consistently mislabeled as this LED can pass the view checks; it is very unlikely to land
      * next to its strand neighbors.
      */
@@ -317,8 +330,8 @@ class LiveMapper(
             val j = led + d
             if (d == 0 || j !in 0 until ledCount || !good(j)) continue
             val y = sfm.points[j] ?: continue
-            val dist = CsMath.norm(doubleArrayOf(x[0] - y[0], x[1] - y[1], x[2] - y[2])) * metersPerUnit
-            if (dist <= STRAND_SLACK * config.neighborSpacingM * kotlin.math.abs(d)) return true
+            val dist = CsMath.norm(doubleArrayOf(x[0] - y[0], x[1] - y[1], x[2] - y[2]))
+            if (dist <= STRAND_SLACK * spacingUnits * kotlin.math.abs(d)) return true
         }
         return false
     }

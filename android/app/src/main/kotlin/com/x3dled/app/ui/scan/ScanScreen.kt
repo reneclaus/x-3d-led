@@ -156,13 +156,13 @@ fun ScanScreen(
     if (result != null) {
         ScanResultPage(
             result = result,
-            onSave = { name ->
+            onSave = { name, heightM ->
                 saving = result
-                viewModel.saveResult(name, ::saved)
+                viewModel.saveResult(name, heightM, ::saved)
             },
-            onUpdate = {
+            onUpdate = { heightM ->
                 saving = result
-                viewModel.updateRescannedTree(::saved)
+                viewModel.updateRescannedTree(heightM, ::saved)
             },
             onDiscard = viewModel::discardResult,
             saving = saving != null,

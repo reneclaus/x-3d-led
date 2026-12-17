@@ -1,9 +1,13 @@
 package com.x3dled.app.ui.scan
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.x3dled.app.scan.RescanTarget
 import com.x3dled.app.scan.ScanResult
@@ -14,6 +18,7 @@ import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.ScanComparison
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,13 +54,21 @@ class ScanResultPageTest {
             )
         assertEquals(1, result.comparison!!.count(LedChange.NEW))
         var updated = 0
+        var updatedHeight: Double? = -1.0
         var saved: String? = null
+        var savedHeight: Double? = -1.0
         composeRule.setContent {
             X3dLedTheme {
                 ScanResultPage(
                     result = result,
-                    onSave = { saved = it },
-                    onUpdate = { updated++ },
+                    onSave = { n, h ->
+                        saved = n
+                        savedHeight = h
+                    },
+                    onUpdate = {
+                        updated++
+                        updatedHeight = it
+                    },
                     onDiscard = {}
                 )
             }
@@ -65,8 +78,12 @@ class ScanResultPageTest {
         composeRule.onNodeWithTag("scan_result_legend").assertIsDisplayed()
         composeRule.onNodeWithTag("scan_update").performClick()
         assertEquals(1, updated)
+        // Left as estimated: no height, the map keeps its size.
+        assertNull(updatedHeight)
+        composeRule.onNodeWithTag("scan_tree_height").performTextReplacement("1,45")
         composeRule.onNodeWithTag("scan_save").performClick()
         assertEquals("Porch Fir (rescan)", saved)
+        assertEquals(1.45, savedHeight!!, 1e-9)
     }
 
     @Test
@@ -77,7 +94,7 @@ class ScanResultPageTest {
             X3dLedTheme {
                 ScanResultPage(
                     result = ScanResult(now, "ok", 1, 2, listOf(1), null, comparison = ScanComparison.compare(null, now)),
-                    onSave = {},
+                    onSave = { _, _ -> },
                     onUpdate = {},
                     onDiscard = { discarded++ }
                 )
@@ -88,6 +105,36 @@ class ScanResultPageTest {
         assertEquals(0, discarded)
         composeRule.onNodeWithTag("scan_discard_confirm").performClick()
         assertEquals(1, discarded)
+    }
+
+    @Test
+    fun aHeightOutOfRangeCannotBeSaved() {
+        val now = cloud(LedStatus.MEASURED, LedStatus.MEASURED)
+        composeRule.setContent {
+            X3dLedTheme {
+                ScanResultPage(
+                    result = ScanResult(now, "ok", 2, 2, emptyList(), 0.2, comparison = ScanComparison.compare(null, now)),
+                    onSave = { _, _ -> },
+                    onUpdate = {},
+                    onDiscard = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("scan_tree_height").assertTextContains("0.20")
+        composeRule.onNodeWithTag("scan_save").assertIsEnabled()
+        composeRule.onNodeWithTag("scan_tree_height").performTextReplacement("60")
+        composeRule.onNodeWithTag("scan_save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("scan_tree_height").performTextReplacement("")
+        composeRule.onNodeWithTag("scan_save").assertIsEnabled()
+    }
+
+    @Test
+    fun typedHeightsParseInMeters() {
+        assertEquals(1.8, parseHeightM(" 1.8 ")!!, 0.0)
+        assertEquals(2.25, parseHeightM("2,25")!!, 0.0)
+        assertNull(parseHeightM("tall"))
+        assertNull(parseHeightM("0.05"))
+        assertNull(parseHeightM("51"))
     }
 
     @Test

@@ -45,6 +45,13 @@ data class LedCloud(
     val unseenCount: Int
         get() = leds.count { it.status == LedStatus.UNSEEN }
 
+    /**
+     * The same tree [factor] times larger: positions and radii scale about the origin (the trunk
+     * axis at the foot of the lights); angles and normalized heights stay.
+     */
+    fun scaled(factor: Double): LedCloud =
+        copy(leds = leds.map { it.copy(x = it.x * factor, y = it.y * factor, z = it.z * factor, r = it.r * factor) })
+
     companion object {
         val jsonFormat: Json =
             Json {

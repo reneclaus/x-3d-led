@@ -61,10 +61,12 @@ class ScanViewModel(
     override fun setInspecting(on: Boolean) = controller.setInspecting(on)
 
     /** Saves the result as a new tree off the main thread (files and the tree list), then [onDone] (saved?) on it. */
-    fun saveResult(name: String, onDone: (Boolean) -> Unit) = inBackground(onDone) { controller.saveResult(name) }
+    fun saveResult(name: String, heightM: Double?, onDone: (Boolean) -> Unit) =
+        inBackground(onDone) { controller.saveResult(name, heightM) }
 
     /** A rescan: replaces the tree's map off the main thread, then [onDone] (saved?) on it. */
-    fun updateRescannedTree(onDone: (Boolean) -> Unit) = inBackground(onDone) { controller.updateRescannedTree() }
+    fun updateRescannedTree(heightM: Double?, onDone: (Boolean) -> Unit) =
+        inBackground(onDone) { controller.updateRescannedTree(heightM) }
 
     private fun inBackground(onDone: (Boolean) -> Unit, save: () -> TreeProfile?) {
         viewModelScope.launch {

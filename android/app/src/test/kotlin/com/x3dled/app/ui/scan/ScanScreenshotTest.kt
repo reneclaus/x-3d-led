@@ -108,7 +108,7 @@ class ScanScreenshotTest {
         composeRule.setContent {
             X3dLedTheme {
                 androidx.compose.material3.Surface {
-                    ScanResultPage(result = result, onSave = {}, onUpdate = {}, onDiscard = {})
+                    ScanResultPage(result = result, onSave = { _, _ -> }, onUpdate = {}, onDiscard = {})
                 }
             }
         }
@@ -144,7 +144,7 @@ class ScanScreenshotTest {
         composeRule.setContent {
             X3dLedTheme {
                 androidx.compose.material3.Surface {
-                    ScanResultPage(result = result, onSave = {}, onUpdate = {}, onDiscard = {})
+                    ScanResultPage(result = result, onSave = { _, _ -> }, onUpdate = {}, onDiscard = {})
                 }
             }
         }

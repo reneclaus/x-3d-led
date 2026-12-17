@@ -2,6 +2,7 @@ package com.x3dled.app.data
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
@@ -104,6 +105,8 @@ class TreeProfileStoreTest {
         val kfs = keyframes(takes = 1, needViews = setOf(1))
         val saved = store.saveProfile("Porch Fir", cloud, kfs)
         assertEquals(1, saved.scanCount)
+        // Saved without a spacing (older profiles): solved with the default, which stays the last.
+        assertEquals(ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M, saved.solveSpacingM, 0.0)
         assertTrue(store.hasScanData(saved.id))
         assertEquals(setOf(1), store.loadKeyframes(saved.id)!!.needViews)
         store.requestRescan(saved.id)
@@ -113,9 +116,11 @@ class TreeProfileStoreTest {
         val updated = store.updateFromRescan(
             saved.id,
             rescanned,
-            keyframes(takes = 2, needViews = emptySet())
+            keyframes(takes = 2, needViews = emptySet()),
+            neighborSpacingM = 0.05
         )!!
         assertEquals("Porch Fir", updated.name)
+        assertEquals(0.05, updated.solveSpacingM, 0.0)
         assertEquals(2, updated.scanCount)
         assertEquals(2, updated.cloud.measuredCount)
         assertEquals(2, TreeProfileStore(ctx).loadKeyframes(saved.id)!!.takes)
@@ -123,6 +128,18 @@ class TreeProfileStoreTest {
         assertTrue(store.delete(saved.id))
         assertFalse(store.hasScanData(saved.id))
         assertNull(store.rescanTarget.value)
+    }
+
+    @Test
+    fun savedSpacingIsKeptPerTreeAndAsTheNextScansGuess() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TreeProfileStore(ctx)
+        assertEquals(ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M, store.lastNeighborSpacingM, 0.0)
+        val cloud = LedCloud(treeId = "x", ledCount = 1, leds = listOf(LedPoint(0, 0.0, 0.0, 1.0, status = LedStatus.MEASURED)))
+        val saved = store.saveProfile("Strip Tree", cloud, neighborSpacingM = 0.0167)
+        assertEquals(0.0167, saved.solveSpacingM, 0.0)
+        assertEquals(0.0167, TreeProfileStore(ctx).lastNeighborSpacingM, 1e-6)
+        assertEquals(0.0167, TreeProfileStore(ctx).profiles.value.first { it.id == saved.id }.solveSpacingM, 0.0)
     }
 
     private fun keyframes(takes: Int, needViews: Set<Int>) = ScanKeyframes(

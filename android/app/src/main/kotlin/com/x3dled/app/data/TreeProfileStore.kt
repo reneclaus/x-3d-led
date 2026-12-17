@@ -1,6 +1,7 @@
 package com.x3dled.app.data
 
 import android.content.Context
+import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
@@ -24,8 +25,16 @@ data class TreeProfile(
     /** Scans solved together into [cloud]; their keyframes are kept for the next rescan. */
     val scanCount: Int = 0,
     /** When the tree was last scanned (a rescan updates it); 0 for profiles saved before it existed. */
-    val lastScannedAtEpochMs: Long = 0L
+    val lastScannedAtEpochMs: Long = 0L,
+    /**
+     * The LED spacing [cloud] is scaled with (m, [com.x3dled.core.colorscan.TreeSize]); a rescan solves with it so the tree
+     * keeps its size. Null for profiles saved before it was kept: they used the default.
+     */
+    val neighborSpacingM: Double? = null
 ) {
+    /** The spacing a rescan of this tree solves with. */
+    val solveSpacingM: Double get() = neighborSpacingM ?: ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
+
     /** The time to show as "scanned": the last (re)scan, or else when the profile was created. */
     val scannedAtEpochMs: Long get() = if (lastScannedAtEpochMs > 0L) lastScannedAtEpochMs else createdAtEpochMs
 }
@@ -71,7 +80,23 @@ class TreeProfileStore(private val context: Context) {
         _rescanTarget.value = id?.takeIf { hasScanData(it) }
     }
 
-    fun saveProfile(name: String, cloud: LedCloud, keyframes: ScanKeyframes? = null): TreeProfile =
+    /**
+     * The LED spacing of the last tree saved from a scan ([com.x3dled.core.colorscan.TreeSize]): a new scan solves with it,
+     * so the height it suggests is right for the same string of lights.
+     */
+    var lastNeighborSpacingM: Double
+        get() = prefs.getFloat(KEY_LAST_SPACING, Float.NaN).toDouble().takeIf { it.isFinite() && it > 0 }
+            ?: ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
+        private set(value) {
+            prefs.edit().putFloat(KEY_LAST_SPACING, value.toFloat()).apply()
+        }
+
+    fun saveProfile(
+        name: String,
+        cloud: LedCloud,
+        keyframes: ScanKeyframes? = null,
+        neighborSpacingM: Double? = null
+    ): TreeProfile =
         synchronized(lock) {
             val cleanName = name.trim().ifEmpty { "Scanned Tree" }
             val id = "tree-${UUID.randomUUID().toString().take(8)}"
@@ -84,15 +109,17 @@ class TreeProfileStore(private val context: Context) {
                     isDemo = false,
                     cloud = cloud.copy(treeId = id),
                     scanCount = keyframes?.takes ?: 0,
-                    lastScannedAtEpochMs = System.currentTimeMillis()
+                    lastScannedAtEpochMs = System.currentTimeMillis(),
+                    neighborSpacingM = neighborSpacingM
                 )
             writeProfileFile(profile)
+            neighborSpacingM?.let { lastNeighborSpacingM = it }
             refreshState(selectId = id)
             profile
         }
 
     /** Replaces a tree's map with a rescan's joint solve and keeps its keyframes for the next one. */
-    fun updateFromRescan(id: String, cloud: LedCloud, keyframes: ScanKeyframes): TreeProfile? =
+    fun updateFromRescan(id: String, cloud: LedCloud, keyframes: ScanKeyframes, neighborSpacingM: Double): TreeProfile? =
         synchronized(lock) {
             val current = _profiles.value.firstOrNull { it.id == id } ?: return null
             if (current.isDemo) return null
@@ -101,9 +128,11 @@ class TreeProfileStore(private val context: Context) {
                 current.copy(
                     cloud = cloud.copy(treeId = id),
                     scanCount = keyframes.takes,
-                    lastScannedAtEpochMs = System.currentTimeMillis()
+                    lastScannedAtEpochMs = System.currentTimeMillis(),
+                    neighborSpacingM = neighborSpacingM
                 )
             writeProfileFile(updated)
+            lastNeighborSpacingM = neighborSpacingM
             refreshState(selectId = id)
             updated
         }
@@ -199,6 +228,7 @@ class TreeProfileStore(private val context: Context) {
         private const val DEMO_TREE_ASSET: String = "demo_tree.csv"
         private const val PREFS_NAME: String = "x3dled_trees"
         private const val KEY_ACTIVE_ID: String = "active_profile_id"
+        private const val KEY_LAST_SPACING: String = "last_neighbor_spacing_m"
 
         /**
          * The tree map in an exported JSON, or null when it does not parse or is not a usable map:

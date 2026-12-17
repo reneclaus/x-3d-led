@@ -15,8 +15,10 @@ import com.x3dled.app.wled.WledRepository
 import com.x3dled.core.colorscan.ColorCodePattern
 import com.x3dled.core.colorscan.ColorScanSession
 import com.x3dled.core.colorscan.ColorScanSettings
+import com.x3dled.core.colorscan.ColorScanTreeFrame
 import com.x3dled.core.colorscan.ScanKeyframes
 import com.x3dled.core.colorscan.TakeIo
+import com.x3dled.core.colorscan.TreeSize
 import com.x3dled.core.colorscan.TreeSolve
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
@@ -72,13 +74,16 @@ data class ScanResult(
     val ledCount: Int,
     /** LEDs without a measured position (they are interpolated in [cloud]). */
     val notPlaced: List<Int>,
+    /** Height of the lights ([TreeSize.heightM]) at [neighborSpacingM]. */
     val treeHeightM: Double?,
     /** Every scan's keyframes behind [cloud], stored with the profile for the next rescan. */
     val keyframes: ScanKeyframes? = null,
     /** Set for a rescan: the tree it adds views to. */
     val rescan: RescanTarget? = null,
     /** Per-LED outcome against the tree's map before this scan (a first scan: found / missing). */
-    val comparison: ScanComparison? = null
+    val comparison: ScanComparison? = null,
+    /** The LED spacing [cloud] is scaled with; saving with a measured height changes both ([TreeSize]). */
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
 )
 
 /** A saved tree the next scan adds views to (Trees page, "Rescan"). */
@@ -93,7 +98,9 @@ data class RescanTarget(
     /** LEDs that still need views: not placed, or placed with their strand neighbors' help. */
     val needViews: Int,
     /** The tree's map before this scan. */
-    val cloud: LedCloud? = null
+    val cloud: LedCloud? = null,
+    /** The LED spacing the tree's map is scaled with: the rescan solves with it, so the tree keeps its size. */
+    val neighborSpacingM: Double = ColorScanTreeFrame.DEFAULT_NEIGHBOR_SPACING_M
 )
 
 data class ScanUiState(
@@ -131,7 +138,7 @@ data class ScanUiState(
 )
 
 /**
- * Runs the color scan (ALGORITHM_SCAN.md; DECISIONS.md S1-S13): Camera2 -> [ScanGlPipeline] (blobs, preview),
+ * Runs the color scan (ALGORITHM_SCAN.md; DECISIONS.md S1-S15): Camera2 -> [ScanGlPipeline] (blobs, preview),
  * the WLED color code from [ScanLedDriver], the game rotation vector from [ScanImuRecorder],
  * all fed to a [LiveColorScan] that decodes while the user walks and solves 3D on stop. With
  * [ScanUiState.keepRawRecording] the take's raw streams are also written under `files/scans`
@@ -236,7 +243,8 @@ class ScanController(
                     scans = kfs.takes,
                     measured = profile.cloud.measuredCount,
                     needViews = kfs.needViews.size,
-                    cloud = profile.cloud
+                    cloud = profile.cloud,
+                    neighborSpacingM = profile.solveSpacingM
                 )
             } else {
                 null
@@ -421,7 +429,9 @@ class ScanController(
                 previous,
                 settings.anchorStride,
                 if (previous != null) rescanPoints else emptyMap(),
-                ColorCodePattern.schemeFor(settings.code, ledCount)
+                ColorCodePattern.schemeFor(settings.code, ledCount),
+                // A rescan keeps the tree's size; a new tree starts from the last tree's spacing.
+                if (previous != null) rescan!!.neighborSpacingM else treeProfileStore.lastNeighborSpacingM
             )
         live = sc
         val keepRaw = BuildConfig.DEBUG && _state.value.keepRawRecording
@@ -638,16 +648,11 @@ class ScanController(
                     // The take's result files are for diagnosis: failing to write them must not
                     // lose the solve.
                     if (dir != null) {
-                        runCatching { writeSolve(dir, stats, solved, rescan) }
+                        runCatching { writeSolve(dir, stats, solved, rescan, sc.neighborSpacingM) }
                             .onFailure { Log.w(TAG, "writing the solve to ${dir.name}", it) }
                     }
                     val ledCount = stats["ledCount"] as Int
-                    val height =
-                        cloud?.leds?.filter {
-                            it.status == LedStatus.MEASURED
-                        }?.map { it.z }?.sorted()
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { zs -> zs[(zs.size * 0.99).toInt().coerceAtMost(zs.size - 1)] }
+                    val height = cloud?.let { TreeSize.heightM(it) }
                     ScanResult(
                         cloud = cloud,
                         summary = r.summary(),
@@ -657,7 +662,8 @@ class ScanController(
                         treeHeightM = height,
                         keyframes = solved.keyframes,
                         rescan = rescan,
-                        comparison = cloud?.let { ScanComparison.compare(rescan?.cloud, it) }
+                        comparison = cloud?.let { ScanComparison.compare(rescan?.cloud, it) },
+                        neighborSpacingM = sc.neighborSpacingM
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "solve", t)
@@ -674,7 +680,8 @@ class ScanController(
         dir: File,
         stats: Map<String, Any>,
         solved: TreeSolve,
-        rescan: RescanTarget?
+        rescan: RescanTarget?,
+        neighborSpacingM: Double
     ) {
         val al = solved.alignment
         val extra =
@@ -705,6 +712,7 @@ class ScanController(
                             put("upMethod", al.upMethod)
                             put("scaleMetersPerUnit", al.scale)
                             put("scaleMethod", al.scaleMethod)
+                            put("neighborSpacingM", neighborSpacingM)
                         }
                     )
                 }
@@ -724,10 +732,11 @@ class ScanController(
     }
 
     /** Saves the solved tree as a new profile and makes it the active tree. */
-    fun saveResult(name: String): TreeProfile? {
+    fun saveResult(name: String, heightM: Double? = null): TreeProfile? {
         val res = _state.value.result ?: return null
-        val cloud = res.cloud ?: return null
-        val profile = treeProfileStore.saveProfile(name, cloud, res.keyframes)
+        val sized = TreeSize.resize(res.cloud ?: return null, res.neighborSpacingM, heightM)
+        val cloud = sized.cloud
+        val profile = treeProfileStore.saveProfile(name, cloud, res.keyframes, sized.neighborSpacingM)
         if (res.rescan != null) treeProfileStore.requestRescan(null)
         _state.update {
             it.copy(
@@ -741,12 +750,13 @@ class ScanController(
     }
 
     /** A rescan: replaces the target tree's map with the joint solve. */
-    fun updateRescannedTree(): TreeProfile? {
+    fun updateRescannedTree(heightM: Double? = null): TreeProfile? {
         val res = _state.value.result ?: return null
-        val cloud = res.cloud ?: return null
         val target = res.rescan ?: return null
         val kfs = res.keyframes ?: return null
-        val profile = treeProfileStore.updateFromRescan(target.treeId, cloud, kfs) ?: return null
+        val sized = TreeSize.resize(res.cloud ?: return null, res.neighborSpacingM, heightM)
+        val cloud = sized.cloud
+        val profile = treeProfileStore.updateFromRescan(target.treeId, cloud, kfs, sized.neighborSpacingM) ?: return null
         treeProfileStore.requestRescan(null)
         _state.update {
             it.copy(
