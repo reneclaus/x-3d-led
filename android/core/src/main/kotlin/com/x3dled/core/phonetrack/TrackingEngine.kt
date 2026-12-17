@@ -130,19 +130,6 @@ class TrackingEngine(
         return (first + rest).toIntArray()
     }
 
-    /**
-     * Pins the phone at [eye] with the sensor frame turned [yawRad] about the vertical from the
-     * tree's (a lock), for the sensor reading [rot] at [timeNs]; tracking continues from there.
-     * Returns the correction ([IdentityTracker.corr]) for the beam.
-     */
-    fun pin(eye: DoubleArray, yawRad: Double, rot: DoubleArray, timeNs: Long): DoubleArray {
-        val c = kotlin.math.cos(yawRad)
-        val s = kotlin.math.sin(yawRad)
-        val corr = doubleArrayOf(c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0)
-        tracker.adopt(eye, corr, rot, timeNs)
-        return corr
-    }
-
     fun close() = search.close()
 
     companion object {

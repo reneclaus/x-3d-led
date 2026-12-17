@@ -23,9 +23,6 @@ interface AimSource {
 
     fun stop()
 
-    /** Pins the phone at [eye] with the sensor frame turned [yawRad] from the tree's (a lock). */
-    fun calibrate(eye: DoubleArray, yawRad: Double) = Unit
-
     /** Records camera frames, sent frames and the tracker's results while tracking (for testing). */
     fun setRecording(on: Boolean) = Unit
 

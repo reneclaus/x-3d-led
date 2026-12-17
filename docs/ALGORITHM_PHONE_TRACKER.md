@@ -18,9 +18,8 @@ from comes from the [scan](ALGORITHM_SCAN.md).
 Code: `android/core/.../phonetrack` (`TrackingEngine`, `IdentityTracker`, `ColorGate`,
 `LatencyEstimator`, `PoseFilter`, `PhonePose`/`PhoneTracking`, `TrackingVisibility`, `SpotFrame`,
 `ShownFrames`/`SentFrames`, `SpotFinder`/`ColorSpotFinder`, `FlashSim`; the search: `Search`,
-`PassiveTracker`, `PassiveLocalizer`, `Hough`, `PoseScorer`, `Pnp`, `TreeCone`; the lock:
-`LockSweep`, `LockDecoder`), shared by the phone, the replays and the simulator;
-`android/app/.../playback` (`PhoneTracker`, `SpotGlPipeline`, `GlPoseScorer`, `LockTracker`) and
+`PassiveTracker`, `PassiveLocalizer`, `Hough`, `PoseScorer`, `Pnp`, `TreeCone`), shared by the phone, the replays and the simulator;
+`android/app/.../playback` (`PhoneTracker`, `SpotGlPipeline`, `GlPoseScorer`) and
 the scan's `ScanCamera`.
 
 ## Pipeline Overview
@@ -378,14 +377,11 @@ animation owns a policy (DECISIONS.md P9):
 Every one of these also has its own Glow (brightness and color, ANIMATIONS.md), drawn always,
 also in the 3D view: the floors above only add to it when the picture lights too few LEDs.
 
-## 10. Lock view (the sweep)
+## 10. Lock view
 
-The projected GIF's "Lock view" button plays a radar-style sweep (`LockSweep`) and reads it with
-the camera (`LockTracker`, `LockDecoder`): after a dark lead-in, a beam turns clockwise and back,
-then a plane rises and falls (1.5 s passes, 0.4 s dark gaps). Each image spot's peak times give
-its LED's azimuth and height, which identify it; the forward/back pairs cancel the strip-to-camera
-delay. PnP with RANSAC gives the pose. A lock sets the GIF's eye and **pins** the phone tracker
-(`TrackingEngine.pin`) at that position and heading. HISTORY 6.33 records synthetic tests only.
+The projected GIF's "Lock view" button takes the tracker's current position for the phone as the
+picture's eye and stops the tracker until **Unlock view** (HISTORY 6.70). The radar-sweep lock
+that used to find the phone for it (HISTORY 6.33) was removed then.
 
 ## 11. Results
 

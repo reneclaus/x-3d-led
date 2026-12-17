@@ -45,16 +45,21 @@ data class PlaybackState(
     val wledTargetName: String? = null,
     val latestRgb: ByteArray? = null,
     val frameSequence: Long = 0L,
-    /** The projection animation is looking for the phone (the lock sweep is playing). */
-    val isLocking: Boolean = false,
-    /** What the last lock attempt said, for the user; null before any. */
+    /** The projection's viewpoint is locked where the phone was ([ProjectionAnimation.lockView]). */
+    val viewLocked: Boolean = false,
+    /** What the last Lock or Unlock press said, for the user; null before any. */
     val lockMessage: String? = null,
     /** The phone tracker, while it runs. */
     val aimStatus: AimStatus? = null,
     /** Record the phone tracker's camera frames (for testing). */
     val flashlightRecording: Boolean = false,
     /** What the Wi-Fi to the tree is doing to the stream ([LinkPacer.note]); null when nothing. */
-    val linkNote: String? = null
+    val linkNote: String? = null,
+    /**
+     * The selected animation's button label as of the last frame ([TouchAnimation.buttonLabel]
+     * can change as it plays, as Hide and Seek's Search turns to Hide); null without a button.
+     */
+    val buttonLabel: String? = null
 ) {
     /** The selected animation's settings. */
     val params: AnimationParams
@@ -88,7 +93,6 @@ class PlaybackController(
      * Flashlight, Depth Slice, the projected GIF, the beam games).
      */
     private val phoneTracker: AimSource = PhoneTracker(appContext),
-    private val lockSource: LockSource = LockTracker(appContext),
     private val settingsStore: AnimationSettingsStore =
         AnimationSettingsStore(File(appContext.filesDir, AnimationSettingsStore.FILE_NAME)),
     /** Where the 3D view's camera is, in the tree's frame. */
@@ -98,7 +102,6 @@ class PlaybackController(
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private var renderJob: Job? = null
-    private var pendingPin: Pair<DoubleArray, Double>? = null
     private var saveJob: Job? = null
 
     /** The Play page's 3D view is on screen, so frames are rendered even when not playing. */
@@ -126,9 +129,10 @@ class PlaybackController(
 
     fun selectAnimation(animationId: String) {
         if (animationId == _state.value.selectedAnimationId) return
-        cancelLock()
         AnimationRegistry.byId(animationId).reset()
-        _state.update { it.copy(selectedAnimationId = animationId) }
+        _state.update {
+            it.copy(selectedAnimationId = animationId, buttonLabel = (AnimationRegistry.byId(animationId) as? TouchAnimation)?.buttonLabel)
+        }
         syncAimSource()
         renderSingleFrame()
     }
@@ -147,13 +151,13 @@ class PlaybackController(
 
     /**
      * Runs the phone tracker only while an animation that follows the phone is actually playing
-     * (it keeps running, and keeps its fix, when switching between two of those).
+     * (it keeps running, and keeps its fix, when switching between two of those). The projection
+     * with its view locked needs no tracker: the camera rests.
      */
     private fun syncAimSource() {
         val s = _state.value
-        // The lock needs the camera to itself.
-        val on = s.isPlaying && !s.isLocking
-        if (on && AnimationRegistry.byId(s.selectedAnimationId).usesPhonePose) {
+        val lockedProjection = s.selectedAnimationId == ProjectionAnimation.id && s.viewLocked
+        if (s.isPlaying && !lockedProjection && AnimationRegistry.byId(s.selectedAnimationId).usesPhonePose) {
             phoneTracker.start(treeProfileStore.activeProfile.value.cloud)
         } else {
             phoneTracker.stop()
@@ -169,34 +173,31 @@ class PlaybackController(
     }
 
     /**
-     * Finds where the phone is: plays the lock sweep on the tree while the camera watches it. The
-     * projection then shows its picture for that viewpoint; the phone tracker starts from there,
-     * with the sensor's heading matched to the tree's.
+     * The projection's Lock button: fixes the picture's viewpoint where the phone tracker has the
+     * phone now (the tracker then stops), or, while locked, lets it follow the phone again.
      */
-    fun startLock() {
-        val id = _state.value.selectedAnimationId
-        val followsPhone = AnimationRegistry.byId(id).usesPhonePose
-        if ((id != ProjectionAnimation.id && !followsPhone) || _state.value.isLocking) return
-        if (!_state.value.isPlaying && !hasController()) {
-            _state.update { it.copy(lockMessage = "Connect to the tree's WLED controller first.") }
-            return
-        }
-        _state.update { it.copy(isLocking = true, lockMessage = "Locking: hold the phone still on the tree...") }
-        if (!_state.value.isPlaying) play()
-        syncAimSource()
-        lockSource.lock(treeProfileStore.activeProfile.value.cloud) { outcome ->
-            val r = outcome.result
-            if (outcome.success && r != null) {
-                if (id == ProjectionAnimation.id) ProjectionAnimation.eye = r.eye
-                val yaw = r.yawRad
-                if (followsPhone && yaw != null) pendingPin = r.eye to yaw
+    fun toggleViewLock() {
+        if (_state.value.viewLocked) {
+            ProjectionAnimation.unlockView()
+            _state.update { it.copy(viewLocked = false, lockMessage = "The picture follows your phone again.") }
+        } else {
+            val eye = ProjectionAnimation.lockView()
+            if (eye == null) {
+                val why =
+                    if (_state.value.isPlaying) {
+                        "Your phone isn't tracked yet: point the camera at the tree, then lock."
+                    } else {
+                        "Press Play and point the camera at the tree, then lock."
+                    }
+                _state.update { it.copy(lockMessage = why) }
+                return
             }
-            _state.update { it.copy(isLocking = false, lockMessage = outcome.message) }
-            syncAimSource()
-            // The phone tracker starts afresh after the lock: pin it once it runs.
-            pendingPin?.let { (eye, yaw) -> phoneTracker.calibrate(eye, yaw) }
-            pendingPin = null
+            val d = kotlin.math.hypot(eye[0], eye[1])
+            _state.update {
+                it.copy(viewLocked = true, lockMessage = "Locked: the picture faces where you are, %.1f m from the tree.".format(d))
+            }
         }
+        syncAimSource()
     }
 
     /** Changes the selected animation's settings; the others keep theirs. */
@@ -253,17 +254,8 @@ class PlaybackController(
         }
     }
 
-    private fun cancelLock() {
-        if (_state.value.isLocking) {
-            lockSource.cancel()
-            _state.update { it.copy(isLocking = false) }
-            syncAimSource()
-        }
-    }
-
     /** Stops sending to the tree and hands it back to WLED's own effects; the 3D view carries on. */
     fun stop(notifyService: Boolean = true) {
-        cancelLock()
         phoneTracker.stop()
         _state.update {
             it.copy(
@@ -435,7 +427,9 @@ class PlaybackController(
                                 wledTargetName = if (prev.isPlaying) liveConn?.device?.name else null,
                                 latestRgb = viewRgb ?: prev.latestRgb,
                                 frameSequence = prev.frameSequence + 1L,
-                                linkNote = if (liveClient != null) linkPacer.note() else null
+                                linkNote = if (liveClient != null) linkPacer.note() else null,
+                                buttonLabel =
+                                    if (prev.selectedAnimationId == curState.selectedAnimationId) (anim as? TouchAnimation)?.buttonLabel else prev.buttonLabel
                             )
                         }
                     }

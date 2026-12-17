@@ -3,7 +3,6 @@ package com.x3dled.core.anim
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhonePose
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
@@ -170,7 +169,6 @@ object TargetPracticeAnimation : LedAnimation {
 
     override fun render(cloud: LedCloud, timeSec: Double, params: AnimationParams, outBuffer: RgbBuffer) {
         if (cloud.leds.isEmpty() || outBuffer.ledCount == 0) return
-        if (LockState.renderSweep(cloud, outBuffer)) return
         val signal = PhoneTracking.signal()
         renderFor(cloud, timeSec, params, outBuffer, PhoneTracking.pose, signal.running, visibility.level(System.nanoTime(), signal))
     }

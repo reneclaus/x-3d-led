@@ -175,9 +175,9 @@ class PlayViewModel(
         if (playbackController.state.value.isPlaying) playbackController.stop() else playbackController.play()
     }
 
-    /** Locks the projected picture to where the phone is now. */
-    fun lockView() {
-        playbackController.startLock()
+    /** Locks the projected picture to where the phone is now, or unlocks it. */
+    fun toggleViewLock() {
+        playbackController.toggleViewLock()
     }
 
     /** A finger went down on (true) or lifted from (false) the button of an animation played with one. */

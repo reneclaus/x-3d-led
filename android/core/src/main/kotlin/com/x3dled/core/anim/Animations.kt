@@ -65,7 +65,7 @@ interface LedAnimation {
  * A finger that slides off the button still holds it; it does not swipe the page.
  */
 interface TouchAnimation {
-    /** The words on the button. */
+    /** The words on the button; they may change as the animation goes (the page reads them often). */
     val buttonLabel: String
 
     fun onPress(down: Boolean)

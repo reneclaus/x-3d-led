@@ -25,10 +25,10 @@ Brightness; the other parameters are listed.
 | 3D Fireworks | Spherical bursts blooming through the volume, up to 12 at once | speed, scale, density, max size, frequency, fade with size, palette |
 | Snake | Glowing snakes winding round the tree's surface | speed, snakes, length, thickness, palette |
 | Flashlight | A flashlight beam from wherever the phone points, over a dim glow | beam (shape, angle or diameter, brightness, color), glow |
-| Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, size, glow |
 | Depth Slice | A slice of light square to the phone's view, pushed through by holding | thickness, slide speed, palette, glow |
 | Target Practice | Hold the beam on a glowing ball until it bursts | beam, target (size, aim time, brightness, palette), explosion (size, brightness, palette), glow |
 | Hide and Seek | Find a hidden ball: the beam warms as it points closer; press the button to reveal | beam (shape, angle or diameter, brightness, hint range), revealed ball (size, brightness, color), search sphere (brightness, color, speed), glow |
+| Projected GIF | A picture projected through the tree for the viewer's eye | picture, speed, size, glow |
 
 Palettes (`ColorPalette`): Classic Holiday, Rainbow, Aurora, Fire, Ice, Candy Cane, Neon Cyber.
 
@@ -65,13 +65,15 @@ that sweeps, the GIF seen from in front.
   plane is vertical, facing the trunk; its height spans the tree's projected height times Size,
   and it is shrunk to at most 96 px a side. Speed sets the GIF's playback rate. The glow shows
   where the picture is darker than it. The eye follows
-  the phone and stays where it was last seen when the phone is put down. **Lock view** runs the
-  sweep ([ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md) 10) to pin the eye. The picture
+  the phone and stays where it was last seen when the phone is put down. **Lock view** fixes the
+  eye where the phone tracker has the phone at that moment (it needs a position: play, and point
+  the camera at the tree first); the tracker then stops, so the picture stays set up for that spot
+  whatever the phone does. **Unlock view** makes it follow the phone again. The picture
   is the built-in dancing Santa or a picked GIF (`GifLibrary`: up to 8 recent ones in
   `files/gifs`).
 - **Depth Slice**: a vertical slice square to where the phone points (its view flattened, turning
-  towards the trunk as the phone tips). Until the first press of its button it turns with the
-  phone, through the trunk. A press sends it: square to the phone's view at that moment, it starts
+  towards the trunk as the phone tips). Until the first press of its button the tree shows only
+  the glow. A press sends it: square to the phone's view at that moment, it starts
   centered on the tree's nearest LEDs (so they light at once) and moves away at the slide speed
   while held; let go to leave it. Once sent it is fixed in the tree, whatever the phone does,
   until the next press. Color by height and depth from the
@@ -88,7 +90,8 @@ that sweeps, the GIF seen from in front.
   default) centered on the phone, starting just short of the tree's nearest LEDs (it skips the
   air between phone and tree) and growing at Sphere Speed (1.5 m/s), fading to 30% as it crosses
   the tree. If the ball was in the beam at the press, it flickers into view (Ball Color; Ball
-  Brightness) when the shell reaches it. Press again to hide it somewhere new.
+  Brightness) when the shell reaches it. The button then reads **Hide** (instead of **Search**):
+  a press fades the ball out and hides it somewhere new.
 - The beam games share `BeamGame`: the beam (cone or cylinder), where its axis meets the tree, target placement (an
   LED with neighbors, away from the bottom and top, at least 45 cm from the last), a
   fixed-step 1/30 s clock, and the preview's own beam (with no tracker), whose point follows its

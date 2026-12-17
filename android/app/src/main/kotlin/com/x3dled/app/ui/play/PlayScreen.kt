@@ -328,8 +328,16 @@ private fun AnimationPanel(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         if (animation is TouchAnimation && showsButton(animation, isPlaying)) {
+            // The live page's label follows the game (the render loop reads it every frame).
+            val label =
+                if (live) {
+                    val state by viewModel.screenState.collectAsStateWithLifecycle()
+                    state.playback.buttonLabel ?: animation.buttonLabel
+                } else {
+                    animation.buttonLabel
+                }
             PressButton(
-                label = animation.buttonLabel,
+                label = label,
                 // A page sliding in shows the button without taking touches.
                 interactive = live,
                 onPress = viewModel::setTouch,
@@ -645,18 +653,17 @@ private fun AnimationCaption(animation: LedAnimation, extras: @Composable () -> 
 }
 
 /**
- * The projection's controls: Lock (point the phone at the tree from where you will watch, and the
- * picture is set up for that view) and a GIF picker.
+ * The projection's Lock button: while the phone tracker has the phone (held up from where you will
+ * watch), it fixes the picture for that spot; pressed again, the picture follows the phone.
  */
 @Composable
 private fun ProjectionControls(viewModel: PlayViewModel) {
     val state by viewModel.screenState.collectAsStateWithLifecycle()
     Button(
-        onClick = viewModel::lockView,
-        enabled = !state.playback.isLocking,
+        onClick = viewModel::toggleViewLock,
         modifier = Modifier.testTag("lock_button")
     ) {
-        Text(if (state.playback.isLocking) "Locking..." else "Lock view")
+        Text(if (state.playback.viewLocked) "Unlock view" else "Lock view")
     }
     val note = state.playback.lockMessage
     if (note != null) {

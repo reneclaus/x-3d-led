@@ -3,7 +3,6 @@ package com.x3dled.core.anim
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
 import kotlin.math.pow
@@ -70,7 +69,6 @@ object FlashlightAnimation : LedAnimation {
         outBuffer: RgbBuffer
     ) {
         if (cloud.leds.isEmpty() || outBuffer.ledCount == 0) return
-        if (LockState.renderSweep(cloud, outBuffer)) return
         val now = System.nanoTime()
         val signal = PhoneTracking.signal()
         // No beam while the tracker looks for the phone: a guessed one points anywhere.

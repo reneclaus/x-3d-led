@@ -35,8 +35,6 @@ class PlaybackLinkTest {
 
         override fun stop() = Unit
 
-        override fun calibrate(eye: DoubleArray, yawRad: Double) = Unit
-
         override fun setRecording(on: Boolean) = Unit
 
         override fun setStatusListener(listener: ((AimStatus?) -> Unit)?) = Unit
@@ -52,13 +50,7 @@ class PlaybackLinkTest {
             wledRepository = repo,
             startServiceHook = { _, _ -> },
             stopServiceHook = { _, _ -> },
-            phoneTracker = NoAim(),
-            lockSource =
-            object : LockSource {
-                override fun lock(cloud: LedCloud, onDone: (LockOutcome) -> Unit) = Unit
-
-                override fun cancel() = Unit
-            }
+            phoneTracker = NoAim()
         )
     }
 

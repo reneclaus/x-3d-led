@@ -71,7 +71,11 @@ class DepthSliceAnimationTest {
         PhoneTracking.begin()
         // From -x looking along +x: the slice is a plane of nearly constant x.
         PhoneTracking.publish(pose(doubleArrayOf(-2.5, 0.0, 1.2), doubleArrayOf(1.0, 0.0, 0.0)))
-        val b = render(1.0)
+        DepthSliceAnimation.onPress(true)
+        render(0.0)
+        // Pushed to the trunk, where the tree is widest.
+        val toMiddle = -cloud.leds.minOf { it.x } / params.sliceSpeed
+        val b = render(toMiddle)
         val (_, spanX) = litSpan(b, 0)
         val (_, spanY) = litSpan(b, 1)
         assertTrue("thin in x ($spanX), wide in y ($spanY)", spanX < 0.16 && spanY > 0.6)
@@ -102,11 +106,14 @@ class DepthSliceAnimationTest {
     @Test
     fun onceSentTheSliceStaysFixedInTheTree() {
         PhoneTracking.begin()
-        // Before a touch the slice turns with the phone.
+        // Before a touch there is no slice, only the glow, wherever the phone points.
+        val glowing = params.copy(glowBrightness = 0.3f)
         PhoneTracking.publish(pose(doubleArrayOf(-2.5, 0.0, 1.2), doubleArrayOf(1.0, 0.0, 0.0)))
-        assertTrue(litSpan(render(1.0), 0).second < 0.16)
+        val idle = RgbBuffer(cloud.ledCount).also { DepthSliceAnimation.render(cloud, 1.0, glowing, it) }
+        assertTrue(litLeds(idle).isEmpty())
+        assertTrue("the glow shows", (0 until cloud.ledCount).all { maxOf(idle.getRed(it), idle.getGreen(it), idle.getBlue(it)) > 0 })
         PhoneTracking.publish(pose(doubleArrayOf(0.0, -2.5, 1.2), doubleArrayOf(0.0, 1.0, 0.0)))
-        assertTrue(litSpan(render(1.1), 1).second < 0.16)
+        assertTrue(litLeds(render(1.1)).isEmpty())
         // Sent from in front (looking along +y): a plane of nearly constant y.
         DepthSliceAnimation.onPress(true)
         render(2.0)

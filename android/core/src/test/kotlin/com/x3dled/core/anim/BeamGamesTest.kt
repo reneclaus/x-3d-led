@@ -158,8 +158,11 @@ class BeamGamesTest {
         val reach = 0.5 + (BeamGame.dist(eye, c) - params.targetSize - shellStart()) / p.sphereSpeed
         hs(reach - 0.1, on, p)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
+        assertEquals("Search", HideAndSeekAnimation.buttonLabel)
         hs(reach + 0.05, on, p)
         assertEquals(HideAndSeekAnimation.Phase.FOUND, HideAndSeekAnimation.state())
+        // Found: the next press hides a new one, and the button says so.
+        assertEquals("Hide", HideAndSeekAnimation.buttonLabel)
         val b = hs(reach + 1.5, on, p)
         val ball = near(c, 0.05)
         assertTrue("the ball shows in its own white", ball.all { b.getBlue(it) > 180 && b.getGreen(it) > 150 })
@@ -169,6 +172,7 @@ class BeamGamesTest {
         assertEquals(HideAndSeekAnimation.Phase.HIDING, HideAndSeekAnimation.state())
         hs(reach + 3.0, on, p)
         assertEquals(HideAndSeekAnimation.Phase.HIDDEN, HideAndSeekAnimation.state())
+        assertEquals("Search", HideAndSeekAnimation.buttonLabel)
         assertTrue(BeamGame.dist(c, HideAndSeekAnimation.target()) > 0.3)
     }
 

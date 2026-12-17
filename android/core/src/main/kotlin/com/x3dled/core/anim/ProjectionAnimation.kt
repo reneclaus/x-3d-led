@@ -5,7 +5,6 @@ import com.x3dled.core.gif.GifFrames
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
 import kotlin.math.floor
@@ -17,8 +16,8 @@ import kotlin.math.min
  * along the line from the viewer's eye through that LED, so from the couch the tree looks like a
  * screen. The eye follows the phone while the phone tracker has it ([PhoneTracking]; hold the
  * phone up to the tree from where you watch) and stays at the last place it was seen when the
- * phone is put down. Lock is still there: [beginLock] starts the sweep the lock tracker reads to
- * find the phone and [endLock] hands the answer back, which also gives the tracker its start.
+ * phone is put down. [lockView] fixes the eye where the tracker has the phone now, so the picture
+ * stays set up for that spot whatever the phone does next, until [unlockView].
  */
 object ProjectionAnimation : LedAnimation {
     override val id: String = "gif_projection"
@@ -80,24 +79,29 @@ object ProjectionAnimation : LedAnimation {
     @Volatile var gif: GifFrames? = null
 
     /**
-     * Where the viewer sits in the tree frame: the phone while the tracker has it, else where it
-     * was last seen or locked; null for a default view.
+     * Where the viewer sits in the tree frame: the locked eye while locked, else the phone while
+     * the tracker has it, else where it was last seen; null for a default view.
      */
     @Volatile var eye: DoubleArray? = null
 
-    /** Seconds since [beginLock] while a lock is running, else null. */
-    fun lockElapsedSec(nowNs: Long = System.nanoTime()): Double? = LockState.elapsedSec(nowNs)
+    /** The eye [lockView] fixed; null while the eye follows the phone. */
+    @Volatile var lockedEye: DoubleArray? = null
+        private set
 
-    val isLocking: Boolean
-        get() = LockState.isLocking
+    /**
+     * Fixes the eye where the phone tracker has the phone now; returns that eye, or null (and
+     * changes nothing) while the tracker has no position for the phone.
+     */
+    fun lockView(): DoubleArray? {
+        val e = PhoneTracking.pose?.eye?.copyOf() ?: return null
+        eye = e
+        lockedEye = e
+        return e
+    }
 
-    /** Starts the lock sweep; returns the clock reading ([System.nanoTime]) it began at. */
-    fun beginLock(nowNs: Long = System.nanoTime()): Long = LockState.begin(nowNs)
-
-    /** Ends the sweep; [newEye] is the solved viewpoint, or null to keep the previous one. */
-    fun endLock(newEye: DoubleArray?) {
-        if (newEye != null) eye = newEye
-        LockState.end()
+    /** The eye follows the phone again. */
+    fun unlockView() {
+        lockedEye = null
     }
 
     override fun reset() = visibility.reset()
@@ -108,8 +112,8 @@ object ProjectionAnimation : LedAnimation {
         params: AnimationParams,
         outBuffer: RgbBuffer
     ) {
-        if (LockState.renderSweep(cloud, outBuffer)) return
-        PhoneTracking.pose?.let { eye = it.eye }
+        val locked = lockedEye
+        if (locked != null) eye = locked else PhoneTracking.pose?.let { eye = it.eye }
         renderFor(eye, cloud, timeSec, params, outBuffer)
         val tint = TrackingParams.glowTint(params)
         visibility.apply(cloud, outBuffer, params.brightness.toDouble(), tint = { tint })
@@ -134,8 +138,6 @@ object ProjectionAnimation : LedAnimation {
         val n = min(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
         val bri = params.brightness.toDouble().coerceIn(0.0, 1.0)
-
-        if (LockState.renderSweep(cloud, outBuffer)) return
 
         val glow = TrackingParams.glowRgb(params)
         val picture = gif ?: DancingSanta.frames

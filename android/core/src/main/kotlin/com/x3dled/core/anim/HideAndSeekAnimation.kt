@@ -3,7 +3,6 @@ package com.x3dled.core.anim
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhonePose
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
@@ -22,7 +21,8 @@ import kotlin.random.Random
  * A press of the Play page's button sends a search sphere, a growing shell of light centered on
  * the phone, through the tree: it starts at the tree's nearest LEDs, so it shows at once rather
  * than after crossing the air between phone and tree. If the ball was in the beam, it flickers
- * into view when the shell reaches it. Another press fades it out and hides it somewhere new.
+ * into view when the shell reaches it. The button then reads Hide: another press fades it out and
+ * hides it somewhere new.
  *
  * With no tracker running (the 3D view alone) a beam of its own homes in on the ball and taps
  * by itself, so the game previews.
@@ -33,11 +33,13 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
     override val description: String =
         "A ball is hidden in the tree, and your flashlight beam turns from blue to red as it gets closer. " +
             "Press the button to send a search sphere out from your phone: it reveals the ball if the ball is in the beam. " +
-            "Press again to hide a new one."
+            "Once it is found, the button turns to Hide: press it to hide a new one."
 
     override val usesPhonePose: Boolean = true
 
-    override val buttonLabel: String = "Search"
+    /** "Search" while the ball is hidden; "Hide" once found, when a press hides a new one. */
+    override val buttonLabel: String
+        get() = if (state() == Phase.HIDDEN) "Search" else "Hide"
 
     // Tuned on the real tree (2026-12-16): a big red ball in a straight beam.
     override val defaults: AnimationParams =
@@ -188,7 +190,6 @@ object HideAndSeekAnimation : LedAnimation, TouchAnimation {
 
     override fun render(cloud: LedCloud, timeSec: Double, params: AnimationParams, outBuffer: RgbBuffer) {
         if (cloud.leds.isEmpty() || outBuffer.ledCount == 0) return
-        if (LockState.renderSweep(cloud, outBuffer)) return
         val signal = PhoneTracking.signal()
         renderFor(cloud, timeSec, params, outBuffer, PhoneTracking.pose, signal.running, visibility.level(System.nanoTime(), signal))
     }

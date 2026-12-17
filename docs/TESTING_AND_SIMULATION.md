@@ -106,10 +106,10 @@ error and beam error, over several takes and all simulator scenarios.
 - **Phone tracker** (`TrackSimTest`, `ColorSpotFinderTest`, `ColorGateTest`,
   `LatencyEstimatorTest`, `PhonePoseTest`, `TrackingVisibilityTest`, `TrackingRecordingTest`,
   `PassiveLocalizerTest`, `SpotFinderTest`, `TreeConeTest`, `GlowBoostTest`, `QuantilesTest`,
-  `LockDecoderTest`, `FlashlightGlowTest`): short simulator runs under several contents, the
+  `FlashlightGlowTest`): short simulator runs under several contents, the
   detector, color gate and latency estimate, the pose and the visibility policies; the search on
   rendered and synthetic frames at several lit densities and its rejection of random lights; the
-  glow ramp; recordings round-trip; the lock sweep.
+  glow ramp; recordings round-trip.
 - **Models**: `LedCloud` JSON (including legacy profiles with extra keys) and `TreeNormalizer`.
 - **Animations** (`AnimationEngineTest`, `AnimationParametersTest`, `NewAnimationsTest`,
   `PreviewRenderTest`, `ProjectionAnimationTest`, `DepthSliceAnimationTest`, `BeamGamesTest`,
@@ -135,10 +135,10 @@ error and beam error, over several takes and all simulator scenarios.
 
 - `WledRepositoryTest`: HTTP and UDP against `MockWebServer` and a local socket.
 - `ConnectScreenTest`, `PlayScreenTest`, `PlayViewModelTest`, `AnimationPlaybackServiceTest`.
-- `PlaybackLockTest`: the lock sets the projection's eye (a failed lock keeps the old one) and
-  pins the phone tracker at its position and heading; it needs a connected tree, only the
-  projection and the animations that follow the phone can be locked, and leaving the animation
-  cancels it.
+- `PlaybackPhoneTrackerTest`: the flashlight starts the phone tracker by itself; Lock view fixes
+  the projection's eye where the tracker has the phone and stops the tracker (Unlock starts it
+  again), and does nothing before the phone is tracked; the button label follows the selected
+  animation.
 - `PreviewRenderingTest`: the on-screen view ignores the brightness slider and is brighter than
   the tree, while the tree gets the settings as set; the view's camera matches the canvas.
 - `GifLibraryTest`: the GIF list keeps the newest few, remembers the choice and refuses non-GIFs.

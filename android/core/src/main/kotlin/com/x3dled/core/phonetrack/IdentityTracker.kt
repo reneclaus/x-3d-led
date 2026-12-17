@@ -137,16 +137,6 @@ class IdentityTracker(cloud: LedCloud, sensorOrientation: Int, private val confi
         ledTrack.fill(-1)
     }
 
-    /**
-     * Starts tracking from a known position [eye] and sensor-to-tree turn [corr] (a lock), as
-     * if a search had found the camera pose they give for a frame with sensor reading [rot].
-     */
-    fun adopt(eye: DoubleArray, corr: DoubleArray, rot: DoubleArray, timeNs: Long) {
-        val r = CsMath.transpose3(CsMath.mul3(corr, geometry.axes(rot)))
-        val t = CsMath.mulVec3(r, eye)
-        adopt(CamPose(r, doubleArrayOf(-t[0], -t[1], -t[2])), rot, timeNs)
-    }
-
     /** The camera pose predicted for a frame at [timeNs] with sensor reading [rot]; null before a fix. */
     fun predict(rot: DoubleArray, timeNs: Long): CamPose? {
         val c = corr ?: return null

@@ -295,10 +295,11 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
 
 ### P1. Find the phone from whatever the tree shows
 - **Decision**: The phone's position comes from ordinary camera frames of the animation that is
-  playing: the app knows which LEDs it lit and the map knows where they are. The radar-sweep lock
-  is kept only as the projected GIF's "Lock view", and a lock pins the tracker.
+  playing: the app knows which LEDs it lit and the map knows where they are. There is no lock
+  sweep: the projected GIF's "Lock view" fixes the picture's eye where the tracker has the phone.
 - **Why**: The sweep was slow and broke the mood; random LED positions make a wrong pose very
-  unlikely to line up by chance. (HISTORY 6.33, 6.34)
+  unlikely to line up by chance. Once the tracker worked on its own the sweep was redundant.
+  (HISTORY 6.33, 6.34, 6.70)
 
 ### P2. The rotation sensor gives the orientation; the camera corrects it
 - **Decision**: The game rotation vector gives the orientation at sensor rate (100 Hz). Camera
@@ -415,10 +416,12 @@ How it works: [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
   other animation. `onPress(true)` comes the moment a finger goes down on the button and
   `onPress(false)` when it lifts; the button keeps the whole touch, so sliding while holding
   neither swipes the page nor lets go.
-  Depth Slice pushes while held; Hide and Seek searches (or hides) on the press.
+  Depth Slice pushes while held; Hide and Seek searches (or hides) on the press. The label may
+  change as the game goes (Hide and Seek's Search turns to Hide once the ball is found): the render
+  loop copies it into `PlaybackState.buttonLabel` every frame.
 - **Why**: Touches on the tree view had to share it with the page's swipes, so a tap could only
   be known once the finger lifted, and a thumb that drifted while holding let go (or changed
-  page). (HISTORY 6.44, 6.45, 6.66, 6.67)
+  page). (HISTORY 6.44, 6.45, 6.66, 6.67, 6.70)
 
 ### A5. GIFs are decoded by our own code
 - **Decision**: `GifDecoder` (LZW, interlace, local palettes, transparency, disposal) in `:core`;

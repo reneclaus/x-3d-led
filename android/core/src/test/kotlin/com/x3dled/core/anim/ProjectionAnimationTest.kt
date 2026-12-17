@@ -5,11 +5,14 @@ import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedPoint
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
+import com.x3dled.core.phonetrack.PhonePose
+import com.x3dled.core.phonetrack.PhoneTracking
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,7 +37,8 @@ class ProjectionAnimationTest {
     fun tidy() {
         ProjectionAnimation.gif = null
         ProjectionAnimation.eye = null
-        ProjectionAnimation.endLock(null)
+        ProjectionAnimation.unlockView()
+        PhoneTracking.end()
     }
 
     private fun renderFrom(eye: DoubleArray): RgbBuffer {
@@ -69,19 +73,30 @@ class ProjectionAnimationTest {
         }
     }
 
+    private fun phoneAt(eye: DoubleArray) = PhonePose(eye, doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), DoubleArray(3), 0L, 0.0)
+
     @Test
-    fun lockingShowsTheSweepThenReturnsToThePicture() {
+    fun lockingKeepsThePictureWhereThePhoneWasUntilUnlocked() {
         ProjectionAnimation.gif = halves
-        ProjectionAnimation.beginLock(nowNs = System.nanoTime() - 2_000_000_000L) // 2 s in: azimuth pass 1
-        assertTrue(ProjectionAnimation.isLocking)
-        val buf = RgbBuffer(40)
-        ProjectionAnimation.render(ring(), 0.0, AnimationParams(brightness = 1f), buf)
-        val lit = (0 until 40).count { buf.getRed(it) > 20 }
-        assertTrue("some LEDs lit by the beam, not all: $lit", lit in 1..30)
-        // Sweep color is white: no blue/red picture.
-        assertTrue((0 until 40).all { buf.getRed(it) == buf.getBlue(it) })
-        ProjectionAnimation.endLock(doubleArrayOf(0.0, -3.0, 1.0))
-        assertEquals(false, ProjectionAnimation.isLocking)
+        // Nothing to lock to before the tracker has the phone.
+        assertNull(ProjectionAnimation.lockView())
+        PhoneTracking.begin()
+        assertNull(ProjectionAnimation.lockView())
+        PhoneTracking.publish(phoneAt(doubleArrayOf(0.0, -3.0, 1.0)))
+        assertEquals(-3.0, ProjectionAnimation.lockView()!![1], 0.0)
+        // The phone walks round to +x: the picture stays set up for -y.
+        PhoneTracking.publish(phoneAt(doubleArrayOf(3.0, 0.0, 1.0)))
+        val cloud = ring()
+        val locked = RgbBuffer(40)
+        ProjectionAnimation.render(cloud, 0.0, AnimationParams(brightness = 1f), locked)
         assertEquals(-3.0, ProjectionAnimation.eye!![1], 0.0)
+        for (i in 0 until 40) {
+            val x = cloud.leds[i].x
+            if (x > 0.15) assertTrue("x=$x should be blue", locked.getBlue(i) > 200 && locked.getRed(i) < 50)
+        }
+        // Unlocked, it follows the phone again.
+        ProjectionAnimation.unlockView()
+        ProjectionAnimation.render(cloud, 0.0, AnimationParams(brightness = 1f), RgbBuffer(40))
+        assertEquals(3.0, ProjectionAnimation.eye!![0], 0.0)
     }
 }

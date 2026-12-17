@@ -3,7 +3,6 @@ package com.x3dled.core.anim
 import com.x3dled.core.model.LedCloud
 import com.x3dled.core.model.LedStatus
 import com.x3dled.core.model.RgbBuffer
-import com.x3dled.core.phonetrack.LockState
 import com.x3dled.core.phonetrack.PhonePose
 import com.x3dled.core.phonetrack.PhoneTracking
 import com.x3dled.core.phonetrack.TrackingVisibility
@@ -15,9 +14,9 @@ import kotlin.math.min
  * A vertical slice of light through the tree, square to where the phone points. Holding the
  * button on the Play page pushes the slice through the tree away from the phone, starting at the
  * front of the tree each time (its nearest LEDs light at once); letting go leaves it where it is.
- * Until the first press the slice turns with the phone (its pose from the phone tracker,
- * [PhoneTracking]), through the trunk; a press sends it off square to the phone's view at that
- * moment, and from then on it is fixed in the tree, however the phone moves, until the next press.
+ * Until the first press the tree shows only the glow; a press sends the slice off square to the
+ * phone's view at that moment (its pose from the phone tracker, [PhoneTracking]), and from then on
+ * it is fixed in the tree, however the phone moves, until the next press.
  *
  * With no tracker running (the 3D view alone) the slice is seen from in front of the tree, and
  * until it is touched it sweeps through by itself, so the effect still previews.
@@ -131,7 +130,6 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
     override fun render(cloud: LedCloud, timeSec: Double, params: AnimationParams, outBuffer: RgbBuffer) {
         val n = min(cloud.leds.size, outBuffer.ledCount)
         if (n == 0) return
-        if (LockState.renderSweep(cloud, outBuffer)) return
         val (nx, ny) =
             synchronized(lock) {
                 if (presses != seenPresses) {
@@ -144,7 +142,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
                         sentNy = y
                     }
                 }
-                if (mode == Mode.IDLE) sliceNormal(PhoneTracking.pose) else sentNx to sentNy
+                if (mode == Mode.IDLE) sliceNormal(null) else sentNx to sentNy
             }
         var lo = Double.MAX_VALUE
         var hi = -Double.MAX_VALUE
@@ -164,7 +162,7 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         val front = lo
         val back = hi + half + soft
         val speed = params.sliceSpeed.toDouble().coerceIn(0.02, 3.0)
-        val s = synchronized(lock) { position(timeSec, front, back, (lo + hi) / 2, speed, PhoneTracking.running) }
+        val s = synchronized(lock) { position(timeSec, front, back, speed, PhoneTracking.running) }
         val inSlice = FloatArray(n)
         draw(cloud, params, nx, ny, s, outBuffer, inSlice)
         val tint = TrackingParams.glowTint(params)
@@ -177,8 +175,11 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
         )
     }
 
-    /** Where the slice is now, along the slice's normal from the trunk (m). Holds [lock]. */
-    private fun position(timeSec: Double, front: Double, back: Double, middle: Double, speed: Double, tracking: Boolean): Double {
+    /**
+     * Where the slice is now, along the slice's normal from the trunk (m); minus infinity for no
+     * slice. Holds [lock].
+     */
+    private fun position(timeSec: Double, front: Double, back: Double, speed: Double, tracking: Boolean): Double {
         return when (mode) {
             Mode.PUSHING -> {
                 val s = min(front + speed * (timeSec - pushStartSec).coerceAtLeast(0.0), back)
@@ -191,7 +192,8 @@ object DepthSliceAnimation : LedAnimation, TouchAnimation {
             Mode.PARKED -> parkedAt
             Mode.IDLE ->
                 if (tracking) {
-                    middle
+                    // Nothing pressed yet: no slice, only the glow.
+                    Double.NEGATIVE_INFINITY
                 } else {
                     // The preview: sweep through and start again, as a long press would.
                     val travel = (back - front) / speed

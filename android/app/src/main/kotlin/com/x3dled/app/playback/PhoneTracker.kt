@@ -485,19 +485,6 @@ class PhoneTracker(private val context: Context) : AimSource {
     }
 
     @Synchronized
-    override fun calibrate(eye: DoubleArray, yawRad: Double) {
-        val th = trackHandler ?: return
-        val e = eye.copyOf()
-        th.post {
-            val eng = engine ?: return@post
-            val now = System.nanoTime()
-            val corr = eng.pin(e, yawRad, rotationAt(now), now)
-            filter?.let { b -> synchronized(filterLock) { b.onFix(e, corr, now, null) } }
-            PhoneTracking.onFix(now)
-        }
-    }
-
-    @Synchronized
     override fun stop() {
         if (!running) return
         running = false

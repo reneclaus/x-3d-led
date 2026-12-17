@@ -16,10 +16,10 @@ object AnimationRegistry {
             Fireworks3DAnimation,
             SnakeAnimation,
             FlashlightAnimation,
-            ProjectionAnimation,
             DepthSliceAnimation,
             TargetPracticeAnimation,
-            HideAndSeekAnimation
+            HideAndSeekAnimation,
+            ProjectionAnimation
         )
 
     fun byId(id: String): LedAnimation = all.firstOrNull { it.id == id } ?: all.first()
