@@ -116,6 +116,42 @@ class ScanScreenshotTest {
         assertTrue(File(dir, "scan_result.png").exists())
     }
 
+    /** A rescan of the demo tree that found 8 LEDs new and moved 3: those must stand out. */
+    @Test
+    fun rendersARescanResultPage() {
+        val dir = File(System.getProperty("screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val cloud = TreeProfileStore.buildDemoTreeProfile(ctx.assets.open("demo_tree.csv").bufferedReader().readText()).cloud
+        val before = cloud.copy(
+            leds = cloud.leds.map {
+                when {
+                    it.index % 83 == 5 -> it.copy(status = com.x3dled.core.model.LedStatus.INTERPOLATED)
+                    it.index % 197 == 40 -> it.copy(x = it.x + 0.1)
+                    else -> it
+                }
+            }
+        )
+        val comparison = com.x3dled.core.model.ScanComparison.compare(before, cloud)
+        val result = com.x3dled.app.scan.ScanResult(
+            cloud = cloud,
+            summary = "keyframes 1630/1640 registered, 600 points, residual p50 0.4 px",
+            identified = 600,
+            ledCount = cloud.ledCount,
+            notPlaced = emptyList(),
+            treeHeightM = 1.75,
+            comparison = comparison
+        )
+        composeRule.setContent {
+            X3dLedTheme {
+                androidx.compose.material3.Surface {
+                    ScanResultPage(result = result, onSave = {}, onUpdate = {}, onDiscard = {})
+                }
+            }
+        }
+        shoot(dir, "scan_rescan_result")
+        assertTrue(File(dir, "scan_rescan_result.png").exists())
+    }
+
     /**
      * The demo tree with the camera walked from azimuth 0 to 150 degrees: LEDs facing that arc
      * localized, a band at its edges partial, the far side unseen; the camera at 150 degrees.

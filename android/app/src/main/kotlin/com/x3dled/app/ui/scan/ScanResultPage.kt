@@ -40,14 +40,19 @@ import java.util.Locale
 /** Colors of what a scan did to each LED. */
 object LedChangeColors {
     val Kept = LedStatusColors.Measured
+    /**
+     * Already found, on a rescan: a dark green that stays in the background, so the few new
+     * (blue) and relocated (amber) LEDs stand out among hundreds of unchanged ones.
+     */
+    val KeptOnRescan = Color(0xFF15803D)
     val New = Color(0xFF2563EB)
     val Moved = Color(0xFFFBBF24)
     /** Purple, as the saved tree will show them (placed along the strand, "Estimated"). */
     val Missing = LedStatusColors.Estimated
 
-    fun of(change: LedChange?): Color =
+    fun of(change: LedChange?, rescan: Boolean = false): Color =
         when (change) {
-            LedChange.KEPT -> Kept
+            LedChange.KEPT -> if (rescan) KeptOnRescan else Kept
             LedChange.NEW -> New
             LedChange.MOVED -> Moved
             LedChange.MISSING, null -> Missing
@@ -58,7 +63,7 @@ object LedChangeColors {
 fun changeLegend(comparison: ScanComparison): List<LegendItem> =
     if (comparison.hadPrevious) {
         listOf(
-            LegendItem(LedChangeColors.Kept, "Already found", comparison.count(LedChange.KEPT)),
+            LegendItem(LedChangeColors.KeptOnRescan, "Already found", comparison.count(LedChange.KEPT)),
             LegendItem(LedChangeColors.New, "Newly found", comparison.count(LedChange.NEW)),
             LegendItem(LedChangeColors.Moved, "Relocated", comparison.count(LedChange.MOVED)),
             LegendItem(LedChangeColors.Missing, "Still missing", comparison.missing)
@@ -154,14 +159,21 @@ fun ScanResultPage(
         }
 
         val changeByIndex = comparison.changes
+        val isRescan = comparison.hadPrevious
         TreeMapView(
             cloud = cloud,
-            ledColor = { LedChangeColors.of(changeByIndex.getOrNull(it.index)) },
+            ledColor = { LedChangeColors.of(changeByIndex.getOrNull(it.index), isRescan) },
+            // On a rescan the changed LEDs are the news: drawn larger and on top of the rest.
+            highlight = if (isRescan) {
+                { changeByIndex.getOrNull(it.index).let { c -> c == LedChange.NEW || c == LedChange.MOVED } }
+            } else {
+                null
+            },
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("scan_result_3d")
         )
         LedStripStatusBar(
             cloud = cloud,
-            colorOf = { LedChangeColors.of(changeByIndex.getOrNull(it)) }
+            colorOf = { LedChangeColors.of(changeByIndex.getOrNull(it), isRescan) }
         )
         LedLegend(changeLegend(comparison), modifier = Modifier.testTag("scan_result_legend"))
         Text(

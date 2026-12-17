@@ -1179,3 +1179,10 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
 - **Change**: found/measured green is one step darker (`#16A34A`, `LedStatusColors.Measured`), which also changes the tree strip, the 3D tree map, the Trees page legend and the scan guide views. Newly found blue is a deeper blue (`#2563EB`, `LedChangeColors.New`), used on the rescan result page. Estimated purple, relocated amber and not-found red are unchanged.
 - **Tests**: `ScanResultPageTest`, `ScanScreenTest` and `TreesScreenTest` pass.
 - **Not yet checked on the phone** in a rescan.
+
+### 6.69 Rescan Result: Changed LEDs Drawn Larger and on Top, Already Found LEDs Dark (2026-12-17)
+
+- **Why**: even after 6.68 the user found the new LEDs hard to see on the rescan result's 3D view. Rendering that page from the phone's last three takes (2026-12-16 16:56, 16:58 and 17:05; the 16:58 rescan found 6 new and 3 relocated among 589 already found) showed why: each LED's core is drawn 35% toward white, which turned both the green and the blue into similar pale dots of the same size, and the few blue ones were drawn behind the greens in front of them.
+- **Change**: on a rescan, already found LEDs use a darker green (`#15803D`, `LedChangeColors.KeptOnRescan`) in the 3D view, the strip and the legend. `TreeMapView` takes a `highlight`: the rescan page highlights new and relocated LEDs, which are drawn 1.5× larger with a wide glow, on top of all the others; the rest are drawn flat (no whitening, faint glow). The first scan's result page and the other views are unchanged (the user found them fine).
+- **Tests**: `ScanResultPageTest.alreadyFoundLedsAreDarkerOnARescanThanOnAFirstScan`; `ScanScreenshotTest` adds `scan_rescan_result.png` (a made-up rescan of the demo tree). All app unit tests pass.
+- **Not yet checked on the phone** in a rescan (the build is installed).

@@ -94,4 +94,11 @@ class ScanResultPageTest {
     fun missingLedsArePurpleAsTheSavedTreeShowsThem() {
         assertEquals(com.x3dled.app.ui.components.LedStatusColors.Estimated, LedChangeColors.of(LedChange.MISSING))
     }
+
+    @Test
+    fun alreadyFoundLedsAreDarkerOnARescanThanOnAFirstScan() {
+        assertEquals(com.x3dled.app.ui.components.LedStatusColors.Measured, LedChangeColors.of(LedChange.KEPT))
+        assertEquals(LedChangeColors.KeptOnRescan, LedChangeColors.of(LedChange.KEPT, rescan = true))
+        assertEquals(LedChangeColors.New, LedChangeColors.of(LedChange.NEW, rescan = true))
+    }
 }

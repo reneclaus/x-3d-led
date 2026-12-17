@@ -46,13 +46,16 @@ import kotlin.math.sin
  *
  * The wall is always the half cylinder on the far side of the tree from the camera, and the base
  * fades out when the camera goes below it. LEDs are colored by status, or by [ledColor] when given;
- * those not measured (estimated) glow more and get a dashed ring so they stand out.
+ * those not measured (estimated) glow more and get a dashed ring so they stand out. With
+ * [highlight], the LEDs it picks are drawn larger and on top of the rest, and the rest are drawn
+ * flat and dim (the colors untouched, no whitening), so a few changed LEDs show among hundreds.
  */
 @Composable
 fun TreeMapView(
     cloud: LedCloud,
     modifier: Modifier = Modifier,
-    ledColor: ((LedPoint) -> Color)? = null
+    ledColor: ((LedPoint) -> Color)? = null,
+    highlight: ((LedPoint) -> Boolean)? = null
 ) {
     var azimuth by remember { mutableFloatStateOf(TreeStage.DEFAULT_AZIMUTH) }
     var elevation by remember { mutableFloatStateOf(TreeStage.DEFAULT_ELEVATION) }
@@ -93,7 +96,7 @@ fun TreeMapView(
             drawRect(Brush.verticalGradient(listOf(Color(0xFF111A26), Color(0xFF0A1018))))
             if (stage == null) return@Canvas
             val view = stage.view(size.width, size.height, azimuth, elevation, zoom, pan)
-            drawStage(stage, view, cloud.leds, ledColor)
+            drawStage(stage, view, cloud.leds, ledColor, highlight)
         }
         if (stage == null) {
             Text(
@@ -315,7 +318,8 @@ private fun DrawScope.drawStage(
     stage: TreeStage,
     view: TreeStage.View,
     leds: List<LedPoint>,
-    ledColor: ((LedPoint) -> Color)?
+    ledColor: ((LedPoint) -> Color)?,
+    highlight: ((LedPoint) -> Boolean)?
 ) {
     val p = FloatArray(3)
     val q = FloatArray(3)
@@ -378,7 +382,9 @@ private fun DrawScope.drawStage(
             ok[i] = true
         }
     }
-    val order = (0 until n).filter { ok[it] }.sortedByDescending { ds[it] }
+    val lit = BooleanArray(n) { highlight?.invoke(placed[it]) ?: false }
+    // Back to front, highlighted LEDs after all the others.
+    val order = (0 until n).filter { ok[it] }.sortedWith(compareBy<Int> { lit[it] }.thenByDescending { ds[it] })
     val near = stage.cameraDistance - stage.baseRadius
     val dashed = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.5.dp.toPx()))
     val minR = 1.6.dp.toPx()
@@ -388,15 +394,21 @@ private fun DrawScope.drawStage(
         val led = placed[i]
         val base = ledColor?.invoke(led) ?: LedStatusColors.of(led.status)
         val estimated = led.status != LedStatus.MEASURED
-        val r = (0.012f * view.focalPx / ds[i]).coerceIn(minR, maxR)
+        val dim = highlight != null && !lit[i]
+        val r = (0.012f * view.focalPx / ds[i]).coerceIn(minR, maxR) * (if (lit[i]) 1.5f else 1f)
         // Farther LEDs a little dimmer, for depth.
         val far = ((ds[i] - near) / (2 * stage.baseRadius)).toFloat().coerceIn(0f, 1f)
         val fade = 1f - 0.3f * far
         val c = Offset(xs[i], ys[i])
-        val glowR = r * (if (estimated) 4.2f else 2.6f)
+        val glowR = r * (if (estimated || lit[i]) 4.2f else 2.6f)
+        val glowAlpha = when {
+            estimated || lit[i] -> 0.55f
+            dim -> 0.12f
+            else -> 0.30f
+        }
         drawCircle(
             Brush.radialGradient(
-                listOf(base.copy(alpha = (if (estimated) 0.55f else 0.30f) * fade), Color.Transparent),
+                listOf(base.copy(alpha = glowAlpha * fade), Color.Transparent),
                 center = c,
                 radius = glowR
             ),
@@ -411,7 +423,7 @@ private fun DrawScope.drawStage(
                 style = Stroke(width = ringStroke, pathEffect = dashed)
             )
         }
-        drawCircle(lerp(base, Color.White, 0.35f).copy(alpha = fade), radius = r, center = c)
+        drawCircle((if (dim) base else lerp(base, Color.White, 0.35f)).copy(alpha = fade), radius = r, center = c)
     }
 }
 
