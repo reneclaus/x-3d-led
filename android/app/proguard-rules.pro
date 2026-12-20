@@ -4,9 +4,9 @@
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.x3dled.core.model.** { *; }
--keep,includedescriptorclasses class com.x3dled.core.anim.** { *; }
--keep,includedescriptorclasses class com.x3dled.app.data.** { *; }
+-keep,includedescriptorclasses class com.reneclaus.x3dled.core.model.** { *; }
+-keep,includedescriptorclasses class com.reneclaus.x3dled.core.anim.** { *; }
+-keep,includedescriptorclasses class com.reneclaus.x3dled.app.data.** { *; }
 
 # Keep OkHttp / Conscrypt optional platform reflection warnings quiet
 -dontwarn okhttp3.**

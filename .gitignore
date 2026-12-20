@@ -248,3 +248,6 @@ android/*/bin/
 # Simulator generated datasets & artifacts
 sim/output/
 sim/datasets/
+
+# Local Claude Code instructions
+CLAUDE.local.md

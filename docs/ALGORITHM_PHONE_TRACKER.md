@@ -412,6 +412,10 @@ Pixel 8a takes about 80 ms with the GPU scorer and voter (HISTORY 6.42).
 
 ## Tools
 
+The real scan take and phone recording tools **need your own scans** (no recordings are in the
+repository). The simulator runs on any tree map, such as
+`android/core/src/test/resources/phonetrack/tree-dec10.json`.
+
 - **Simulator**: `./gradlew :core:runTrackSim --args="<tree.json> [--scenario mixed|wave|walk|close|fast|all]
   [--seconds S] [--seeds N] [--fps F] [--no-color] [--search-delay ms|measured]
   [--tilt deg] [--map-err m] [--latency ms] [--content flashlight|slice|gif|target|seek]"`.
@@ -428,8 +432,8 @@ Pixel 8a takes about 80 ms with the GPU scorer and voter (HISTORY 6.42).
 - **Search diagnostics** (environment, for replays and the simulator): `PL_DEBUG=1` prints the
   search's stage timings and seeds, `PL_TILT=1` each fix's tilt residual, and
   `PL_TRUTH=az,d,h,yawDeg` what the Hough vote made of a known pose.
-- **On the phone**: the debug APK's `com.x3dled.app.bench.PoseScorerBench` times the search with
+- **On the phone**: the debug APK's `com.reneclaus.x3dled.app.bench.PoseScorerBench` times the search with
   the CPU and GPU scorers (`adb push` the APK to `/data/local/tmp`, then
-  `CLASSPATH=/data/local/tmp/app-debug.apk app_process / com.x3dled.app.bench.PoseScorerBench`).
+  `CLASSPATH=/data/local/tmp/app-debug.apk app_process / com.reneclaus.x3dled.app.bench.PoseScorerBench`).
 - `adb logcat -s PhoneTracker` prints fps, track and search times, latency and mode.
 - `TrackSimTest` runs the simulator in the unit tests.

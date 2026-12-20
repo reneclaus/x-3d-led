@@ -31,40 +31,40 @@ tasks.test {
 tasks.register<JavaExec>("runWledSmoke") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.WledSmokeMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.WledSmokeMain")
 }
 
 tasks.register<JavaExec>("runAnimSmoke") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.AnimSmokeMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.AnimSmokeMain")
 }
 
 tasks.register<JavaExec>("runTrackSim") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.TrackSimMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.TrackSimMain")
     maxHeapSize = "2g"
 }
 
 tasks.register<JavaExec>("runTrackReplay") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.TrackReplayMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.TrackReplayMain")
     maxHeapSize = "2g"
 }
 
 tasks.register<JavaExec>("runTrackScan") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.TrackScanMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.TrackScanMain")
     maxHeapSize = "3g"
 }
 
 tasks.register<JavaExec>("runColorScan") {
     group = "application"
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.x3dled.core.cli.ColorScanMain")
+    mainClass.set("com.reneclaus.x3dled.core.cli.ColorScanMain")
     maxHeapSize = "3g"
     // e.g. -PcsJvmArgs="-XX:StartFlightRecording=filename=cs.jfr,settings=profile" for profiling
     (findProperty("csJvmArgs") as String?)?.let { jvmArgs(it.split(" ")) }

@@ -14,11 +14,13 @@ import numpy as np
 # Fit on the 2026-12-09 strip-timing take (whole strip one color, 1080p, AWB locked, Pixel 8a,
 # WS2812 at level 110, green gain 0.55): 0.28% error on 400k clean observations.
 DEFAULT_MU = np.array([[0.7086, 0.1493], [0.1714, 0.5121], [0.1004, 0.0967]])
-DEFAULT_COV = np.array([
-    [[0.003398, -0.001618], [-0.001618, 0.000949]],
-    [[0.008446, -0.010770], [-0.010770, 0.015454]],
-    [[0.003009, 0.002684], [0.002684, 0.003381]],
-])
+DEFAULT_COV = np.array(
+    [
+        [[0.003398, -0.001618], [-0.001618, 0.000949]],
+        [[0.008446, -0.010770], [-0.010770, 0.015454]],
+        [[0.003009, 0.002684], [0.002684, 0.003381]],
+    ]
+)
 
 
 def chroma(rgb: np.ndarray) -> np.ndarray:
@@ -51,8 +53,9 @@ class ColorModel:
         for c in range(3):
             ic = np.linalg.inv(self.cov[c])
             d = x - self.mu[c]
-            out[:, c] = (-0.5 * np.einsum('ni,ij,nj->n', d, ic, d)
-                         - 0.5 * np.log(np.linalg.det(self.cov[c])))
+            out[:, c] = -0.5 * np.einsum("ni,ij,nj->n", d, ic, d) - 0.5 * np.log(
+                np.linalg.det(self.cov[c])
+            )
         return out
 
     def log_posterior(self, x: np.ndarray, outlier: float = 0.02) -> np.ndarray:

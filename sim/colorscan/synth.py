@@ -53,8 +53,7 @@ def synth_take(cfg: SynthConfig | None = None) -> tuple[Take, np.ndarray]:
     """Returns (take, true LED positions (n, 3))."""
     cfg = cfg or SynthConfig()
     rng = np.random.default_rng(cfg.seed)
-    tree = generate_tree(led_count=cfg.led_count, height_m=1.6, base_radius_m=0.55,
-                         seed=cfg.seed)
+    tree = generate_tree(led_count=cfg.led_count, height_m=1.6, base_radius_m=0.55, seed=cfg.seed)
     P = tree.positions
     n_frames = int(cfg.seconds * cfg.fps)
     t0 = 10_000_000_000
@@ -81,15 +80,23 @@ def synth_take(cfg: SynthConfig | None = None) -> tuple[Take, np.ndarray]:
         # symbol on show at the middle of the exposure
         k = np.searchsorted(send + cfg.latency_ms * 1e6, frame_t[f] + cfg.exposure_ms * 5e5) - 1
         sym = symbols[np.clip(k, 0, n_steps - 1), idx] - 1
-        ch = model.mu[sym] + np.einsum('nij,nj->ni', chol[sym], rng.normal(size=(len(idx), 2)))
+        ch = model.mu[sym] + np.einsum("nij,nj->ni", chol[sym], rng.normal(size=(len(idx), 2)))
         ch = np.clip(ch, 0.01, 0.98)
         b = np.clip(1 - ch.sum(1), 0.01, None)
         rgb = np.column_stack([ch, b]) * 200
         uvn = uv[idx] + rng.normal(0, cfg.px_noise, size=(len(idx), 2))
         blobs.append(np.column_stack([uvn, rgb]))
     take = Take(
-        name='synthetic', meta={'camera': {'highSpeed': False, 'fps': cfg.fps}},
-        frame_t_ns=frame_t, frame_exposure_ns=np.full(n_frames, cfg.exposure_ms * 1e6),
-        frame_K=np.repeat(K[None], n_frames, axis=0), dist=np.zeros(5), skew_ns=0.0,
-        blobs=blobs, send_ns=send, symbols=symbols, source='synthetic')
+        name="synthetic",
+        meta={"camera": {"highSpeed": False, "fps": cfg.fps}},
+        frame_t_ns=frame_t,
+        frame_exposure_ns=np.full(n_frames, cfg.exposure_ms * 1e6),
+        frame_K=np.repeat(K[None], n_frames, axis=0),
+        dist=np.zeros(5),
+        skew_ns=0.0,
+        blobs=blobs,
+        send_ns=send,
+        symbols=symbols,
+        source="synthetic",
+    )
     return take, P

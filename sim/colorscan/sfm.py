@@ -43,7 +43,7 @@ class SfmConfig:
 
 @dataclass
 class SfmResult:
-    poses: dict = field(default_factory=dict)   # kf -> (rvec(3), tvec(3))
+    poses: dict = field(default_factory=dict)  # kf -> (rvec(3), tvec(3))
     points: dict = field(default_factory=dict)  # led -> X(3)
     residual_px: np.ndarray = None
     keyframes: int = 0
@@ -93,8 +93,8 @@ def bundle_adjust(poses, points, obs, huber, fix=None, max_nfev=60):
     x0 = np.concatenate([np.concatenate(poses[k]) for k in kfs] + [points[k] for k in leds])
 
     def fun(x):
-        cams = x[:nc * 6].reshape(nc, 6)
-        P = x[nc * 6:].reshape(-1, 3)
+        cams = x[: nc * 6].reshape(nc, 6)
+        P = x[nc * 6 :].reshape(-1, 3)
         Y = _rotate(cams[ci, :3], P[pi]) + cams[ci, 3:]
         return (Y[:, :2] / Y[:, 2:3] - xo).ravel()
 
@@ -107,11 +107,19 @@ def bundle_adjust(poses, points, obs, huber, fix=None, max_nfev=60):
         A[2 * i, nc * 6 + pi * 3 + s] = 1
         A[2 * i + 1, nc * 6 + pi * 3 + s] = 1
     if fix is not None and fix in kmap:
-        A[:, kmap[fix] * 6:kmap[fix] * 6 + 6] = 0
-    res = least_squares(fun, x0, jac_sparsity=A, loss='huber', f_scale=huber, x_scale='jac',
-                        method='trf', max_nfev=max_nfev)
-    cams = res.x[:nc * 6].reshape(nc, 6)
-    P = res.x[nc * 6:].reshape(-1, 3)
+        A[:, kmap[fix] * 6 : kmap[fix] * 6 + 6] = 0
+    res = least_squares(
+        fun,
+        x0,
+        jac_sparsity=A,
+        loss="huber",
+        f_scale=huber,
+        x_scale="jac",
+        method="trf",
+        max_nfev=max_nfev,
+    )
+    cams = res.x[: nc * 6].reshape(nc, 6)
+    P = res.x[nc * 6 :].reshape(-1, 3)
     for k in kfs:
         poses[k] = (cams[kmap[k], :3].copy(), cams[kmap[k], 3:].copy())
     for k in leds:
@@ -119,20 +127,28 @@ def bundle_adjust(poses, points, obs, huber, fix=None, max_nfev=60):
     return np.linalg.norm(fun(res.x).reshape(-1, 2), axis=1)
 
 
-def reconstruct(per_kf: dict, fx: float, cfg: SfmConfig | None = None,
-                log=print) -> SfmResult | None:
+def reconstruct(
+    per_kf: dict, fx: float, cfg: SfmConfig | None = None, log=print
+) -> SfmResult | None:
     cfg = cfg or SfmConfig()
-    per_kf = {k: (np.asarray(v[0], np.int64), np.asarray(v[1], np.float64))
-              for k, v in per_kf.items() if len(v[0]) >= cfg.min_kf_leds}
+    per_kf = {
+        k: (np.asarray(v[0], np.int64), np.asarray(v[1], np.float64))
+        for k, v in per_kf.items()
+        if len(v[0]) >= cfg.min_kf_leds
+    }
     kf = sorted(per_kf)
     px = 1.0 / fx
     # ---- initial pair
     rng = np.random.default_rng(cfg.seed)
-    cand = [(a, b) for i, a in enumerate(kf) for b in kf[i + 1:i + 1 + cfg.init_max_kf_gap:3]
-            if b - a < 1_000_000]
+    cand = [
+        (a, b)
+        for i, a in enumerate(kf)
+        for b in kf[i + 1 : i + 1 + cfg.init_max_kf_gap : 3]
+        if b - a < 1_000_000
+    ]
     rng.shuffle(cand)
     best = None
-    for a, b in cand[:cfg.init_candidates]:
+    for a, b in cand[: cfg.init_candidates]:
         la, xa = per_kf[a]
         lb, xb = per_kf[b]
         com, ia, ib = np.intersect1d(la, lb, return_indices=True)
@@ -148,17 +164,18 @@ def reconstruct(per_kf: dict, fx: float, cfg: SfmConfig | None = None,
         good = inl2[:, 0] > 0
         if good.sum() < 25:
             continue
-        X = triangulate(np.hstack([np.eye(3), np.zeros((3, 1))]), np.hstack([R, t]),
-                        p1[good], p2[good])
+        X = triangulate(
+            np.hstack([np.eye(3), np.zeros((3, 1))]), np.hstack([R, t]), p1[good], p2[good]
+        )
         ang = np.median(ray_angle_deg(np.zeros(3), (-R.T @ t).ravel(), X))
         score = good.sum() * min(ang, 8.0)
         if best is None or score > best[0]:
             best = (score, a, b, R, t, com[good], X, ang)
     if best is None:
-        log('sfm: no initial pair')
+        log("sfm: no initial pair")
         return None
     _, a, b, R, t, com, X, ang = best
-    log(f'sfm: init pair {a},{b}: {len(com)} LEDs, median angle {ang:.1f} deg')
+    log(f"sfm: init pair {a},{b}: {len(com)} LEDs, median angle {ang:.1f} deg")
     out = SfmResult(keyframes=len(kf))
     poses, pts = out.poses, out.points
     poses[a] = (np.zeros(3), np.zeros(3))
@@ -203,21 +220,27 @@ def reconstruct(per_kf: dict, fx: float, cfg: SfmConfig | None = None,
     last_ba = len(poses)
     while remaining:
         reg = 0
-        order = sorted(((sum(int(led) in pts for led in per_kf[f][0]), f) for f in remaining),
-                       reverse=True)
+        order = sorted(
+            ((sum(int(led) in pts for led in per_kf[f][0]), f) for f in remaining), reverse=True
+        )
         for nknown, f in order:
             if nknown < 8:
                 break
             ls, xs = per_kf[f]
             m = np.array([int(led) in pts for led in ls])
             obj = np.array([pts[int(led)] for led in ls[m]])
-            ok, rv, tv, inl = cv2.solvePnPRansac(obj, xs[m], np.eye(3), None,
-                                                 reprojectionError=cfg.pnp_px * px,
-                                                 iterationsCount=300, flags=cv2.SOLVEPNP_EPNP)
+            ok, rv, tv, inl = cv2.solvePnPRansac(
+                obj,
+                xs[m],
+                np.eye(3),
+                None,
+                reprojectionError=cfg.pnp_px * px,
+                iterationsCount=300,
+                flags=cv2.SOLVEPNP_EPNP,
+            )
             if not ok or inl is None or len(inl) < max(8, 0.5 * m.sum()):
                 continue
-            rv, tv = cv2.solvePnPRefineLM(obj[inl[:, 0]], xs[m][inl[:, 0]], np.eye(3), None,
-                                          rv, tv)
+            rv, tv = cv2.solvePnPRefineLM(obj[inl[:, 0]], xs[m][inl[:, 0]], np.eye(3), None, rv, tv)
             poses[f] = (rv.ravel(), tv.ravel())
             remaining.remove(f)
             reg += 1
@@ -234,17 +257,25 @@ def reconstruct(per_kf: dict, fx: float, cfg: SfmConfig | None = None,
     for f, led, x in obs_all:
         if f in poses and led in pts:
             per_led.setdefault(led, []).append(
-                np.linalg.norm(project(poses[f][0], poses[f][1], pts[led])[0][0] - x))
+                np.linalg.norm(project(poses[f][0], poses[f][1], pts[led])[0][0] - x)
+            )
     for led, es in per_led.items():
         if np.median(es) > cfg.final_px * px:
             del pts[led]
-    kept = [(f, led, x) for f, led, x in obs_all if f in poses and led in pts and
-            np.linalg.norm(project(poses[f][0], poses[f][1], pts[led])[0][0] - x)
-            < 2 * cfg.final_px * px]
+    kept = [
+        (f, led, x)
+        for f, led, x in obs_all
+        if f in poses
+        and led in pts
+        and np.linalg.norm(project(poses[f][0], poses[f][1], pts[led])[0][0] - x)
+        < 2 * cfg.final_px * px
+    ]
     r = bundle_adjust(poses, pts, kept, cfg.huber_px * px, fix=a)
     out.residual_px = r * fx
-    log(f'sfm: registered {len(poses)}/{len(kf)} keyframes, {len(pts)} LEDs, residual px '
-        f'p50/p90 {np.percentile(out.residual_px, [50, 90]).round(2) if len(r) else "-"}')
+    log(
+        f"sfm: registered {len(poses)}/{len(kf)} keyframes, {len(pts)} LEDs, residual px "
+        f"p50/p90 {np.percentile(out.residual_px, [50, 90]).round(2) if len(r) else '-'}"
+    )
     return out
 
 
@@ -266,7 +297,7 @@ def align_to(points: dict, ref: dict, inlier_m: float = 0.05, iters: int = 500, 
     Returns (errors (n,), ids (n,), (s, R, t))."""
     ids = np.array(sorted(set(points) & set(ref)))
     if len(ids) < 4:
-        raise ValueError('need at least 4 shared LEDs')
+        raise ValueError("need at least 4 shared LEDs")
     A = np.array([points[i] for i in ids])
     B = np.array([ref[i] for i in ids])
     rng = np.random.default_rng(seed)

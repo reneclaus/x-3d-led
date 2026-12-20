@@ -9,6 +9,8 @@ in older entries may no longer exist.
   measurements behind them.
 - How the current algorithms work: [ALGORITHM_SCAN.md](ALGORITHM_SCAN.md) and
   [ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md).
+- `<captures>/` is the maintainer's folder of recordings of their tree. It is not part of the
+  repository.
 
 This file was `DECISIONS.md` until 2026-12-14. Entry numbers are unchanged, so "DECISIONS 6.xx" in
 older commit messages and comments means entry 6.xx here. New entries go at the end with the next
@@ -217,7 +219,7 @@ below. Both were committed as "DECISIONS 6.38".
 
 ### 6.14 Bright-Room Simulator (`living_room_bright`), Coded Reflections & Point-Energy Sync Calibration
 - **Decisions**:
-  1. Extended [camera_sim.py](file:///workspaces/x-3d-led/sim/camera_sim.py) & [faults.py](file:///workspaces/x-3d-led/sim/faults.py) with ray-projected 3D lit walls and white bookshelf cubbies (`bright_room_walls`), 3D specular reflections coupled to the nearest LED's 16-slot codeword (`coded_reflections`), idle glow (`idle_glow_fraction`), and active-flash luma scaling (`active_luma_scale`), adding a new `living_room_bright` benchmark profile.
+  1. Extended `sim/camera_sim.py` & `sim/faults.py` (since removed) with ray-projected 3D lit walls and white bookshelf cubbies (`bright_room_walls`), 3D specular reflections coupled to the nearest LED's 16-slot codeword (`coded_reflections`), idle glow (`idle_glow_fraction`), and active-flash luma scaling (`active_luma_scale`), adding a new `living_room_bright` benchmark profile.
   2. Running `living_room_bright` exposed that bright ceiling/floor tilt and room illumination during the calibration preamble could overwhelm whole-frame `meanLuma` cross-correlation (`85 ms` / `61 ms` vs `25 ms` true). Added `SyncLatencyCalibrator.computePointEnergy` (localized `c - 4neighborAvg - 25` high-pass energy) used automatically when `frameLoader` is supplied in both `ReconstructionPipeline` and `ScanOrchestrator` live calibration.
   3. Added a closed-loop multi-rotation bright-wall + reflection live tracker test in `RescanGuidanceTest` and a `> 512`-blob + panning OOB border parity test in `GlBlobExtractorInstrumentedTest`.
 
@@ -295,7 +297,7 @@ below. Both were committed as "DECISIONS 6.38".
 - **Status**: Verified on the phone 2026-12-09; eight takes recorded against the real tree (results in 6.22).
 
 ### 6.22 Phase 0 Results: 1080p60 Manual Exposure + Always-On RGB Color Code + Own SfM
-- **Data**: eight Lab takes of the real tree (2026-12-09, unchanged since Tree6), pulled to `/wsl_storage/one-wire-hub/captures/lab-2026-12-09/` with the analysis scripts in `analysis/scripts`. Every video frame was re-detected offline with a NumPy copy of the GPU detector plus extra color features. On frames both saw, the offline blobs match the live `blobs.bin` blobs one for one (median 0.13 px), so H.264 compression does not disturb positions. Video timestamps align to sensor time within 0.1–0.6 ms. Correctness was judged three ways: whole-strip colors (strip-timing takes), self-consistency (short decode windows against the same track's long decode) and 3D (our reconstruction aligned to Tree6).
+- **Data**: eight Lab takes of the real tree (2026-12-09, unchanged since Tree6), pulled to `<captures>/lab-2026-12-09/` with the analysis scripts in `analysis/scripts`. Every video frame was re-detected offline with a NumPy copy of the GPU detector plus extra color features. On frames both saw, the offline blobs match the live `blobs.bin` blobs one for one (median 0.13 px), so H.264 compression does not disturb positions. Video timestamps align to sensor time within 0.1–0.6 ms. Correctness was judged three ways: whole-strip colors (strip-timing takes), self-consistency (short decode windows against the same track's long decode) and 3D (our reconstruction aligned to Tree6).
 - **Camera**:
   - High-speed sessions (120/240 fps) ignore the exposure request: auto exposure with −2 EV locks at the full frame time (8.05 ms at 120 fps, 4.0 ms at 240) and only lowers ISO. LEDs saturate (35–65% of bright blobs), glow spreads onto the foliage, and a walk detects about 450 blobs per frame for about 300 lit LEDs.
   - A normal 1080p60 session honors manual exposure exactly (0.24–8 ms at ISO 400), and the live GPU pipeline processes every frame (59.97 fps).
@@ -353,7 +355,7 @@ below. Both were committed as "DECISIONS 6.38".
   - Merging a color scan into an existing profile (`CloudMerger`).
 
 ### 6.24 First Live Color Scan (2026-12-10)
-- **Take**: `lab_20261210_083837_colorscan`, 79 s, saved to `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/`.
+- **Take**: `lab_20261210_083837_colorscan`, 79 s, saved to `<captures>/lab-2026-12-10/`.
 - **Result**:
   - On the phone: 598/600 LEDs identified, all 773 keyframes registered, 585 LEDs placed. The solve took 78 s (9 s on the desktop, with the same result).
   - Against Tree6: 0.41 cm median, 92% within 3 cm, 96.5% within 8 cm, scale 1% off, up 0.8° off.
@@ -426,7 +428,7 @@ below. Both were committed as "DECISIONS 6.38".
   - Take 1 stored, then rescanned with take 3: 599 LEDs placed, identical to solving both takes directly (0.00 cm median), and 0.06 cm median / 3.5 cm worst against the reference. Take 1 alone placed 596. SfM took 9 s against 6 s for one take.
   - During the rescan replay, guidance flagged only LEDs 463 and 508.
   - Adding take 2 (thinned to 2400 keyframes) also gives 599 LEDs with the same accuracy, in 9.4 s.
-- **Existing trees**: a keyframe file built from all three 2026-12-10 takes is at `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/three_takes.kfs` (599 LEDs). It can be copied next to a profile of that tree to make it rescannable.
+- **Existing trees**: a keyframe file built from all three 2026-12-10 takes is at `<captures>/lab-2026-12-10/three_takes.kfs` (599 LEDs). It can be copied next to a profile of that tree to make it rescannable.
 
 ### 6.28 Real-Time 3D Localization During the Scan (2026-12-10)
 - **Request**: localize in 3D while scanning, ideally on the GPU, so that the scan can act on what is already placed.
@@ -505,7 +507,7 @@ below. Both were committed as "DECISIONS 6.38".
   - Whether the remaining lit LEDs are easy to spot.
 
 ### 6.30 First Phone Scans with the Live Map: Rescan Solve Failure Fixed (2026-12-10)
-- **What happened**: the user scanned a new tree (13:22, 69 s) and then rescanned it (13:24, 47 s). Both takes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1322/`, with the tree's profile and keyframes.
+- **What happened**: the user scanned a new tree (13:22, 69 s) and then rescanned it (13:24, 47 s). Both takes are in `<captures>/lab-2026-12-10/phone_1322/`, with the tree's profile and keyframes.
   - The first scan worked. 563 LEDs were localized live, and by the end only 175 LEDs were lit (150 anchors and 25 still to place). The seeded final solve took 10.2 s on the phone. 574 LEDs were placed, but LED 492 was 94 cm off, and the tip LEDs 37–45 were missing.
   - The rescan failed with "3D solve failed: Unexpected special floating-point value NaN".
 - **Causes**:
@@ -543,7 +545,7 @@ below. Both were committed as "DECISIONS 6.38".
   - A first-scan solve from scratch, the fallback, registers only two-thirds of the keyframes on dark-LED takes. Batch PnP struggles with 13–14 LEDs per keyframe where the live map, registering in time order, does not.
 
 ### 6.31 Afternoon Rescans: Sunlight False IDs, Seeded Rescan Solve, Dimming Removed, Code Options (2026-12-10)
-- **What happened**: two more rescans of the 13:22 tree, at 13:47 (48 s) and 13:49 (52 s), with afternoon sun falling near the tree. Takes and the resulting tree profile and keyframes are in `/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1347/`.
+- **What happened**: two more rescans of the 13:22 tree, at 13:47 (48 s) and 13:49 (52 s), with afternoon sun falling near the tree. Takes and the resulting tree profile and keyframes are in `<captures>/lab-2026-12-10/phone_1347/`.
   - After the first rescan, 22 LEDs still needed views; the phone solve took 57 s.
   - The second rescan, filming the top, found no new LEDs. It left 63 LEDs needing views, and its phone solve took 148 s.
 - **Causes**:
@@ -569,7 +571,7 @@ below. Both were committed as "DECISIONS 6.38".
   - Not implemented yet (PLAN Next 4). It changes `ColorCodePattern` and the decoder's window length, and needs a phone scan to validate.
 
 ### 6.32 Golay LED Code, Geometry-Gated Decoding, Solve Under a Foreground Service (2026-12-10)
-- **14:21 rescan** (`/wsl_storage/one-wire-hub/captures/lab-2026-12-10/phone_1421/`, build with 6.31): 599 of 600 LEDs placed, 0.15 cm median against the reference, including LED 508, which no earlier scan had placed. Only LED 463 is missing.
+- **14:21 rescan** (`<captures>/lab-2026-12-10/phone_1421/`, build with 6.31): 599 of 600 LEDs placed, 0.15 cm median against the reference, including LED 508, which no earlier scan had placed. Only LED 463 is missing.
   - The phone solve took 226 s. The same seeded solve took 11.5 s on the phone run outside the app (`app_process`), with the app's 512 MB heap limit. The user had probably switched apps while it ran: Android then runs a background app on the slow cores and soon freezes it.
 - **Foreground service for the solve** (`ScanSolveService`, `specialUse`): started when the solve starts (the app is in the foreground, the user just tapped Stop), stopped when it ends. It shows a notification and holds a partial wake lock. It is stopped through a stop action rather than `stopService`, so a very short solve cannot stop it before it has called `startForeground`.
 - **Golay code** (`ColorCodePattern`, `TernaryGolay`; `ColorScanSettings.code`, default `golay11`):
@@ -1232,3 +1234,14 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - Tests: `ColorCalibrationTest` (a string with green 3x as bright and shifted colors reaches the target and its colors are fitted; saturation; too few blobs; too dim), `ColorScanTest.decoderFindsLatenciesUpToAboutATenthOfASecond` (87 and 113 ms, no wrong LED first), `ColorScanTest.liveMapWaitsForRealParallaxWhenTheScanStartsByPanning` (130 of 130 registered; 33 without the angle check), `CameraPlanTest`, `ScanScreenTest.cameraFallbacksShowBeforeTheScanAndTheCalibrationWhileItRuns`, `TreeProfileStoreTest.scanColorsAreKeptWithTheTreeAndThroughARescanWithoutNewOnes`; screenshots `scan_camera_warnings.png`, `scan_calibrating.png`. All core and app unit tests pass; the debug APK builds.
 - **Not yet checked on the phone**: the calibration's timing (phases, settle time) and its levels on the real string, the camera plan on the Pixel 8a (expected: no warnings), and the scan start, now about 2–6 s later because of the calibration.
 
+
+### 6.74 Ready for Open Source: MIT License, User README, Setup Script, New Application ID (2026-12-20)
+
+- **Why**: the repository is to be published on GitHub. It had no license, its README was written for developers, its setup docs assumed the maintainer's devcontainer and data disk, and the application ID (`com.x3dled.app`) used a domain the project does not own.
+- **Change**:
+  - `LICENSE`: MIT. `pyproject.toml` declares it.
+  - `README.md` is now for people using the app: what it does, a flashing-lights warning (the scan's 30 Hz RGB code and strobing animations), what is needed, WLED setup, scanning and playing, privacy (nothing leaves the phone and the local network), status. The developer README moved to `docs/README.md`, with a short contributing section.
+  - `scripts/setup.sh` checks for and, asking first, installs JDK 17 (apt, Homebrew or a Temurin download), the Android SDK (command-line tools, platform-tools, android-35, build-tools 35.0.0; Google's licenses shown for acceptance) and uv with `.venv`; `--check` only reports, `--yes` installs without asking. It replaces `scripts/verify-env.sh`. `DEV_SETUP.md` is rewritten around it, for Linux, macOS and WSL2, with USB and wireless ADB.
+  - Application ID `com.reneclaus.x3dled`; Kotlin packages `com.reneclaus.x3dled.app` and `com.reneclaus.x3dled.core` (namespace `com.reneclaus.x3dled.app`). `adb run-as` commands in the docs and the scan page use the new ID. Installed on a phone, this is a new app beside the old one; trees saved in the old app stay there.
+  - Docs: the maintainer's data paths are replaced (`<captures>/` in this file); the replay tools are labeled as needing your own scans (none are in the repository; the simulator runs on the bundled `tree-dec10.json`); ktlint, which was never enforced, is no longer mentioned; `CLAUDE.md` became the untracked `CLAUDE.local.md`.
+- **Verification**: all core and app unit tests pass after the rename, Android Lint passes, the debug APK builds; pytest and ruff pass (`ruff format` applied to `sim/`, 11 files, formatting only). `setup.sh --check` reports everything on the devcontainer, and `setup.sh --yes` installed a working Android SDK into an empty folder; the Temurin 17 download it uses unpacks to a working JDK.

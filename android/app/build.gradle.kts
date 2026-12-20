@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.x3dled.app"
+    namespace = "com.reneclaus.x3dled.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.x3dled.app"
+        applicationId = "com.reneclaus.x3dled"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

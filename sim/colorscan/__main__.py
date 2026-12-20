@@ -15,8 +15,8 @@ import os
 
 # Bundle adjustment through SciPy otherwise starts one BLAS thread per core (32 here), which
 # oversubscribes the machine for little gain. Must be set before NumPy is imported.
-for _var in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
-    os.environ.setdefault(_var, '4')
+for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "4")
 
 import argparse
 import json
@@ -32,10 +32,10 @@ from sim.colorscan.take import load_take
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('takes', nargs='+', type=Path)
-    ap.add_argument('--truth', type=Path)
-    ap.add_argument('--out', type=Path)
-    ap.add_argument('--no-calibrate', action='store_true')
+    ap.add_argument("takes", nargs="+", type=Path)
+    ap.add_argument("--truth", type=Path)
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--no-calibrate", action="store_true")
     a = ap.parse_args(argv)
     takes = [load_take(d) for d in a.takes]
     per_kf = {}
@@ -45,22 +45,28 @@ def main(argv=None) -> int:
     res = reconstruct(per_kf, float(np.median([tk.fx for tk in takes])))
     if res is None:
         return 1
-    report = {'leds': len(res.points), 'keyframes_registered': len(res.poses),
-              'keyframes': res.keyframes}
+    report = {
+        "leds": len(res.points),
+        "keyframes_registered": len(res.poses),
+        "keyframes": res.keyframes,
+    }
     pts = res.points
     if a.truth:
         ref = {int(k): np.array(v) for k, v in json.loads(a.truth.read_text()).items()}
         e, ids, (s, R, t) = align_to(pts, ref)
         pts = {k: s * R @ v + t for k, v in pts.items()}
-        report.update(with_truth=len(ids), median_cm=round(float(np.median(e)) * 100, 2),
-                      within_3cm=round(float(np.mean(e < 0.03)), 3),
-                      within_8cm=round(float(np.mean(e < 0.08)), 3),
-                      without_truth=sorted(int(k) for k in set(res.points) - set(ref)))
+        report.update(
+            with_truth=len(ids),
+            median_cm=round(float(np.median(e)) * 100, 2),
+            within_3cm=round(float(np.mean(e < 0.03)), 3),
+            within_8cm=round(float(np.mean(e < 0.08)), 3),
+            without_truth=sorted(int(k) for k in set(res.points) - set(ref)),
+        )
     print(json.dumps(report))
     if a.out:
         a.out.write_text(json.dumps({int(k): [float(x) for x in v] for k, v in pts.items()}))
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

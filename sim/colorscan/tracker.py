@@ -13,8 +13,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 
-def global_shift(prev: np.ndarray | None, cur: np.ndarray, r_coarse: float = 40.0,
-                 min_pairs: int = 8) -> np.ndarray:
+def global_shift(
+    prev: np.ndarray | None, cur: np.ndarray, r_coarse: float = 40.0, min_pairs: int = 8
+) -> np.ndarray:
     if prev is None or len(prev) < min_pairs or len(cur) < min_pairs:
         return np.zeros(2)
     d1, j1 = cKDTree(prev).query(cur, distance_upper_bound=r_coarse)
@@ -26,8 +27,9 @@ def global_shift(prev: np.ndarray | None, cur: np.ndarray, r_coarse: float = 40.
     return np.median(cur[idx] - prev[j1[idx]], axis=0)
 
 
-def track(frames: list[np.ndarray], r_tight: float = 5.0, r_coarse: float = 40.0,
-          max_gap: int = 3) -> tuple[list[np.ndarray], np.ndarray]:
+def track(
+    frames: list[np.ndarray], r_tight: float = 5.0, r_coarse: float = 40.0, max_gap: int = 3
+) -> tuple[list[np.ndarray], np.ndarray]:
     """frames: per frame (n_f, 2) blob positions. Returns per-frame track ids and the (F, 2)
     global shifts."""
     n = len(frames)
@@ -51,7 +53,7 @@ def track(frames: list[np.ndarray], r_tight: float = 5.0, r_coarse: float = 40.0
             pred = a_pos + (cum[f] - cum[a_f])
             d, j = cKDTree(pred).query(P, distance_upper_bound=r_tight)
             cand = np.where(d < r_tight)[0]
-            cand = cand[np.argsort(d[cand], kind='stable')]
+            cand = cand[np.argsort(d[cand], kind="stable")]
             used = np.zeros(len(a_id), bool)
             for i in cand:
                 if not used[j[i]]:

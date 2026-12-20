@@ -79,8 +79,21 @@ def read_blobs(path: Path, fields: list[str] | None = None) -> Blobs:
         arr = np.frombuffer(data, dtype="<f4", count=n * fpb, offset=off).reshape(n, fpb)
         off += nbytes
         frames.append(BlobFrame(t_ns, seq, n_det, flags, proc_ms, arr))
-    names = fields or ["u", "v", "peak", "blurPeak", "bg", "r", "g", "b", "area", "satCount",
-                       "hr", "hg", "hb"]
+    names = fields or [
+        "u",
+        "v",
+        "peak",
+        "blurPeak",
+        "bg",
+        "r",
+        "g",
+        "b",
+        "area",
+        "satCount",
+        "hr",
+        "hg",
+        "hb",
+    ]
     return Blobs(width, height, names[:fpb], frames)
 
 
@@ -91,16 +104,36 @@ def read_wled(path: Path) -> Wled:
     _ver, led_count = struct.unpack_from("<2i", data, 8)
     rec = 40 + led_count * 3
     n = (len(data) - 16) // rec
-    head = np.zeros(n, dtype=[("s0", "<i8"), ("s1", "<i8"), ("step", "<i8"), ("seg", "<i4"),
-                              ("pat", "<i4"), ("hz", "<f4"), ("frac", "<f4")])
+    head = np.zeros(
+        n,
+        dtype=[
+            ("s0", "<i8"),
+            ("s1", "<i8"),
+            ("step", "<i8"),
+            ("seg", "<i4"),
+            ("pat", "<i4"),
+            ("hz", "<f4"),
+            ("frac", "<f4"),
+        ],
+    )
     rgb = np.zeros((n, led_count, 3), dtype=np.uint8)
     for i in range(n):
         o = 16 + i * rec
         head[i] = struct.unpack_from("<3q2i2f", data, o)
         rgb[i] = np.frombuffer(data, dtype=np.uint8, count=led_count * 3, offset=o + 40).reshape(
-            led_count, 3)
-    return Wled(led_count, head["s0"], head["s1"], head["step"], head["seg"], head["pat"],
-                head["hz"], head["frac"], rgb)
+            led_count, 3
+        )
+    return Wled(
+        led_count,
+        head["s0"],
+        head["s1"],
+        head["step"],
+        head["seg"],
+        head["pat"],
+        head["hz"],
+        head["frac"],
+        rgb,
+    )
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -157,7 +190,8 @@ def summarize(rec_dir: Path) -> dict:
             pdt = np.diff(ts) / 1e6
             out["processed_fps"] = round(1000.0 / np.median(pdt), 2) if len(pdt) else None
             out["processed_gaps_gt_1.5x"] = (
-                int((pdt > 1.5 * np.median(pdt)).sum()) if len(pdt) else 0)
+                int((pdt > 1.5 * np.median(pdt)).sum()) if len(pdt) else 0
+            )
             out["blobs_per_frame_p10_50_90"] = [int(x) for x in np.percentile(nb, [10, 50, 90])]
             out["proc_ms_median_p95"] = [round(float(x), 2) for x in np.percentile(proc, [50, 95])]
             allb = np.concatenate([f.blobs for f in b.frames if len(f.blobs)]) if nb.sum() else None
@@ -166,9 +200,11 @@ def summarize(rec_dir: Path) -> dict:
                 if len(bright):
                     cls = classify_color(bright, idx)
                     out["bright_blob_color_share_RGBW"] = [
-                        round(float((cls == k).mean()), 3) for k in range(4)]
+                        round(float((cls == k).mean()), 3) for k in range(4)
+                    ]
                     out["bright_blob_saturated_share"] = round(
-                        float((bright[:, idx["satCount"]] > 0).mean()), 3)
+                        float((bright[:, idx["satCount"]] > 0).mean()), 3
+                    )
 
     wpath = rec_dir / "wled.bin"
     if wpath.exists():
@@ -180,17 +216,21 @@ def summarize(rec_dir: Path) -> dict:
                 m = w.segment == seg
                 d = np.diff(w.send_start_ns[m]) / 1e6
                 if len(d):
-                    per_seg.append({
-                        "segment": int(seg),
-                        "pattern": PATTERNS[int(w.pattern[m][0])],
-                        "hz": float(w.step_hz[m][0]),
-                        "steps": int(m.sum()),
-                        "interval_ms_median": round(float(np.median(d)), 3),
-                        "interval_ms_p1_p99": [
-                            round(float(x), 3) for x in np.percentile(d, [1, 99])],
-                        "send_ms_median": round(float(np.median(
-                            (w.send_end_ns[m] - w.send_start_ns[m]) / 1e6)), 3),
-                    })
+                    per_seg.append(
+                        {
+                            "segment": int(seg),
+                            "pattern": PATTERNS[int(w.pattern[m][0])],
+                            "hz": float(w.step_hz[m][0]),
+                            "steps": int(m.sum()),
+                            "interval_ms_median": round(float(np.median(d)), 3),
+                            "interval_ms_p1_p99": [
+                                round(float(x), 3) for x in np.percentile(d, [1, 99])
+                            ],
+                            "send_ms_median": round(
+                                float(np.median((w.send_end_ns[m] - w.send_start_ns[m]) / 1e6)), 3
+                            ),
+                        }
+                    )
             out["led_segments"] = per_seg
 
     imu = read_csv(rec_dir / "imu.csv")
@@ -203,8 +243,10 @@ def summarize(rec_dir: Path) -> dict:
         out["imu_hz"] = rates
 
     ev = read_csv(rec_dir / "events.csv")
-    out["events"] = [f"{(int(e['tNs']) - meta.get('startElapsedNs', 0)) / 1e9:7.2f}s "
-                     f"{e['type']}: {e['detail']}" for e in ev]
+    out["events"] = [
+        f"{(int(e['tNs']) - meta.get('startElapsedNs', 0)) / 1e9:7.2f}s {e['type']}: {e['detail']}"
+        for e in ev
+    ]
     for k in ("ledError", "cameraError", "pipelineError"):
         if summ.get(k) not in (None, ""):
             out[k] = summ[k]

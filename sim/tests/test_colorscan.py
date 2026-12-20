@@ -60,10 +60,10 @@ def test_decode_windows_finds_the_sent_led():
     logp[steps, sym[steps, led] - 1] = np.log(0.98)
     w = decode_windows(np.zeros(40, np.int64), steps, logp, sym, DecodeConfig(window=16))
     assert len(w) == 2
-    assert (w['led'] == led).all() and (w['margin'] > 10).all()
+    assert (w["led"] == led).all() and (w["margin"] > 10).all()
 
 
-@pytest.fixture(scope='module')
+@pytest.fixture(scope="module")
 def synthetic():
     take, truth = synth_take(SynthConfig())
     return take, truth
@@ -73,13 +73,13 @@ def test_synthetic_decode_is_correct(synthetic):
     take, _ = synthetic
     dec = decode_take(take, DecodeConfig(), calibrate=True, log=lambda *_: None)
     assert abs(dec.latency_ms - 23.0) <= 4.0
-    good = dec.windows[dec.windows['margin'] >= 10]
-    assert dec.stats['leds_identified'] > 0.8 * take.symbols.shape[1]
+    good = dec.windows[dec.windows["margin"] >= 10]
+    assert dec.stats["leds_identified"] > 0.8 * take.symbols.shape[1]
     # synthetic track ids are not LED ids; check each identified observation against geometry
     # instead via the end-to-end test. Here: no track decodes to two different LEDs.
     per_track = {}
     for r in good:
-        per_track.setdefault(int(r['tid']), set()).add(int(r['led']))
+        per_track.setdefault(int(r["tid"]), set()).add(int(r["led"]))
     multi = sum(len(s) > 1 for s in per_track.values())
     assert multi <= 0.01 * len(per_track)
 

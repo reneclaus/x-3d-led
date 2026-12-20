@@ -30,26 +30,40 @@ class DecodeConfig:
     frame_height: int = 1080
 
 
-WINDOW_DTYPE = [('tid', 'i8'), ('k0', 'i8'), ('k1', 'i8'), ('nsteps', 'i8'), ('led', 'i8'),
-                ('margin', 'f8'), ('score', 'f8')]
+WINDOW_DTYPE = [
+    ("tid", "i8"),
+    ("k0", "i8"),
+    ("k1", "i8"),
+    ("nsteps", "i8"),
+    ("led", "i8"),
+    ("margin", "f8"),
+    ("score", "f8"),
+]
 
 
-def sample_start_ns(frame_t_ns: np.ndarray, v: np.ndarray, skew_ns: float | np.ndarray,
-                    cfg: DecodeConfig) -> np.ndarray:
-    return (np.asarray(frame_t_ns, np.float64)
-            + cfg.row_skew_fraction * np.asarray(v, np.float64) / cfg.frame_height * skew_ns)
+def sample_start_ns(
+    frame_t_ns: np.ndarray, v: np.ndarray, skew_ns: float | np.ndarray, cfg: DecodeConfig
+) -> np.ndarray:
+    return (
+        np.asarray(frame_t_ns, np.float64)
+        + cfg.row_skew_fraction * np.asarray(v, np.float64) / cfg.frame_height * skew_ns
+    )
 
 
-def observation_steps(start_ns: np.ndarray, exposure_ns: np.ndarray | float,
-                      send_ns: np.ndarray, cfg: DecodeConfig,
-                      latency_ms: float | None = None) -> np.ndarray:
+def observation_steps(
+    start_ns: np.ndarray,
+    exposure_ns: np.ndarray | float,
+    send_ns: np.ndarray,
+    cfg: DecodeConfig,
+    latency_ms: float | None = None,
+) -> np.ndarray:
     """Step index each observation cleanly shows, or -1."""
     lat = (cfg.latency_ms if latency_ms is None else latency_ms) * 1e6
     g = cfg.guard_ms * 1e6
     a = np.asarray(start_ns, np.float64)
     b = a + exposure_ns
     starts = np.asarray(send_ns, np.float64) + lat
-    k = np.searchsorted(starts, a - g, 'right') - 1
+    k = np.searchsorted(starts, a - g, "right") - 1
     kc = np.clip(k, 0, len(starts) - 2)
     ok = (k >= 0) & (k < len(starts) - 1) & (a - g >= starts[kc]) & (b + g < starts[kc + 1])
     return np.where(ok, kc, -1)
@@ -67,8 +81,14 @@ def step_evidence(tid: np.ndarray, step: np.ndarray, logp: np.ndarray):
     return uk // 10_000_000, uk % 10_000_000, E
 
 
-def decode_windows(tid: np.ndarray, step: np.ndarray, logp: np.ndarray, symbols: np.ndarray,
-                   cfg: DecodeConfig, window: int | None = -1) -> np.ndarray:
+def decode_windows(
+    tid: np.ndarray,
+    step: np.ndarray,
+    logp: np.ndarray,
+    symbols: np.ndarray,
+    cfg: DecodeConfig,
+    window: int | None = -1,
+) -> np.ndarray:
     """Windows of ``window`` consecutive observed steps per track (``None`` = whole track;
     a trailing partial window shorter than 4 steps is dropped)."""
     window = cfg.window if window == -1 else window
@@ -81,7 +101,7 @@ def decode_windows(tid: np.ndarray, step: np.ndarray, logp: np.ndarray, symbols:
     for g in np.split(np.arange(len(ts_tid)), bounds):
         if len(g) < 4:
             continue
-        segs = [g] if window is None else [g[s:s + window] for s in range(0, len(g), window)]
+        segs = [g] if window is None else [g[s : s + window] for s in range(0, len(g), window)]
         for sg in segs:
             if len(sg) < (4 if window is None else window):
                 continue
@@ -89,34 +109,54 @@ def decode_windows(tid: np.ndarray, step: np.ndarray, logp: np.ndarray, symbols:
             sc = np.take_along_axis(ext[sg], symbols[ks].astype(np.int64), axis=1).sum(0)
             o = np.argpartition(-sc, 1)[:2]
             o = o[np.argsort(-sc[o])]
-            res.append((ts_tid[sg[0]], ks[0], ks[-1], len(sg), int(o[0]),
-                        float(sc[o[0]] - sc[o[1]]), float(sc[o[0]])))
+            res.append(
+                (
+                    ts_tid[sg[0]],
+                    ks[0],
+                    ks[-1],
+                    len(sg),
+                    int(o[0]),
+                    float(sc[o[0]] - sc[o[1]]),
+                    float(sc[o[0]]),
+                )
+            )
     return np.array(res, dtype=WINDOW_DTYPE)
 
 
-def blob_leds(tid: np.ndarray, step: np.ndarray, windows: np.ndarray,
-              min_margin: float) -> tuple[np.ndarray, np.ndarray]:
+def blob_leds(
+    tid: np.ndarray, step: np.ndarray, windows: np.ndarray, min_margin: float
+) -> tuple[np.ndarray, np.ndarray]:
     """Per observation: LED of the accepted window covering its step (-1 if none), and margin.
     Observations of an identified track that straddle steps inherit the nearest window."""
     led = -np.ones(len(tid), np.int64)
     marg = np.zeros(len(tid))
-    w = windows[windows['margin'] >= min_margin]
+    w = windows[windows["margin"] >= min_margin]
     if len(w) == 0:
         return led, marg
-    order = np.argsort(tid, kind='stable')
+    order = np.argsort(tid, kind="stable")
     st = tid[order]
     for r in w:
-        a, b = np.searchsorted(st, r['tid']), np.searchsorted(st, r['tid'], 'right')
+        a, b = np.searchsorted(st, r["tid"]), np.searchsorted(st, r["tid"], "right")
         idx = order[a:b]
         s = step[idx]
-        sel = idx[((s >= r['k0']) & (s <= r['k1'])) | ((s < 0) & (led[idx] < 0))]
-        led[sel] = r['led']
-        marg[sel] = r['margin']
+        sel = idx[((s >= r["k0"]) & (s <= r["k1"])) | ((s < 0) & (led[idx] < 0))]
+        led[sel] = r["led"]
+        marg[sel] = r["margin"]
     return led, marg
 
 
-def calibrate_latency(tid, frame_t_ns, v, skew_ns, exposure_ns, logp, send_ns, symbols,
-                      cfg: DecodeConfig, grid_ms=None) -> tuple[float, list]:
+def calibrate_latency(
+    tid,
+    frame_t_ns,
+    v,
+    skew_ns,
+    exposure_ns,
+    logp,
+    send_ns,
+    symbols,
+    cfg: DecodeConfig,
+    grid_ms=None,
+) -> tuple[float, list]:
     """Latency that maximizes the number of accepted windows (ties: larger median margin)."""
     grid_ms = np.arange(10.0, 42.0, 2.0) if grid_ms is None else grid_ms
     st = sample_start_ns(frame_t_ns, v, skew_ns, cfg)
@@ -124,7 +164,7 @@ def calibrate_latency(tid, frame_t_ns, v, skew_ns, exposure_ns, logp, send_ns, s
     for lat in grid_ms:
         k = observation_steps(st, exposure_ns, send_ns, cfg, latency_ms=lat)
         w = decode_windows(tid, k, logp, symbols, cfg)
-        good = w['margin'] >= cfg.min_margin
-        scores.append((int(good.sum()), float(np.median(w['margin'])) if len(w) else 0.0, lat))
+        good = w["margin"] >= cfg.min_margin
+        scores.append((int(good.sum()), float(np.median(w["margin"])) if len(w) else 0.0, lat))
     best = max(scores)
     return best[2], scores

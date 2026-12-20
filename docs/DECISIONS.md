@@ -39,8 +39,8 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
   before/after runs over several takes or seeds, not a single run.
 - **Why**: Single runs are noisy (±1–2 LEDs per session in the old simulator, HISTORY 6.17), and
   simulator-only tuning chose gates that failed on real scans (HISTORY 6.20).
-- **Practical**: large data lives under `/wsl_storage/one-wire-hub/captures/`, not in the repo
-  or `/tmp` ([DEV_SETUP.md](DEV_SETUP.md)).
+- **Practical**: recordings are large and personal to one tree, so they live in a folder
+  outside the repo, not in it or in `/tmp` ([DEV_SETUP.md](DEV_SETUP.md)).
 
 ### G3. Linear algebra through EJML
 - **Decision**: Decompositions (SVD, Cholesky, null spaces) use EJML (`org.ejml:ejml-ddense`),
@@ -82,7 +82,7 @@ Areas: [G. Project-wide](#g-project-wide) · [W. WLED, playback and profiles](#w
   checked with real takes on the phone. Instrumented tests never run on a phone with saved trees:
   `connectedAndroidTest` uninstalls the app and deletes the profiles.
 - **Why**: Without the vintage engine two JUnit 4 suites had silently never run (HISTORY 6.18).
-  `/dev/kvm` is not usable in the devcontainer. (HISTORY 6.10;
+  Robolectric needs no emulator, and the original devcontainer could not run one. (HISTORY 6.10;
   [TESTING_AND_SIMULATION.md](TESTING_AND_SIMULATION.md))
 
 ---

@@ -1,53 +1,100 @@
 # x-3d-led
 
-An Android app that maps the **3D positions of a Christmas tree's individually addressable LEDs** (controlled by **WLED**) with the phone camera, then plays **real-time 3D volumetric animations** on them.
+An Android app that turns a Christmas tree strung with WLED lights into a 3D display. Walk once
+around the tree filming it, and the app works out where every LED is in 3D space. Then it plays
+animations that move through the tree as a volume (a rainbow plane sweeping through, rising
+flames, fireworks bursting inside the tree) instead of just running along the string.
 
-## Overview
+> [!CAUTION]
+> **Flashing lights warning.** This app makes your lights flash rapidly.
+>
+> - **Scanning** flashes every LED in red, green and blue, changing 30 times a second, for the
+>   minute or two the scan takes.
+> - Several **animations** flash or strobe (fireworks, bursts in the games, fast speed settings).
+>
+> Flashing lights can trigger seizures in people with photosensitive epilepsy, and can cause
+> headaches, dizziness or nausea in others. If you or anyone who may see the tree is
+> sensitive to flashing light, do not use the scan, and keep animations slow. Warn people in the
+> room before you start a scan. Stop right away if anyone feels unwell.
 
-1. **Connect to WLED**: Discover a WLED controller on the local Wi-Fi network via mDNS/NSD (or manual IP), read the LED count over HTTP JSON, and stream per-LED frames over **UDP DDP** (port `4048`, any LED count).
-2. **Color scan**: every LED shows its own red/green/blue code (an error-correcting Golay code) at 30 Hz while the user walks once around the tree filming it (Camera2 1080p60, 1 ms exposure, GPU blob detection). The phone identifies each LED from its color sequence live and builds the 3D map as the user walks; once the map knows the camera pose, briefly seen blobs are decoded against just the few LEDs that can be there. LEDs it has placed go dark, except every 4th, which stays lit as a tracking anchor. On stop it refines camera poses and LED positions together (structure from motion on the identified LEDs, no AR tracking).
-3. **Tree map**: gravity from the IMU gives up, the LED spacing gives scale, and LEDs that were not seen are placed along the strand. On a 600-LED tree a 1.5-minute walk places 594–597 LEDs to within about 3 cm.
-4. **3D volumetric animations**: 14 animations (rainbow plane, helix, spheres, plasma, fire, radar, fireworks, snakes, snowdrift, ...) computed from each LED's 3D position, with adjustable parameters and palettes, a live 3D preview of the tree on the Play page, and frames streamed to WLED at up to 30 fps.
-5. **Animations that follow the phone**: while one of these plays, the phone films the tree and works out where it is and where it points from the LEDs it sees, with no markers or AR tracking. The Flashlight shines a beam from the phone into the tree; the Projected GIF shows a picture that lines up from the viewer's eye; Depth Slice pushes a slice of light through the tree; Target Practice and Hide and Seek are games played with the beam.
+## What it does
 
-## Repository Structure
+- **Maps your tree in 3D.** Each LED blinks its own color code while you walk around the tree
+  with the phone. The phone recognizes every LED from its code and works out its position. On a
+  600-LED tree, a 1.5-minute walk places about 595 LEDs to within 3 cm. LEDs the camera
+  never saw are filled in along the string. If some are missing, rescan to add to the map.
+- **Plays 3D animations.** Rainbow plane, helix spiral, expanding spheres, plasma, fire,
+  snowdrift, radar sweep, fireworks and snakes, each with its own settings and color palettes,
+  and a live 3D preview of your tree in the app.
+- **Follows the phone.** Five more animations use the camera to work out where you are standing
+  and where the phone points, with no markers or AR needed:
+  - **Flashlight** shines a beam from the phone into the tree.
+  - **Projected GIF** shows a picture in the tree that lines up when seen from where you stand.
+  - **Depth Slice** pushes a slice of light through the tree.
+  - **Target Practice** and **Hide and Seek** are games you play with the beam.
 
-```text
-x-3d-led/
-├── README.md
-├── pyproject.toml                  # Python reference pipeline & tooling environment
-├── scripts/
-│   └── verify-env.sh               # One-command toolchain verification
-├── docs/
-│   ├── ARCHITECTURE.md             # System, Android module, data model & WLED protocol design
-│   ├── ALGORITHM_SCAN.md           # Color scan: code, decoding, SfM, tree frame
-│   ├── ALGORITHM_PHONE_TRACKER.md  # Phone tracker: following the phone frame by frame
-│   ├── ANIMATIONS.md               # The animations, the Play page, adding an animation
-│   ├── DECISIONS.md                # Design decisions in force, and why
-│   ├── HISTORY.md                  # What was done when, with the measurements
-│   ├── TESTING_AND_SIMULATION.md   # Take replay, tracking replay & simulator, tests, mock WLED
-│   └── DEV_SETUP.md                # Devcontainer, WSL2, ADB & local tooling guide
-├── android/                        # Android Gradle multi-module project
-│   ├── core/                       # Pure Kotlin/JVM: WLED client, color scan, phone tracking, animations, replay CLIs
-│   └── app/                        # Jetpack Compose UI, Camera2 + GPU pipelines, playback, Robolectric tests
-└── sim/                            # Python color-scan reference, take reader, mock WLED server
-```
+## What you need
 
-## Documentation
+- **Addressable LEDs on a tree, run by [WLED](https://kno.wled.ge/).** Any controller running
+  WLED will do (ESP32 or ESP8266) with any number of LEDs. They work best as one string wound
+  around the tree, since LEDs the camera can't see are filled in from their neighbors on the
+  string.
+- **An Android phone** with Android 8.0 or newer and a camera. A phone whose camera can film
+  1080p at 60 frames per second with manual exposure gives the best scans; on other phones the
+  app picks the closest settings and shows a warning when they may cost LEDs. It was developed
+  on a Pixel 8a.
+- **Wi-Fi**: the phone and the WLED controller on the same network.
 
-- [**System Architecture**](docs/ARCHITECTURE.md) — Module layout, interfaces, data models, and WLED DDP/JSON protocol.
-- [**Scan Algorithm**](docs/ALGORITHM_SCAN.md) — LED code, blob detection, decoding with latency calibration, structure from motion, tree frame, rescan.
-- [**Phone Tracker Algorithm**](docs/ALGORITHM_PHONE_TRACKER.md) — Following the phone every frame from identified LEDs (and finding it by search when lost), for the Flashlight, the projected GIF, Depth Slice and the beam games.
-- [**Animations**](docs/ANIMATIONS.md) — Every animation and its parameters, rendering and playback, and how to add one.
-- [**Design Decisions**](docs/DECISIONS.md) — The decisions in force: what, why, and what was rejected.
-- [**Project History**](docs/HISTORY.md) — The chronological record: experiments, real-tree measurements and changes.
-- [**Testing & Simulation Strategy**](docs/TESTING_AND_SIMULATION.md) — Desktop replay of real scans and tracking recordings, the tracking simulator, unit tests, mock WLED server, and headless Android UI testing.
-- [**Developer Setup (WSL2 & Devcontainer)**](docs/DEV_SETUP.md) — Installed tools, environment verification, and ADB/device workflows.
+## Install
 
-## Quick Verification
+Prebuilt APKs will be on the [Releases](../../releases) page. Until then, build the app from
+source: see the [developer guide](docs/README.md).
 
-Verify all installed tools (Java, Android SDK, Gradle, ktlint, Python `.venv`):
+## Set up WLED
 
-```bash
-./scripts/verify-env.sh
-```
+1. Set up WLED on your controller and join it to your Wi-Fi ([WLED's guide](https://kno.wled.ge/basics/getting-started/)).
+2. In WLED's **LED Preferences**, set the LED count to the number of LEDs on your tree.
+3. In WLED's **Sync Interfaces**, keep **Receive UDP realtime** on (the default). The app sends
+   its frames over WLED's realtime protocol (DDP, port 4048).
+
+## Using the app
+
+1. **Connect.** Tap the Wi-Fi button at the top of the Play page. Controllers on your network
+   show up by themselves. If yours doesn't, add it by its IP address. **Flash** blinks the tree
+   so you can check you picked the right one.
+2. **Scan your tree.** Open **Trees** and start a scan.
+   - Stand a few steps back so the whole tree fits in the picture, tap **Start**, and walk slowly
+     once all the way around the tree, keeping it in view.
+   - The app maps LEDs as you go. LEDs it has placed go dark (every 4th stays lit to help it keep
+     track), so the lit LEDs are the ones still to find. The views below the camera show where
+     LEDs are still missing.
+   - **Pause** stops the flashing, and **Inspect** then shows on the tree which LEDs are done.
+   - Tap **Finish**, let it work out the final map, then type the height of the lights (bottom LED
+     to top LED) so the map has the right size, and **Save tree**.
+   - Scans work best indoors or in shade. Bright sun on the tree makes LEDs harder to see.
+   - If LEDs are missing, **Rescan** on the Trees page adds a new walk to the same tree.
+3. **Play.** Swipe sideways between animations on the Play page and tap **Play**. Swipe up for
+   the animation's settings, which you can change while it runs. Until you scan your tree, the
+   preview shows a demo tree.
+4. **Animations that follow the phone** need the camera: point the phone at the tree, and a
+   badge shows "Tree Located" once the app knows where the phone is. On the Projected GIF,
+   **Lock view** fixes the picture to where you are standing so you can put the phone down.
+
+## Privacy
+
+Everything happens on your phone and your own network. The camera picture is processed on the
+phone and is never uploaded anywhere. The app only talks to the WLED controller on your network.
+It has no accounts, ads or analytics.
+
+## Status
+
+This is a hobby project, tested on one 600-LED tree and one phone. Expect rough edges, and
+please report problems in [Issues](../../issues).
+
+## For developers
+
+How it works, how to build it, and how to work on it: [docs/README.md](docs/README.md).
+
+## License
+
+[MIT](LICENSE)

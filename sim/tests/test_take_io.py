@@ -7,16 +7,35 @@ from sim.colorscan.take_io import read_blobs, read_wled, summarize
 
 
 def _write_recording(d):
-    (d / "meta.json").write_text(json.dumps({
-        "schema": "x3dled-take-v1",
-        "name": "scan_test",
-        "startElapsedNs": 1_000_000_000,
-        "settings": {"fps": 60, "exposureUs": 1000, "iso": 400, "stepHz": 30.0},
-        "camera": {"streamWidth": 1920, "streamHeight": 1080, "fps": 60},
-        "files": {"blobFields": ["u", "v", "peak", "blurPeak", "bg", "r", "g", "b", "area",
-                                 "satCount", "hr", "hg", "hb"]},
-        "summary": {"durationSec": 1.0},
-    }))
+    (d / "meta.json").write_text(
+        json.dumps(
+            {
+                "schema": "x3dled-take-v1",
+                "name": "scan_test",
+                "startElapsedNs": 1_000_000_000,
+                "settings": {"fps": 60, "exposureUs": 1000, "iso": 400, "stepHz": 30.0},
+                "camera": {"streamWidth": 1920, "streamHeight": 1080, "fps": 60},
+                "files": {
+                    "blobFields": [
+                        "u",
+                        "v",
+                        "peak",
+                        "blurPeak",
+                        "bg",
+                        "r",
+                        "g",
+                        "b",
+                        "area",
+                        "satCount",
+                        "hr",
+                        "hg",
+                        "hb",
+                    ]
+                },
+                "summary": {"durationSec": 1.0},
+            }
+        )
+    )
     blobs = bytearray(b"X3DLBLB1" + struct.pack("<4i", 1, 1920, 1080, 13))
     for k in range(3):
         n = 2
@@ -37,10 +56,16 @@ def _write_recording(d):
         "tNs,frameNumber,exposureNs,iso,frameDurationNs,rollingShutterSkewNs,focusDiopters,"
         "oisMode,aeMode,aeState,afState,awbState,evComp,gainR,gainGe,gainGo,gainB,"
         "fx,fy,cx,cy,skew,cropX,cropY,cropW,cropH\n"
-        + "".join(f"{1_000_000_000 + k * 16_666_667},{k},1000000,400,16666667,7000000,0.5,0,0,0,2,"
-                  f"2,-12,2,1,1,2,3287,3287,2300,1747,0,0,0,4624,3472\n" for k in range(4)))
-    (d / "imu.csv").write_text("sensor,tNs,x,y,z,w\n" + "".join(
-        f"gyro,{1_000_000_000 + k * 2_500_000},0,0,0,0\n" for k in range(10)))
+        + "".join(
+            f"{1_000_000_000 + k * 16_666_667},{k},1000000,400,16666667,7000000,0.5,0,0,0,2,"
+            f"2,-12,2,1,1,2,3287,3287,2300,1747,0,0,0,4624,3472\n"
+            for k in range(4)
+        )
+    )
+    (d / "imu.csv").write_text(
+        "sensor,tNs,x,y,z,w\n"
+        + "".join(f"gyro,{1_000_000_000 + k * 2_500_000},0,0,0,0\n" for k in range(10))
+    )
     (d / "events.csv").write_text('tNs,type,detail\n1000000000,scan,"start scan_test"\n')
 
 

@@ -12,5 +12,6 @@ Pose-free LED identification and reconstruction from always-on RGB-coded LEDs:
 - ``synth``: synthetic takes for tests.
 - ``__main__``: ``python -m sim.colorscan <take_dir> [...]`` runs the whole pipeline.
 
-This is the reference the Kotlin implementation (``com.x3dled.core.colorscan``) is checked against.
+This is the reference the Kotlin implementation (``com.reneclaus.x3dled.core.colorscan``) is
+checked against.
 """

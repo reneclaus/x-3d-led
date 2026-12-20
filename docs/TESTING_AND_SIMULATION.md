@@ -21,12 +21,16 @@ flowchart TB
 
 ## Layer 1: Real Scan Takes and Desktop Replay
 
+> **Needs your own scans.** No scan takes are included in the repository (each is 200–600 MB
+> and specific to one tree). To use these tools, record takes of your own tree with a debug
+> build as described here.
+
 Turn on the **record toggle** (the red dot at the top right of the scan page, debug builds; on by default). Each scan then leaves a take in
 `files/scans/scan_<stamp>/` (format in [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 ```bash
-# Pull a take from the phone (keep large data on /wsl_storage, see DEV_SETUP.md)
-adb exec-out run-as com.x3dled.app tar cf - -C files/scans <name> | tar xf -
+# Pull a take from the phone (into a folder outside the repo: takes are 200–600 MB)
+adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/scans <name> | tar xf -
 
 # Kotlin: decode + SfM + tree frame, exactly as on the phone
 cd android && ./gradlew :core:runColorScan --args="<take> [<take> ...] --out pts.json --tree-out cloud.json [--dump diag.json]"
@@ -65,18 +69,21 @@ cd android && ./gradlew :core:runColorScan --args="<take> --live [--no-gate] --d
 .venv/bin/python -m sim.colorscan.take_io <take>
 ```
 
-The current reference is the joint solve of the first two 2026-12-10 scans
-(`/wsl_storage/one-wire-hub/captures/lab-2026-12-10/merged_colorscan_cloud.json`, 598/600 LEDs).
-New takes are compared to it after a similarity alignment.
+The maintainer's reference for their tree is the joint solve of its first two 2026-12-10 scans
+(598/600 LEDs; not in the repo). New takes of a tree are compared to such a reference, a joint
+solve of several of its own takes, after a similarity alignment.
 
 ## Layer 1b: Phone Tracking: Recordings, Scan Takes and the Simulator
 
 The phone tracker has three ways to be tested off the phone (details and options in
-[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md), "Tools"):
+[ALGORITHM_PHONE_TRACKER.md](ALGORITHM_PHONE_TRACKER.md), "Tools"). Phone recordings and scan
+takes **need your own scans** of your own tree (none are in the repository). The simulator runs
+on any tree map; the repository has one for trying it:
+`android/core/src/test/resources/phonetrack/tree-dec10.json`.
 
 ```bash
 # Phone recordings (debug builds: long-press the tree locator light on the Play page; formats in ARCHITECTURE.md)
-adb exec-out run-as com.x3dled.app tar cf - -C files/flashlight <track_dir> | tar xf -
+adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/flashlight <track_dir> | tar xf -
 cd android && ./gradlew :core:runTrackReplay --args="<track_dir> [--verbose]"
 
 # A scan take as real camera data for tracking: real spots, rotation sensor, intrinsics and sent
@@ -142,7 +149,7 @@ error and beam error, over several takes and all simulator scenarios.
 
 ## Layer 4: Headless Android App Tests (`android/app`)
 
-`/dev/kvm` is not writable in this devcontainer, so app tests run on the JVM with
+App tests run on the JVM, with no emulator, with
 **Robolectric (API 35) and Compose UI tests**: `./gradlew :app:testDebugUnitTest`.
 
 - `WledRepositoryTest`: HTTP and UDP against `MockWebServer` and a local socket.
@@ -182,7 +189,7 @@ error and beam error, over several takes and all simulator scenarios.
   panel; Trees opens from Play and its back arrow and the system back button return; the scan
   page opens from Trees and closes back to it.
 
-Static checks: `./gradlew :app:assembleDebug :app:lintDebug`, and `ktlint` for style.
+Static checks: `./gradlew :app:assembleDebug :app:lintDebug`.
 
 Under Robolectric the always-running Play preview keeps the main looper busy, so Compose tests
 idle it (`ShadowLooper.idleMainLooper()`) while waiting on view-model state.

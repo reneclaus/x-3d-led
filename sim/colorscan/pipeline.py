@@ -24,20 +24,25 @@ from sim.colorscan.tracker import track
 @dataclass
 class TakeDecode:
     take: Take
-    frame: np.ndarray      # per observation frame index
-    uv: np.ndarray         # (n, 2)
-    flux: np.ndarray       # (n,) brightness proxy (color sum)
+    frame: np.ndarray  # per observation frame index
+    uv: np.ndarray  # (n, 2)
+    flux: np.ndarray  # (n,) brightness proxy (color sum)
     tid: np.ndarray
     step: np.ndarray
     windows: np.ndarray
-    led: np.ndarray        # per observation, -1 if unidentified
+    led: np.ndarray  # per observation, -1 if unidentified
     latency_ms: float
     shifts: np.ndarray
     stats: dict = field(default_factory=dict)
 
 
-def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColorModel | None = None,
-                calibrate: bool = True, log=print) -> TakeDecode:
+def decode_take(
+    tk: Take,
+    cfg: DecodeConfig | None = None,
+    model: ColorModel | None = None,
+    calibrate: bool = True,
+    log=print,
+) -> TakeDecode:
     cfg = cfg or DecodeConfig()
     model = model or ColorModel()
     ids, shifts = track([b[:, :2] for b in tk.blobs], max_gap=3)
@@ -50,20 +55,37 @@ def decode_take(tk: Take, cfg: DecodeConfig | None = None, model: ColorModel | N
     t = tk.frame_t_ns[frame]
     lat = cfg.latency_ms
     if calibrate:
-        lat, _ = calibrate_latency(tid, t, allb[:, 1], tk.skew_ns, exp, logp, tk.send_ns,
-                                   tk.symbols, cfg)
+        lat, _ = calibrate_latency(
+            tid, t, allb[:, 1], tk.skew_ns, exp, logp, tk.send_ns, tk.symbols, cfg
+        )
     st = sample_start_ns(t, allb[:, 1], tk.skew_ns, cfg)
     step = observation_steps(st, exp, tk.send_ns, cfg, latency_ms=lat)
     windows = decode_windows(tid, step, logp, tk.symbols, cfg)
     led, _ = blob_leds(tid, step, windows, cfg.min_margin)
-    good = windows[windows['margin'] >= cfg.min_margin]
-    stats = dict(frames=len(tk.blobs), blobs=int(counts.sum()), latency_ms=float(lat),
-                 clean_obs=float((step >= 0).mean()) if len(step) else 0.0,
-                 windows=len(windows), accepted=len(good),
-                 leds_identified=int(len(np.unique(good['led']))))
-    log(f'{tk.name}: {stats}')
-    return TakeDecode(tk, frame, allb[:, :2], allb[:, 2:5].sum(1), tid, step, windows, led,
-                      float(lat), shifts, stats)
+    good = windows[windows["margin"] >= cfg.min_margin]
+    stats = dict(
+        frames=len(tk.blobs),
+        blobs=int(counts.sum()),
+        latency_ms=float(lat),
+        clean_obs=float((step >= 0).mean()) if len(step) else 0.0,
+        windows=len(windows),
+        accepted=len(good),
+        leds_identified=int(len(np.unique(good["led"]))),
+    )
+    log(f"{tk.name}: {stats}")
+    return TakeDecode(
+        tk,
+        frame,
+        allb[:, :2],
+        allb[:, 2:5].sum(1),
+        tid,
+        step,
+        windows,
+        led,
+        float(lat),
+        shifts,
+        stats,
+    )
 
 
 def keyframes(dec: TakeDecode, per_second: float = 10.0, offset: int = 0) -> dict:
@@ -81,14 +103,16 @@ def keyframes(dec: TakeDecode, per_second: float = 10.0, offset: int = 0) -> dic
     idx = idx[np.r_[True, key[1:] != key[:-1]]]
     for f in np.unique(dec.frame[idx]):
         q = idx[dec.frame[idx] == f]
-        xn = cv2.undistortPoints(dec.uv[q].reshape(-1, 1, 2).astype(np.float64), tk.frame_K[f],
-                                 tk.dist)[:, 0]
+        xn = cv2.undistortPoints(
+            dec.uv[q].reshape(-1, 1, 2).astype(np.float64), tk.frame_K[f], tk.dist
+        )[:, 0]
         out[offset + int(f)] = (dec.led[q], xn)
     return out
 
 
-def run(takes: list[Take], cfg: DecodeConfig | None = None, sfm_cfg: SfmConfig | None = None,
-        log=print) -> tuple[list[TakeDecode], SfmResult | None]:
+def run(
+    takes: list[Take], cfg: DecodeConfig | None = None, sfm_cfg: SfmConfig | None = None, log=print
+) -> tuple[list[TakeDecode], SfmResult | None]:
     decs = [decode_take(tk, cfg, log=log) for tk in takes]
     per_kf = {}
     for i, dec in enumerate(decs):
