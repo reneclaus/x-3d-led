@@ -9,6 +9,7 @@ How a release is made: a signed APK attached to a GitHub release. Everything is 
 scripts/release.sh --init-key              # once per project: create the signing key
 scripts/release.sh --dry-run 0.2.0         # tests + signed APK in dist/, nothing committed
 scripts/release.sh 0.2.0                   # the release: tests, APK, commit + tag, publish
+scripts/release.sh --publish 0.2.0         # publish a release that is tagged but not on GitHub
 ```
 
 ## What a release does
