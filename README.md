@@ -5,7 +5,9 @@ around the tree while filming it, and the app maps every LED in 3D space. It can
 volumetric animations across the tree—a sweeping rainbow plane, rising flames, or fireworks
 bursting inside the branches—instead of effects that just run along the wire.
 
-<!-- TODO: Add a short demo GIF or video here showing a 3D animation and/or Flashlight mode -->
+<div align="center">
+  <video src="https://github.com/user-attachments/assets/2ddda5a6-566c-4d8e-8b67-a3213587fd1d" controls></video>
+</div>
 
 > [!CAUTION]
 > **Flashing lights warning.** This app causes your lights to flash rapidly.
