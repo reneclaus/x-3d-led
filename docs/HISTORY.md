@@ -1256,3 +1256,9 @@ The fourth phone test (narrow beam) found the tree quickly with no visible glow 
   - Debug builds: application ID suffix `.debug` and the launcher name "x-3d-led debug", so they install beside a release. The scan page's `run-as` hint uses `BuildConfig.APPLICATION_ID`; the docs' `run-as` commands use `com.reneclaus.x3dled.debug`.
   - The README's Install section points at the latest release.
 - **Verification** (in a scratch clone with a throwaway key): `--init-key` created the keystore, `keystore.properties` and the certificate file; `release.sh 0.1.0` passed the tests and lint, built a 12 MB APK signed with that key (apksigner) as `com.reneclaus.x3dled` 0.1.0, committed and tagged, and without a terminal declined to publish; after another commit, a 0.2.0 dry run built versionCode 2 with that commit in the notes and left the tree clean. Refused as intended: an existing tag, a lower version, a wrong password, a different keystore, uncommitted changes, and a missing keystore once a release exists. The debug APK is `com.reneclaus.x3dled.debug` labeled "x-3d-led debug"; without the environment, `assembleRelease` gives an unsigned APK. Not yet done: a real key, a release installed on the phone, publishing to GitHub.
+
+### 6.76 Screenshots for the README (2026-12-20)
+
+- **Why**: the public README described the app's pages without showing them.
+- **Change**: `docs/screenshots/` holds phone screenshots of the current build (Pixel 8a, debug build of 4c73909, the Dec 16 tree): Play (3D Rainbow Plane, 3D Fireworks), the animation settings panel, Flashlight, Projected GIF, Trees, the Scan page before Start, and the WLED Controller panel. Status bar and gesture bar cropped, scaled to 540 px wide. The README shows Play, settings, Flashlight and Trees in a row under the flashing-lights warning.
+- **Verification**: images checked by eye; the README renders them from relative paths.

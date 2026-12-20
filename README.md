@@ -18,6 +18,13 @@ bursting inside the branches—instead of effects that just run along the wire.
 > sensitive to flashing light, do not run a scan, and keep animations slow. Warn everyone in the
 > room before starting a scan, and stop immediately if anyone feels unwell.
 
+<p align="center">
+  <img src="docs/screenshots/play.png" width="200" alt="Play page: the 3D Rainbow Plane animation previewed on the scanned tree">
+  <img src="docs/screenshots/play-settings.png" width="200" alt="Animation settings panel for 3D Fireworks">
+  <img src="docs/screenshots/flashlight.png" width="200" alt="Flashlight mode, which follows the phone's position">
+  <img src="docs/screenshots/trees.png" width="200" alt="Saved scan: 595 of 600 LEDs found, shown in 3D">
+</p>
+
 ## What it does
 
 - **Maps your tree in 3D.** Each LED blinks a unique color code while you walk around the tree
