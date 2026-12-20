@@ -1,9 +1,23 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// The version is kept in android/version.properties, which scripts/release.sh updates; the script
+// builds a release with -Px3dled.versionName/-Px3dled.versionCode before writing the new values.
+val versionProps = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+val appVersionName: String =
+    providers.gradleProperty("x3dled.versionName").orNull ?: versionProps.getProperty("versionName")
+val appVersionCode: Int =
+    (providers.gradleProperty("x3dled.versionCode").orNull ?: versionProps.getProperty("versionCode")).toInt()
+
+// Release signing comes from the environment (scripts/release.sh sets it from the keystore it
+// manages). Without X3DLED_KEYSTORE, assembleRelease builds an unsigned APK.
+val releaseKeystore: String? = providers.environmentVariable("X3DLED_KEYSTORE").orNull
 
 android {
     namespace = "com.reneclaus.x3dled.app"
@@ -13,14 +27,31 @@ android {
         applicationId = "com.reneclaus.x3dled"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("X3DLED_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("X3DLED_KEY_ALIAS").orNull ?: "x3dled"
+                keyPassword = providers.environmentVariable("X3DLED_KEY_PASSWORD").orNull ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Debug builds install beside a release build (different signing keys cannot update
+            // each other); their name in the launcher is "x-3d-led debug" (src/debug/res).
+            applicationIdSuffix = ".debug"
+        }
         release {
+            signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else null
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

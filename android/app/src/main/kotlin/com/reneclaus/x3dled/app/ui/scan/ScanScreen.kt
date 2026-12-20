@@ -666,7 +666,7 @@ private fun Takes(state: ScanUiState, actions: ScanActions) {
     }
     if (!open) return
     Text(
-        "Pull with: adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/scans <name> | tar xf -",
+        "Pull with: adb exec-out run-as ${BuildConfig.APPLICATION_ID} tar cf - -C files/scans <name> | tar xf -",
         style = MaterialTheme.typography.bodySmall,
         fontFamily = FontFamily.Monospace,
         fontSize = 10.sp

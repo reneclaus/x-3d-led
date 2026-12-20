@@ -104,6 +104,8 @@ All core unit tests and Compose UI tests run **headlessly** without a phone or e
    cd android
    ./gradlew :app:installDebug
    ```
+   The debug build is `com.reneclaus.x3dled.debug` ("x-3d-led debug" in the launcher), so it
+   installs beside a release build ([RELEASING.md](RELEASING.md)).
 
 **On WSL2**, USB devices have to be passed through from Windows with `usbipd-win`:
 1. On Windows (PowerShell as Admin): `winget install usbipd`

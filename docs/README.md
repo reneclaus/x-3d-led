@@ -16,7 +16,7 @@ An Android app that maps the **3D positions of a Christmas tree's individually a
 ./scripts/setup.sh            # checks the toolchain and offers to install what is missing
 cd android
 ./gradlew :core:test :app:testDebugUnitTest   # all JVM and headless UI tests
-./gradlew :app:assembleDebug                  # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleDebug                  # app/build/outputs/apk/debug/app-debug.apk (com.reneclaus.x3dled.debug)
 ```
 
 `./scripts/setup.sh --check` only reports what is installed. Details, and running on a phone: [DEV_SETUP.md](DEV_SETUP.md).
@@ -30,6 +30,7 @@ x-3d-led/
 ├── pyproject.toml                  # Python reference pipeline & tooling environment
 ├── scripts/
 │   ├── setup.sh                    # Installs / checks the toolchain
+│   ├── release.sh                  # Makes a release: signed APK, tag, GitHub release
 │   └── render_app_icon.py          # Renders the Play Store icon from its SVG
 ├── docs/
 │   ├── README.md                   # This guide
@@ -40,7 +41,8 @@ x-3d-led/
 │   ├── DECISIONS.md                # Design decisions in force, and why
 │   ├── HISTORY.md                  # What was done when, with the measurements
 │   ├── TESTING_AND_SIMULATION.md   # Take replay, tracking replay & simulator, tests, mock WLED
-│   └── DEV_SETUP.md                # Toolchain, building, ADB & phone workflows
+│   ├── DEV_SETUP.md                # Toolchain, building, ADB & phone workflows
+│   └── RELEASING.md                # Release script, signing key and its backup
 ├── android/                        # Android Gradle multi-module project
 │   ├── core/                       # Pure Kotlin/JVM: WLED client, color scan, phone tracking, animations, replay CLIs
 │   └── app/                        # Jetpack Compose UI, Camera2 + GPU pipelines, playback, Robolectric tests
@@ -57,6 +59,7 @@ x-3d-led/
 - [**Project History**](HISTORY.md) — The chronological record: experiments, real-tree measurements and changes.
 - [**Testing & Simulation Strategy**](TESTING_AND_SIMULATION.md) — Desktop replay of real scans and tracking recordings (these need your own scans), the tracking simulator, unit tests, mock WLED server, and headless Android UI testing.
 - [**Developer Setup**](DEV_SETUP.md) — Toolchain setup, building and testing, and ADB/device workflows.
+- [**Releasing**](RELEASING.md) — Making a release with `scripts/release.sh`, the signing key, and backing it up.
 
 ## Contributing
 

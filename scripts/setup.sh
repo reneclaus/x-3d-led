@@ -66,7 +66,7 @@ ask() {
     if [ "$ASSUME_YES" -eq 1 ]; then
         return 0
     fi
-    if [ ! -r /dev/tty ]; then
+    if ! (: </dev/tty) 2>/dev/null; then
         echo "  (no terminal to ask on; rerun with --yes to install without asking)"
         return 1
     fi

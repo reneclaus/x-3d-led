@@ -251,3 +251,6 @@ sim/datasets/
 
 # Local Claude Code instructions
 CLAUDE.local.md
+
+# Release signing: local keystore location (the keystore itself lives outside the repo)
+android/keystore.properties

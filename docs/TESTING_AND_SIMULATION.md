@@ -30,7 +30,7 @@ Turn on the **record toggle** (the red dot at the top right of the scan page, de
 
 ```bash
 # Pull a take from the phone (into a folder outside the repo: takes are 200–600 MB)
-adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/scans <name> | tar xf -
+adb exec-out run-as com.reneclaus.x3dled.debug tar cf - -C files/scans <name> | tar xf -
 
 # Kotlin: decode + SfM + tree frame, exactly as on the phone
 cd android && ./gradlew :core:runColorScan --args="<take> [<take> ...] --out pts.json --tree-out cloud.json [--dump diag.json]"
@@ -83,7 +83,7 @@ on any tree map; the repository has one for trying it:
 
 ```bash
 # Phone recordings (debug builds: long-press the tree locator light on the Play page; formats in ARCHITECTURE.md)
-adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/flashlight <track_dir> | tar xf -
+adb exec-out run-as com.reneclaus.x3dled.debug tar cf - -C files/flashlight <track_dir> | tar xf -
 cd android && ./gradlew :core:runTrackReplay --args="<track_dir> [--verbose]"
 
 # A scan take as real camera data for tracking: real spots, rotation sensor, intrinsics and sent

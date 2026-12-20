@@ -163,7 +163,7 @@ With the record toggle on (debug builds), a scan writes `files/scans/scan_<yyyyM
 | `events.csv` | Scan start, pause, resume and stop. |
 | `colorscan.json`, `colorscan_cloud.json` | Written after the solve: decode stats, SfM points and tree-frame alignment; the tree-frame `LedCloud`. |
 
-Takes are not in the repository; to replay one, record your own. Pull a take with `adb exec-out run-as com.reneclaus.x3dled tar cf - -C files/scans <name> | tar xf -` and replay it with `./gradlew :core:runColorScan --args="<take> --tree-out cloud.json"` or `python -m sim.colorscan <take>`. Takes recorded by the earlier capture lab (`files/lab/lab_*`) use the same files and replay the same way.
+Takes are not in the repository; to replay one, record your own. Pull a take with `adb exec-out run-as com.reneclaus.x3dled.debug tar cf - -C files/scans <name> | tar xf -` and replay it with `./gradlew :core:runColorScan --args="<take> --tree-out cloud.json"` or `python -m sim.colorscan <take>`. Takes recorded by the earlier capture lab (`files/lab/lab_*`) use the same files and replay the same way.
 
 ### Phone-tracking recordings
 In debug builds, a long press on the tree locator light on the Play page records for the animations that follow the phone. Recordings go to `files/flashlight/` on the phone and pull the same way as takes (`-C files/flashlight <name>`).

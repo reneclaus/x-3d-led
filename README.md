@@ -47,8 +47,16 @@ flames, fireworks bursting inside the tree) instead of just running along the st
 
 ## Install
 
-Prebuilt APKs will be on the [Releases](../../releases) page. Until then, build the app from
-source: see the [developer guide](docs/README.md).
+1. On your phone, open the [latest release](../../releases/latest) and download
+   `x3dled-<version>.apk`.
+2. Open the downloaded file. Android asks you to allow installing apps from your browser or file
+   manager the first time; allow it.
+
+To update, install the newer APK the same way. Your scanned trees are kept.
+
+The release page also lists the APK's SHA-256 checksum and the signing certificate's
+fingerprint, if you want to check the download. You can also build the app yourself: see the
+[developer guide](docs/README.md).
 
 ## Set up WLED
 
