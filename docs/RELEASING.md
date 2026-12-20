@@ -19,7 +19,8 @@ scripts/release.sh --publish 0.2.0         # publish a release that is tagged bu
    the current one) and adds 1 to `versionCode`. Android uses `versionCode` to decide what is an
    update.
 2. **Checks.** The working tree must be clean and the tag `v<version>` must not exist. Releasing
-   from a branch other than `main` asks first.
+   from a branch other than `main` asks first. If `gh` is missing or not logged in, it says the
+   release can be tagged but not published, and asks whether to go on.
 3. **Signing key.** It reads the keystore's location from `android/keystore.properties`, asks for
    the password (or takes `X3DLED_KEYSTORE_PASSWORD`), and checks the key is the one in
    [`android/release-signing-cert.txt`](../android/release-signing-cert.txt).
@@ -34,10 +35,27 @@ scripts/release.sh --publish 0.2.0         # publish a release that is tagged bu
    release) are committed as `Release <version>` and tagged `v<version>`. Nothing is pushed yet.
 7. **Publish** (asks first). Pushes the branch and the tag, and creates the GitHub release with
    the APK and its checksum (`gh release create`). This needs the GitHub CLI logged in
-   (`gh auth login`). If you say no, it prints the commands to publish later, and how to undo
-   the commit and tag.
+   (`gh auth login`). If you say no, or `gh` cannot publish, the release stays tagged locally:
+   publish it later with `--publish` (below), or undo it with `git tag -d v<version>` and by
+   dropping its `Release <version>` commit.
 
 `dist/` is gitignored. A dry run does steps 1–5 and leaves the repository unchanged.
+
+## Publishing a release that is already tagged
+
+`scripts/release.sh --publish <version>` finishes a release whose tag exists but which is not on
+GitHub yet, for example because `gh` was not logged in. It:
+
+1. Reads the version code and the release certificate from the tag (`android/version.properties`,
+   `android/release-signing-cert.txt` at `v<version>`).
+2. Uses `dist/x3dled-<version>.apk` if it is that release: signed with that certificate, the
+   right package and version, not debuggable. Otherwise (`dist/` cleaned, another machine) it
+   builds the APK again from the tag in a temporary git worktree, signed with the release key,
+   and checks it the same way.
+3. Keeps `dist/release-notes-<version>.md` if it is there (with your edits), else drafts it.
+4. Asks, then pushes the tag (unless origin already has it on the same commit; a different
+   commit under that tag on origin stops it) and the current branch if it contains the tag, and
+   creates the GitHub release. If GitHub already has the release, it does nothing.
 
 ## Signing
 
