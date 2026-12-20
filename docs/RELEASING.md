@@ -35,7 +35,8 @@ scripts/release.sh --publish 0.2.0         # publish a release that is tagged bu
    release) are committed as `Release <version>` and tagged `v<version>`. Nothing is pushed yet.
 7. **Publish** (asks first). Pushes the branch and the tag, and creates the GitHub release with
    the APK and its checksum (`gh release create`). This needs the GitHub CLI logged in
-   (`gh auth login`). If you say no, or `gh` cannot publish, the release stays tagged locally:
+   (`gh auth login`); the push uses `gh`'s login too, not git's configured credential helper
+   (in a VS Code dev container that helper goes through the editor and can be down). If you say no, or `gh` cannot publish, the release stays tagged locally:
    publish it later with `--publish` (below), or undo it with `git tag -d v<version>` and by
    dropping its `Release <version>` commit.
 

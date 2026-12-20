@@ -365,6 +365,14 @@ gh_problem() {
     fi
 }
 
+# git with gh's GitHub login as its only credential helper, for the commands that talk to origin.
+# The configured helper may not work: VS Code dev containers forward credentials from the editor,
+# and that link can be down ("connection refused" on localhost) while gh is logged in. Remotes
+# that are not https://github.com ignore the helper.
+origin_git() {
+    GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"
+}
+
 # Pushes the release's tag (and the current branch, if it contains the tag) and creates the
 # GitHub release with the APK and its checksum, after asking.
 publish() {
@@ -387,7 +395,7 @@ publish() {
     fi
     # The tag may already be on origin (an earlier publish that pushed but did not finish).
     local remote_tags remote_commit tag_commit
-    remote_tags="$(git ls-remote --tags origin)" || die "cannot reach origin to check for $tag"
+    remote_tags="$(origin_git ls-remote --tags origin)" || die "cannot reach origin to check for $tag"
     remote_commit="$(echo "$remote_tags" | awk -v r="refs/tags/$tag^{}" '$2 == r { print $1 }')"
     [ -n "$remote_commit" ] || remote_commit="$(echo "$remote_tags" | awk -v r="refs/tags/$tag" '$2 == r { print $1 }')"
     tag_commit="$(git rev-parse "$tag^{commit}")"
@@ -415,7 +423,7 @@ publish() {
         echo "  To undo the release instead: git tag -d $tag, and drop its 'Release $version' commit."
         return 0
     fi
-    [ "${#refs[@]}" -eq 0 ] || git push origin "${refs[@]}"
+    [ "${#refs[@]}" -eq 0 ] || origin_git push origin "${refs[@]}"
     gh release create "$tag" "$out" "$out.sha256" --title "x-3d-led $version" \
         --notes-file "$notes" --verify-tag
     echo "  Published."
