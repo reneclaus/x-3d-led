@@ -1,0 +1,5 @@
+# SHA-256 fingerprint of the certificate that release APKs of x-3d-led are signed with.
+# Phones only install an update signed with the same key. scripts/release.sh refuses to make a
+# release signed with any other key. Check a downloaded APK with:
+#   apksigner verify --print-certs x3dled-<version>.apk
+SHA-256: F9:CF:66:BE:CF:B3:37:02:77:8F:64:9D:70:38:3B:BF:19:55:F6:EE:4E:E2:E2:1C:30:CF:25:E4:68:7A:05:05
